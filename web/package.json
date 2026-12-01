@@ -9,6 +9,6 @@
   },
   "devDependencies": {
     "pngjs": "^7.0.0",
-    "puppeteer-core": "^25.18.1"
+    "puppeteer-core": "^25.19.0"
   }
 }

@@ -93,6 +93,29 @@ view.on("nodeDragEnd", ({ index, x, y }) => console.log(index, x, y)); // world 
 - In the wrappers: `dragNodes`, `pinnedNodes` and `selectionTool` are props (keep the `pinnedNodes` array reference stable; a new array re-applies the pins), and `selectionChange`, `nodeDragStart`, `nodeDrag`, `nodeDragEnd` are events (`onSelectionChange` and so on in React, lower case on the Web Component). `dragHeat`, `clickSelection` and `dimUnselected` go in `options` and are read when the view is created.
 - Limits: picking and selection use a position snapshot that can lag the GPU by a few frames while the layout is running, so a node can jump slightly when a drag starts; "single" variants of area and link selection are not exposed; touch gestures (pinch) and keyboard selection are not implemented.
 
+## Controlling the simulation
+
+```ts
+view.pauseSimulation();          // freeze; resumeSimulation() continues
+view.startSimulation(1);         // run with energy 0 to 1 (also restarts a stopped simulation)
+view.stopSimulation();           // stop now
+view.stepSimulation();           // one layout step, then stopped
+view.setSimulationEnabled(false);
+view.setLayoutSettings({ linkDistance: 60, center: 0.05 });
+view.simulationState;            // "running" | "paused" | "stopped"
+view.simulationProgress;         // 0 at full energy, 1 when over
+view.on("simulationTick", ({ energy, hoveredIndex, hoveredPosition }) => {});
+// also: "simulationStart" | "simulationPause" | "simulationResume" | "simulationEnd"
+```
+
+- **On or off.** Left on automatic, the simulation runs when the data has links or has no positions. A graph that brings its own positions and has no links is now static by default. `simulationEnabled` in the create options, or `setSimulationEnabled`, overrides this and the choice stays for later data.
+- **Settings.** `gravity`, `center`, `repulsion`, `linkSpring` (each 0 to 1e9), `linkDistance` (above 0, up to 1e9), `friction` and `decay` (0 up to, not including, 1). Defaults: 0.02, 0, 20, 0.1, 30, 0.2, 0.01. The values are specific to this engine and do not match other libraries' numbers. A bad value or unknown key throws a `RangeError` and changes nothing. Applying the same values again does nothing; changing them warms the layout again, unless it is paused or switched off. `getLayoutSettings()` reads them back; `layout` in the create options sets them at start.
+- **Events.** `simulationTick` fires once per frame in which the layout stepped; the payload is built only while someone listens. `step` leaves the simulation stopped, with the remaining energy kept. Velocities are kept after `stop`, so a `step` right after stopping mid-motion can still move nodes slightly.
+- **Dragging.** A drag with `dragHeat` above 0 restarts a paused or stopped simulation (and a switched-off one does not run). Pause again afterwards if you want it frozen.
+- **Wrappers.** Props `paused`, `layoutSettings`, `simulationEnabled`; events `simulationStart`, `simulationPause`, `simulationResume`, `simulationEnd`, `simulationTick` (`onSimulationTick` in React, lower case `simulationtick` on the Web Component, with `detail`). A drag can restart a paused simulation; toggle `paused` to pause it again. Pass a stable `layoutSettings` object: a new object with changed values warms the layout again.
+- **Still graphs cost almost nothing.** The engine draws a frame only when something changed: the layout is moving nodes, or the camera, data, selection, settings or size changed. A paused, stopped or cooled graph leaves the canvas as it is. (Measured in headless Chrome: paused or stopped uses the same CPU as an empty `requestAnimationFrame` loop.)
+- Not included yet: collision, cluster forces, impulses, animated camera.
+
 ## Use it in your framework
 
 One package, `sociogram`, with an entry point per framework. React, Vue and Angular are optional: installing `sociogram` does not install them. Each example below is a complete, tested app in [`examples/`](examples/README.md).

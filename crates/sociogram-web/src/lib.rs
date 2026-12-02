@@ -6,8 +6,8 @@ pub use lod::{
     MAX_AUTO_SPACE_HALF,
 };
 pub use scene::{
-    Capture, Scene, SceneError, SceneOptions, SelectHit, SelectionSummary, MAX_CAPTURE_SIDE,
-    MAX_INDEX_LIST, MAX_POLYGON_VERTICES,
+    Capture, Scene, SceneError, SceneOptions, SelectHit, SelectionSummary, SimulationState,
+    MAX_CAPTURE_SIDE, MAX_INDEX_LIST, MAX_POLYGON_VERTICES,
 };
 
 #[cfg(target_arch = "wasm32")]

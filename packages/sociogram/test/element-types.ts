@@ -27,6 +27,15 @@ el.addEventListener("nodedragend", (e) => {
   void x;
   void index;
 });
+el.addEventListener("simulationtick", (e) => {
+  const energy: number = e.detail.energy;
+  void energy;
+});
+el.paused = true;
+el.layoutSettings = { linkDistance: 40 };
+el.simulationEnabled = false;
+// @ts-expect-error unknown settings are rejected by the type too
+el.layoutSettings = { gravty: 1 };
 // The new properties are typed too.
 el.dragNodes = false;
 el.pinnedNodes = [0, 1];

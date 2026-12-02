@@ -11,6 +11,9 @@ use std::fmt::Display;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
+mod capture;
+mod simulation;
+
 fn js_error(e: impl Display) -> JsError {
     JsError::new(&e.to_string())
 }
@@ -20,6 +23,10 @@ struct Inner {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
     scene: Scene,
+    /// Something changed that the canvas does not show yet. Set by every method
+    /// that takes `inner_mut` (so a forgotten one costs a redraw, never a stale
+    /// picture); only `frame` clears it, once a frame was presented.
+    dirty: bool,
 }
 
 /// A graph view bound to one canvas.
@@ -81,11 +88,21 @@ impl Sociogram {
                 surface,
                 config,
                 scene,
+                dirty: true,
             }),
         })
     }
 
+    /// Access for a method that may change what is on screen.
     fn inner_mut(&mut self) -> Result<&mut Inner, JsError> {
+        let inner = self.inner_quiet()?;
+        inner.dirty = true;
+        Ok(inner)
+    }
+
+    /// Access for a method that only reads state or does bookkeeping: it does
+    /// not ask for a new frame.
+    fn inner_quiet(&mut self) -> Result<&mut Inner, JsError> {
         self.inner
             .as_mut()
             .ok_or_else(|| JsError::new("this Sociogram instance was destroyed"))
@@ -139,9 +156,15 @@ impl Sociogram {
         Ok(())
     }
 
-    /// Run layout steps and draw one frame.
-    pub fn frame(&mut self) -> Result<(), JsError> {
-        let inner = self.inner_mut()?;
+    /// Run layout steps and draw one frame, but only when the picture changes:
+    /// something was changed through this API, or the layout is moving nodes.
+    /// A still graph costs no GPU work and leaves the canvas as it is. Returns
+    /// whether a frame was presented.
+    pub fn frame(&mut self) -> Result<bool, JsError> {
+        let inner = self.inner_quiet()?;
+        if !inner.dirty && !inner.scene.is_animating() {
+            return Ok(false);
+        }
         match inner.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
@@ -150,14 +173,20 @@ impl Sociogram {
                     .scene
                     .frame(&inner.ctx.device, &inner.ctx.queue, &view);
                 inner.ctx.queue.present(texture);
+                inner.dirty = false;
+                Ok(true)
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 inner.surface.configure(&inner.ctx.device, &inner.config);
+                inner.dirty = true;
+                Ok(false)
             }
-            // Timeout, occluded, validation errors: skip this frame.
-            _ => {}
+            // Timeout, occluded, validation errors: try again next frame.
+            _ => {
+                inner.dirty = true;
+                Ok(false)
+            }
         }
-        Ok(())
     }
 
     pub fn pan_by(&mut self, dx: f32, dy: f32) -> Result<(), JsError> {
@@ -189,7 +218,7 @@ impl Sociogram {
     /// Report the time between presented frames (milliseconds). In the default
     /// link-fade mode large graphs adapt their link detail to keep frames fast.
     pub fn report_frame_time(&mut self, ms: f32) -> Result<(), JsError> {
-        self.inner_mut()?.scene.report_frame_time(ms);
+        self.inner_quiet()?.scene.report_frame_time(ms);
         Ok(())
     }
 
@@ -207,14 +236,14 @@ impl Sociogram {
 
     /// Start waiting for the GPU to finish everything submitted so far; check with `poll_idle`.
     pub fn request_idle(&mut self) -> Result<(), JsError> {
-        let inner = self.inner_mut()?;
+        let inner = self.inner_quiet()?;
         inner.scene.request_idle(&inner.ctx.queue);
         Ok(())
     }
 
     /// True once, when the GPU has finished the work present at the last `request_idle`.
     pub fn poll_idle(&mut self) -> Result<bool, JsError> {
-        Ok(self.inner_mut()?.scene.poll_idle())
+        Ok(self.inner_quiet()?.scene.poll_idle())
     }
 
     /// Restart the layout so the graph moves again.
@@ -224,17 +253,17 @@ impl Sociogram {
     }
 
     /// Start copying positions to the CPU (for `pick`); apply with `poll_snapshot`.
-    pub fn request_snapshot(&mut self) -> Result<(), JsError> {
-        let inner = self.inner_mut()?;
-        inner
+    /// Returns whether a copy was started (false while one is still in flight).
+    pub fn request_snapshot(&mut self) -> Result<bool, JsError> {
+        let inner = self.inner_quiet()?;
+        Ok(inner
             .scene
-            .request_snapshot(&inner.ctx.device, &inner.ctx.queue);
-        Ok(())
+            .request_snapshot(&inner.ctx.device, &inner.ctx.queue))
     }
 
     /// Returns true when a requested snapshot arrived and was applied.
     pub fn poll_snapshot(&mut self) -> Result<bool, JsError> {
-        Ok(self.inner_mut()?.scene.poll_snapshot())
+        Ok(self.inner_quiet()?.scene.poll_snapshot())
     }
 
     /// Index of the node under the pointer (physical pixels) or -1.
@@ -266,59 +295,6 @@ impl Sociogram {
     /// Release the GPU resources. Safe to call more than once.
     pub fn destroy(&mut self) {
         self.inner = None;
-    }
-}
-
-/// A rendered picture: tightly packed RGBA8, top row first.
-#[wasm_bindgen]
-pub struct ImageCapture {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-}
-
-#[wasm_bindgen]
-impl ImageCapture {
-    #[wasm_bindgen(getter)]
-    pub fn width(&self) -> u32 {
-        self.width
-    }
-
-    #[wasm_bindgen(getter)]
-    pub fn height(&self) -> u32 {
-        self.height
-    }
-
-    /// RGBA pixels (a copy).
-    #[wasm_bindgen(getter)]
-    pub fn rgba(&self) -> Vec<u8> {
-        self.rgba.clone()
-    }
-}
-
-#[wasm_bindgen]
-impl Sociogram {
-    /// Render the current view offscreen and start copying it to the CPU.
-    /// Collect it with `poll_capture`. Throws if a capture is already running.
-    pub fn request_capture(&mut self) -> Result<(), JsError> {
-        let inner = self.inner_mut()?;
-        inner
-            .scene
-            .request_capture(&inner.ctx.device, &inner.ctx.queue)
-            .map_err(js_error)
-    }
-
-    /// The finished capture, or `undefined` while it is still in flight.
-    pub fn poll_capture(&mut self) -> Result<Option<ImageCapture>, JsError> {
-        Ok(self
-            .inner_mut()?
-            .scene
-            .poll_capture()
-            .map(|c| ImageCapture {
-                width: c.width,
-                height: c.height,
-                rgba: c.rgba,
-            }))
     }
 }
 
@@ -376,7 +352,7 @@ impl Sociogram {
     }
 
     pub fn pinned(&mut self) -> Result<Vec<u32>, JsError> {
-        Ok(self.inner_mut()?.scene.pinned().to_vec())
+        Ok(self.inner_quiet()?.scene.pinned().to_vec())
     }
 
     /// `op`: 0 replace, 1 add, 2 remove.
@@ -446,15 +422,15 @@ impl Sociogram {
     }
 
     pub fn selection_active(&mut self) -> Result<bool, JsError> {
-        Ok(self.inner_mut()?.scene.selection().is_active())
+        Ok(self.inner_quiet()?.scene.selection().is_active())
     }
 
     pub fn selected_nodes(&mut self) -> Result<Vec<u32>, JsError> {
-        Ok(self.inner_mut()?.scene.selection().selected_nodes())
+        Ok(self.inner_quiet()?.scene.selection().selected_nodes())
     }
 
     pub fn selected_link_count(&mut self) -> Result<u32, JsError> {
-        Ok(self.inner_mut()?.scene.selection().link_count_selected() as u32)
+        Ok(self.inner_quiet()?.scene.selection().link_count_selected() as u32)
     }
 
     /// Dim everything outside the selection (default) or draw it normally.
@@ -466,14 +442,14 @@ impl Sociogram {
 
     /// World position under a physical-pixel screen position, as `[x, y]`.
     pub fn screen_to_world(&mut self, x: f32, y: f32) -> Result<Vec<f32>, JsError> {
-        let w = self.inner_mut()?.scene.camera().screen_to_world([x, y]);
+        let w = self.inner_quiet()?.scene.camera().screen_to_world([x, y]);
         Ok(vec![w[0], w[1]])
     }
 
     /// Physical-pixel position of a node, or an empty array for an unknown index.
     pub fn node_screen_position(&mut self, index: u32) -> Result<Vec<f32>, JsError> {
         Ok(self
-            .inner_mut()?
+            .inner_quiet()?
             .scene
             .node_screen_position(index as usize)
             .map_or_else(Vec::new, |p| vec![p[0], p[1]]))

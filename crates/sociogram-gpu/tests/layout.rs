@@ -10,6 +10,7 @@ fn pure(spring: f32, gravity: f32, repulsion: f32) -> GridLayoutConfig {
     GridLayoutConfig {
         base: LayoutConfig {
             gravity,
+            center: 0.0,
             repulsion,
             link_spring: spring,
             link_distance: 30.0,
@@ -358,4 +359,116 @@ fn a_hold_keeps_the_layout_awake_even_when_it_would_have_cooled_down() {
         gpu.step(&ctx.device, &ctx.queue);
     }
     assert!(gpu.is_settled(), "after release it cools down again");
+}
+
+#[test]
+fn center_force_matches_the_cpu_oracle() {
+    let Some(ctx) = context() else { return };
+    let graph = snapped_graph(200);
+    let mut config = GridLayoutConfig::default();
+    config.base.center = 0.05;
+    let mut gpu = GpuLayout::new(&ctx.device, &graph, config).unwrap();
+    let mut cpu = GridLayout::new(&graph, config).unwrap();
+    for (steps, tolerance) in [(1usize, 1e-3f32), (4, 1e-2)] {
+        for _ in 0..steps {
+            gpu.step(&ctx.device, &ctx.queue);
+            cpu.step(&graph);
+        }
+        let got = gpu.read_positions(&ctx.device, &ctx.queue);
+        let diff = max_abs_diff(&got, cpu.positions());
+        assert!(diff < tolerance, "GPU and CPU differ by {diff}");
+    }
+    // The force must actually do something, or agreement would prove nothing.
+    let mut without = GridLayout::new(&graph, GridLayoutConfig::default()).unwrap();
+    for _ in 0..5 {
+        without.step(&graph);
+    }
+    assert!(max_abs_diff(cpu.positions(), without.positions()) > 1.0);
+}
+
+#[test]
+fn held_only_steps_move_just_the_held_node_and_keep_energy_and_velocities() {
+    let Some(ctx) = context() else { return };
+    // 100 apart with a rest length of 30: both nodes pick up velocity at once.
+    let graph = Graph::new(GraphData {
+        node_count: 2,
+        edges: vec![[0, 1]],
+        positions: Some(vec![[0.0, 0.0], [100.0, 0.0]]),
+        ..Default::default()
+    })
+    .unwrap();
+    let mut config = pure(0.1, 0.0, 0.0);
+    config.base.alpha_decay = 0.01; // so a decay during held steps would show
+    let new = || GpuLayout::new(&ctx.device, &graph, config).unwrap();
+    let (mut held, mut control) = (new(), new()); // identical histories
+    for gpu in [&mut held, &mut control] {
+        for _ in 0..3 {
+            gpu.step(&ctx.device, &ctx.queue);
+        }
+    }
+    let before = held.read_positions(&ctx.device, &ctx.queue);
+    let energy = held.alpha();
+    held.hold(0, before[0], 0.0).unwrap(); // held where it already is
+    for _ in 0..5 {
+        held.step_held_only(&ctx.device, &ctx.queue);
+    }
+    assert_eq!(held.read_positions(&ctx.device, &ctx.queue), before);
+    assert_eq!(held.alpha(), energy, "no decay");
+    // Node 1 kept its velocity: its next normal step matches the untouched layout.
+    held.release();
+    held.step(&ctx.device, &ctx.queue);
+    control.step(&ctx.device, &ctx.queue);
+    let a = held.read_positions(&ctx.device, &ctx.queue);
+    let b = control.read_positions(&ctx.device, &ctx.queue);
+    assert!(dist(b[1], before[1]) > 0.1, "node 1 really was moving");
+    assert!(
+        dist(a[1], b[1]) < 1e-3,
+        "velocity kept: {:?} vs {:?}",
+        a[1],
+        b[1]
+    );
+    // The held node follows a target while the other stays.
+    held.hold(0, [-50.0, 10.0], 0.0).unwrap();
+    held.step_held_only(&ctx.device, &ctx.queue);
+    let after = held.read_positions(&ctx.device, &ctx.queue);
+    assert!(dist(after[0], [-50.0, 10.0]) < 1e-3);
+    assert_eq!(after[1], a[1]);
+    held.release();
+    held.step_held_only(&ctx.device, &ctx.queue); // no hold: nothing happens
+    assert_eq!(held.read_positions(&ctx.device, &ctx.queue), after);
+}
+
+#[test]
+fn settings_apply_at_run_time_and_invalid_ones_change_nothing() {
+    let Some(ctx) = context() else { return };
+    let mut gpu = GpuLayout::new(&ctx.device, &two_nodes_30_apart(), pure(0.1, 0.0, 0.0)).unwrap();
+    let mut wider = gpu.settings();
+    wider.link_distance = 60.0;
+    gpu.set_settings(wider).unwrap();
+    for _ in 0..500 {
+        gpu.step(&ctx.device, &ctx.queue);
+    }
+    let p = gpu.read_positions(&ctx.device, &ctx.queue);
+    assert!(
+        (dist(p[0], p[1]) - 60.0).abs() < 0.05,
+        "got {}",
+        dist(p[0], p[1])
+    );
+    let mut bad = wider;
+    bad.friction = 1.0;
+    assert!(matches!(
+        gpu.set_settings(bad),
+        Err(GpuError::InvalidInput(_))
+    ));
+    assert_eq!(gpu.settings(), wider);
+}
+
+#[test]
+fn energy_is_clamped() {
+    let Some(ctx) = context() else { return };
+    let mut gpu = GpuLayout::new(&ctx.device, &two_nodes_30_apart(), pure(0.1, 0.0, 0.0)).unwrap();
+    for (input, want) in [(0.5, 0.5), (-1.0, 0.0), (7.0, 1.0), (f32::NAN, 0.0)] {
+        gpu.set_energy(input);
+        assert_eq!(gpu.alpha(), want);
+    }
 }

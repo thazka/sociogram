@@ -58,6 +58,7 @@ impl GridLayoutConfig {
                 "space_half must be a positive finite number".into(),
             ));
         }
+        self.base.validate()?;
         Ok(())
     }
 }
@@ -217,6 +218,36 @@ impl GridLayout {
             .map(|l| level_start(cfg.grid_dim, l))
             .collect();
 
+        // Centre of mass from the coarsest level, as the shader computes it.
+        let com = if c.center != 0.0 && !old.is_empty() {
+            let top = level_count(cfg.grid_dim) - 1;
+            let d = cfg.grid_dim >> top;
+            let cell_size = 2.0 * half / d as f32;
+            let mut sum = [0.0f32; 2];
+            for y in 0..d {
+                for x in 0..d {
+                    let cell = cells[starts[top as usize] + (y * d + x) as usize];
+                    if cell[0] == 0 {
+                        continue;
+                    }
+                    let fc = cell[0] as f32 * FIXED_SCALE;
+                    // The sums are truncated to 1/4096 of a cell. Adding half a unit
+                    // per node removes the bias, which would otherwise drag the
+                    // whole graph towards -x, -y step after step.
+                    let bias = 0.5 * cell[0] as f32;
+                    let p = [
+                        (x as f32 + (cell[1] as f32 + bias) / fc) * cell_size - half,
+                        (y as f32 + (cell[2] as f32 + bias) / fc) * cell_size - half,
+                    ];
+                    sum[0] += p[0] * cell[0] as f32;
+                    sum[1] += p[1] * cell[0] as f32;
+                }
+            }
+            [sum[0] / old.len() as f32, sum[1] / old.len() as f32]
+        } else {
+            [0.0; 2]
+        };
+
         for i in 0..old.len() {
             let p = old[i];
             let (c0, u0) = locate0(p, &cfg);
@@ -267,6 +298,10 @@ impl GridLayout {
 
             v[0] -= p[0] * c.gravity * a;
             v[1] -= p[1] * c.gravity * a;
+            if c.center != 0.0 {
+                v[0] += (com[0] - p[0]) * c.center * a;
+                v[1] += (com[1] - p[1]) * c.center * a;
+            }
             v[0] *= 1.0 - c.friction;
             v[1] *= 1.0 - c.friction;
             self.velocities[i] = v;
@@ -281,203 +316,4 @@ impl GridLayout {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::graph::GraphData;
-    use crate::rng::Rng;
-
-    fn cfg(spring: f32, gravity: f32, repulsion: f32) -> GridLayoutConfig {
-        GridLayoutConfig {
-            base: LayoutConfig {
-                gravity,
-                repulsion,
-                link_spring: spring,
-                link_distance: 30.0,
-                friction: 0.2,
-                alpha_decay: 0.0,
-                alpha_min: 0.001,
-            },
-            ..Default::default()
-        }
-    }
-
-    fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
-        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
-    }
-
-    #[test]
-    fn validates_config() {
-        assert!(GridLayoutConfig::default().validate().is_ok());
-        for bad in [0, 1, 2, 3, 6, 100, 512] {
-            let c = GridLayoutConfig {
-                grid_dim: bad,
-                ..Default::default()
-            };
-            assert!(c.validate().is_err(), "grid_dim {bad} should be rejected");
-        }
-        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY] {
-            let c = GridLayoutConfig {
-                space_half: bad,
-                ..Default::default()
-            };
-            assert!(c.validate().is_err());
-        }
-    }
-
-    #[test]
-    fn level_layout_is_consistent() {
-        assert_eq!(level_count(4), 1);
-        assert_eq!(level_count(128), 6);
-        assert_eq!(total_cells(4), 16);
-        assert_eq!(total_cells(8), 64 + 16);
-    }
-
-    #[test]
-    fn interactions_partition_all_other_nodes_exactly_once() {
-        // For every node, the visited cells (the node's own cell is visited
-        // once, at level 0, and still contains the node itself) must account
-        // for every node exactly once: the sum of visited counts equals n.
-        // Checked for several grid sizes and random positions.
-        for grid_dim in [4u32, 8, 16, 64, 128] {
-            let mut rng = Rng::new(5);
-            let n = 300;
-            let positions: Vec<[f32; 2]> = (0..n)
-                .map(|_| {
-                    [
-                        rng.next_f32() * 2000.0 - 1000.0,
-                        rng.next_f32() * 2000.0 - 1000.0,
-                    ]
-                })
-                .collect();
-            let graph = Graph::new(GraphData {
-                node_count: n,
-                positions: Some(positions.clone()),
-                ..Default::default()
-            })
-            .unwrap();
-            let config = GridLayoutConfig {
-                grid_dim,
-                ..Default::default()
-            };
-            let layout = GridLayout::new(&graph, config).unwrap();
-            let cells = layout.accumulate(&positions);
-            for p in &positions {
-                let (c0, _) = locate0(*p, &config);
-                let mut total = 0;
-                visit_interactions(grid_dim, c0, |level, x, y| {
-                    let d = (grid_dim >> level) as i32;
-                    let idx = level_start(grid_dim, level) + (y * d + x) as usize;
-                    total += cells[idx][0];
-                });
-                assert_eq!(total, n as i32, "grid_dim {grid_dim}");
-            }
-        }
-    }
-
-    #[test]
-    fn spring_converges_to_link_distance() {
-        let g = Graph::new(GraphData {
-            node_count: 2,
-            edges: vec![[0, 1]],
-            positions: Some(vec![[0.0, 0.0], [1.0, 0.0]]),
-            ..Default::default()
-        })
-        .unwrap();
-        let mut l = GridLayout::new(&g, cfg(0.1, 0.0, 0.0)).unwrap();
-        for _ in 0..500 {
-            l.step(&g);
-        }
-        let p = l.positions();
-        assert!((dist(p[0], p[1]) - 30.0).abs() < 0.01);
-    }
-
-    #[test]
-    fn nodes_in_the_same_cell_still_repel() {
-        // Finest cell size is 16, so both nodes share a cell.
-        let g = Graph::new(GraphData {
-            node_count: 2,
-            positions: Some(vec![[0.5, 0.0], [1.5, 0.0]]),
-            ..Default::default()
-        })
-        .unwrap();
-        let mut l = GridLayout::new(&g, cfg(0.0, 0.0, 1.0)).unwrap();
-        for _ in 0..10 {
-            l.step(&g);
-        }
-        let p = l.positions();
-        assert!(dist(p[0], p[1]) > 1.0);
-    }
-
-    #[test]
-    fn far_apart_nodes_repel_through_coarse_levels() {
-        let g = Graph::new(GraphData {
-            node_count: 2,
-            positions: Some(vec![[-900.0, 0.0], [900.0, 0.0]]),
-            ..Default::default()
-        })
-        .unwrap();
-        let mut l = GridLayout::new(&g, cfg(0.0, 0.0, 1.0e6)).unwrap();
-        l.step(&g);
-        let p = l.positions();
-        assert!(p[0][0] < -900.0 && p[1][0] > 900.0, "{p:?}");
-    }
-
-    #[test]
-    fn positions_are_clamped_to_the_space() {
-        let g = Graph::new(GraphData {
-            node_count: 2,
-            positions: Some(vec![[1023.0, 0.0], [1023.5, 0.0]]),
-            ..Default::default()
-        })
-        .unwrap();
-        let mut l = GridLayout::new(&g, cfg(0.0, 0.0, 1.0e6)).unwrap();
-        for _ in 0..20 {
-            l.step(&g);
-        }
-        for p in l.positions() {
-            assert!(p[0].abs() <= 1024.0 && p[1].abs() <= 1024.0);
-            assert!(p[0].is_finite() && p[1].is_finite());
-        }
-    }
-
-    #[test]
-    fn default_config_stays_finite_and_settles() {
-        let n = 200u32;
-        let edges: Vec<[u32; 2]> = (0..n).map(|i| [i, (i + 1) % n]).collect();
-        let g = Graph::new(GraphData {
-            node_count: n as usize,
-            edges,
-            ..Default::default()
-        })
-        .unwrap();
-        let mut l = GridLayout::new(&g, GridLayoutConfig::default()).unwrap();
-        for _ in 0..800 {
-            l.step(&g);
-        }
-        assert!(l
-            .positions()
-            .iter()
-            .all(|p| p[0].is_finite() && p[1].is_finite()));
-        assert!(l.is_settled());
-    }
-
-    #[test]
-    fn layout_is_deterministic() {
-        let n = 50u32;
-        let edges: Vec<[u32; 2]> = (0..n).map(|i| [i, (i * 7 + 3) % n]).collect();
-        let g = Graph::new(GraphData {
-            node_count: n as usize,
-            edges,
-            ..Default::default()
-        })
-        .unwrap();
-        let run = || {
-            let mut l = GridLayout::new(&g, GridLayoutConfig::default()).unwrap();
-            for _ in 0..100 {
-                l.step(&g);
-            }
-            l.positions().to_vec()
-        };
-        assert_eq!(run(), run());
-    }
-}
+mod tests;

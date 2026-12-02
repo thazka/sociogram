@@ -3,6 +3,7 @@
 // from either place works.
 
 import type { ClickSelection } from "./pointer.js";
+import type { LayoutSettings } from "./simulation.js";
 
 export interface GraphData {
   nodeCount: number;
@@ -39,6 +40,10 @@ export interface SociogramOptions {
   clickSelection?: ClickSelection;
   /** Dim everything outside the selection. Default `true`. */
   dimUnselected?: boolean;
+  /** Run the force simulation. Omit for automatic: on when there are links or the data has no positions. */
+  simulationEnabled?: boolean;
+  /** Force settings applied when the view is created. */
+  layout?: Partial<LayoutSettings>;
 }
 
 /** A node drag started, moved or ended. `x` and `y` are world coordinates. */
@@ -65,6 +70,21 @@ export interface SociogramEvents {
   nodeDragEnd: (e: NodeDragEvent) => void;
   /** The selection changed through the pointer or the API. */
   selectionChange: (e: SelectionChange) => void;
+  simulationStart: () => void;
+  simulationPause: () => void;
+  simulationResume: () => void;
+  /** The simulation stopped: cooled down, stopped, stepped or switched off. */
+  simulationEnd: () => void;
+  /** Once per frame in which the layout stepped. */
+  simulationTick: (e: SimulationTick) => void;
   /** Fired once if the render loop stopped because of an error. */
   error: (error: Error) => void;
+}
+
+export interface SimulationTick {
+  /** Layout energy, 0..1. */
+  energy: number;
+  /** The node under the pointer, if any, with its world position. */
+  hoveredIndex?: number;
+  hoveredPosition?: { x: number; y: number };
 }

@@ -1,15 +1,17 @@
 import { WasmLoadError, WebGpuUnsupportedError } from "./errors.js";
 import init, { Sociogram } from "./wasm/sociogram_web.js";
 import { toIndices } from "./indices.js";
-import { DomOverlay } from "./overlay.js";
-import { adaptEngine, OP_CODE } from "./pointer-engine.js";
-import { PointerMachine } from "./pointer.js";
-import type { ClickSelection, SelectOp, SelectionTool } from "./pointer.js";
+import type { DomOverlay } from "./overlay.js";
+import { startFrameLoop } from "./frame-loop.js";
+import { OP_CODE } from "./pointer-engine.js";
+import { wirePointer } from "./pointer-wiring.js";
+import { clampSide, observeCanvasSize } from "./resize.js";
+import { capturePng } from "./screenshot.js";
+import { buildTick, SimulationNotifier } from "./simulation-events.js";
+import { mergeSettings, settingsFromArray, settingsToArray, stateFromCode } from "./simulation.js";
+import type { LayoutSettings, SimulationEventName, SimulationState } from "./simulation.js";
+import type { ClickSelection, PointerMachine, SelectOp, SelectionTool } from "./pointer.js";
 
-/** Largest drawing-buffer side, matching the engine's limit. */
-const MAX_SIDE = 8192;
-/** Frames between position snapshots used for picking. */
-const SNAPSHOT_EVERY = 6;
 const CAPTURE_TIMEOUT_MS = 10_000;
 const IDLE_TIMEOUT_MS = 30_000;
 
@@ -18,11 +20,20 @@ import type {
   LinkFadeMode,
   NodeDragEvent,
   SelectionChange,
+  SimulationTick,
   SociogramEvents,
   SociogramOptions,
 } from "./types.js";
 
-export type { GraphData, LinkFadeMode, NodeDragEvent, SelectionChange, SociogramEvents, SociogramOptions };
+export type {
+  GraphData,
+  LinkFadeMode,
+  NodeDragEvent,
+  SelectionChange,
+  SimulationTick,
+  SociogramEvents,
+  SociogramOptions,
+};
 
 type Listeners = { [K in keyof SociogramEvents]: Set<SociogramEvents[K]> };
 
@@ -51,12 +62,24 @@ export class SociogramView {
     nodeDrag: new Set(),
     nodeDragEnd: new Set(),
     selectionChange: new Set(),
+    simulationStart: new Set(),
+    simulationPause: new Set(),
+    simulationResume: new Set(),
+    simulationEnd: new Set(),
+    simulationTick: new Set(),
     error: new Set(),
   };
+  readonly #simulation = new SimulationNotifier({
+    observe: () => {
+      const engine = this.#engine;
+      if (engine === undefined) return undefined;
+      return { state: stateFromCode(engine.simulation_state()), ticked: engine.take_ticks() > 0 };
+    },
+    deliver: (name) => this.#deliverSimulation(name),
+  });
   readonly #cleanup: Array<() => void> = [];
   #engine: Sociogram | undefined;
-  #raf = 0;
-  #frameCount = 0;
+  #stopLoop: (() => void) | undefined;
   #hovered = -1;
   #pointer: { x: number; y: number } | undefined;
   #hoverDirty = false;
@@ -100,6 +123,16 @@ export class SociogramView {
     }
     engine.set_drag_heat(heat);
     engine.set_dim_unselected(options.dimUnselected ?? true);
+    try {
+      if (options.simulationEnabled !== undefined) engine.set_simulation_enabled(options.simulationEnabled ? 1 : 2);
+      if (options.layout !== undefined) {
+        const merged = mergeSettings(settingsFromArray(engine.layout_settings()), options.layout);
+        engine.set_layout_settings(settingsToArray(merged));
+      }
+    } catch (e) {
+      engine.free();
+      throw e;
+    }
     const view = new SociogramView(canvas, engine, options.maxPixelRatio ?? Infinity, options);
     view.#attach();
     return view;
@@ -116,6 +149,8 @@ export class SociogramView {
     const hadSelection = engine.selection_active();
     engine.set_data(data.nodeCount, edges, data.positions, data.sizes, data.colors);
     if (hadSelection) this.#emitSelection(); // new data starts without a selection
+    this.#setHover(-1); // the hovered index belonged to the old graph
+    this.#syncSimulation();
   }
 
   on<K extends keyof SociogramEvents>(event: K, listener: SociogramEvents[K]): () => void {
@@ -130,7 +165,63 @@ export class SociogramView {
 
   /** Make the layout move again. */
   reheat(): void {
-    this.#live().reheat();
+    this.#control((e) => e.reheat());
+  }
+
+  pauseSimulation(): void {
+    this.#control((e) => e.sim_pause());
+  }
+
+  /** Continue a paused simulation (a stopped one needs `startSimulation`). */
+  resumeSimulation(): void {
+    this.#control((e) => e.sim_resume());
+  }
+
+  /** Run with this energy, 0 to 1 (0 is over at once). */
+  startSimulation(energy = 1): void {
+    if (!Number.isFinite(energy) || energy < 0 || energy > 1) {
+      throw new RangeError("startSimulation: energy must be between 0 and 1");
+    }
+    this.#control((e) => e.sim_start(energy));
+  }
+
+  stopSimulation(): void {
+    this.#control((e) => e.sim_stop());
+  }
+
+  /** One layout step, then stopped. */
+  stepSimulation(): void {
+    this.#control((e) => e.sim_step());
+  }
+
+  get simulationState(): SimulationState {
+    return stateFromCode(this.#live().simulation_state());
+  }
+
+  /** 0 at full energy, 1 when over. */
+  get simulationProgress(): number {
+    return this.#live().simulation_progress();
+  }
+
+  get simulationAvailable(): boolean {
+    return this.#live().simulation_available();
+  }
+
+  /** Switch the simulation on or off; the choice stays for later data. */
+  setSimulationEnabled(enabled: boolean): void {
+    this.#control((e) => e.set_simulation_enabled(enabled ? 1 : 2));
+  }
+
+  /** Change some force settings. Throws `RangeError`, changing nothing, on a bad value or unknown key. */
+  setLayoutSettings(patch: Partial<LayoutSettings>): void {
+    this.#control((e) => {
+      const merged = mergeSettings(settingsFromArray(e.layout_settings()), patch);
+      e.set_layout_settings(settingsToArray(merged));
+    });
+  }
+
+  getLayoutSettings(): LayoutSettings {
+    return settingsFromArray(this.#live().layout_settings());
   }
 
   /** Switch node dragging on or off (off: a drag always pans). */
@@ -235,43 +326,45 @@ export class SociogramView {
 
   /** Render the current view offscreen and return it as a PNG. */
   async screenshot(): Promise<Blob> {
-    const engine = this.#live();
-    engine.request_capture();
-    const start = performance.now();
-    for (;;) {
-      const engine2 = this.#engine;
-      if (engine2 === undefined) throw new Error("destroyed while capturing");
-      const capture = engine2.poll_capture();
-      if (capture !== undefined) {
-        const scratch = document.createElement("canvas");
-        scratch.width = capture.width;
-        scratch.height = capture.height;
-        const ctx = scratch.getContext("2d");
-        if (ctx === null) throw new Error("2D canvas is unavailable");
-        const pixels = new Uint8ClampedArray(capture.rgba);
-        capture.free();
-        ctx.putImageData(new ImageData(pixels, scratch.width, scratch.height), 0, 0);
-        return new Promise((resolve, reject) =>
-          scratch.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encoding failed"))), "image/png"),
-        );
-      }
-      if (performance.now() - start > CAPTURE_TIMEOUT_MS) throw new Error("screenshot timed out");
-      await new Promise((r) => setTimeout(r, 4));
-    }
+    this.#live().request_capture();
+    return capturePng(() => this.#engine, CAPTURE_TIMEOUT_MS);
   }
 
   /** Stop rendering and release the GPU. Safe to call more than once. */
   destroy(): void {
     const engine = this.#engine;
     if (engine === undefined) return;
+    this.#simulation.close();
     this.#engine = undefined;
-    cancelAnimationFrame(this.#raf);
+    this.#stopLoop?.();
+    this.#stopLoop = undefined;
     this.#machine?.cancel();
     this.#overlay?.hide();
     for (const undo of this.#cleanup.splice(0)) undo();
     for (const set of Object.values(this.#listeners)) (set as Set<unknown>).clear();
     engine.destroy();
     engine.free();
+  }
+
+  #control(action: (engine: Sociogram) => void): void {
+    action(this.#live());
+    this.#syncSimulation();
+  }
+
+  #syncSimulation(): void {
+    this.#simulation.sync();
+  }
+
+  #deliverSimulation(name: SimulationEventName): void {
+    const engine = this.#engine;
+    if (engine === undefined) return;
+    if (name === "tick") {
+      // Building the payload costs wasm calls and allocations, every frame.
+      if (this.#listeners.simulationTick.size > 0) this.#emit("simulationTick", buildTick(engine, this.#hovered));
+    } else if (name === "start") this.#emit("simulationStart");
+    else if (name === "pause") this.#emit("simulationPause");
+    else if (name === "resume") this.#emit("simulationResume");
+    else this.#emit("simulationEnd");
   }
 
   #live(): Sociogram {
@@ -314,53 +407,44 @@ export class SociogramView {
 
   #attach(): void {
     const canvas = this.#canvas;
-    this.#observeSize();
+    observeCanvasSize(
+      canvas,
+      this.#maxPixelRatio,
+      () => this.#engine !== undefined,
+      (width, height) => this.#engine?.resize(width, height),
+      (undo) => this.#cleanup.push(undo),
+    );
 
-    const engine = this.#live();
-    const toInput = (e: PointerEvent) => ({
-      ...this.#toCanvas(e),
-      clientX: e.clientX,
-      clientY: e.clientY,
-      shiftKey: e.shiftKey,
-      altKey: e.altKey,
-    });
-    this.#overlay = new DomOverlay(document);
-    const machine = new PointerMachine({
-      engine: adaptEngine(engine),
-      overlay: this.#overlay,
+    const { machine, overlay } = wirePointer({
+      canvas,
+      engine: this.#live(),
       config: () => ({ dragNodes: this.#dragNodes, tool: this.#tool, clickSelection: this.#clickSelection }),
-      scale: () => canvas.width / Math.max(canvas.getBoundingClientRect().width, 1),
       hooks: {
-        dragStart: (index, x, y) => this.#emit("nodeDragStart", { index, x, y }),
+        dragStart: (index, x, y) => {
+          this.#emit("nodeDragStart", { index, x, y });
+          // A drag can restart the simulation. Delivering inside the pointer machine would let a
+          // listener destroy the view while the machine is still using the engine.
+          queueMicrotask(() => this.#syncSimulation());
+        },
         drag: (index, x, y) => this.#emit("nodeDrag", { index, x, y }),
         dragEnd: (index, x, y) => this.#emit("nodeDragEnd", { index, x, y }),
         click: (index) => this.#emit("nodeClick", index),
         selectionChanged: () => this.#emitSelection(),
       },
+      toCanvas: (e) => this.#toCanvas(e),
+      listen: (target, type, fn, options) => this.#listen(target, type, fn, options),
+      onPointerMove: (pointer, gesture) => {
+        this.#pointer = pointer;
+        if (!gesture) this.#hoverDirty = true;
+      },
+      onLeave: () => {
+        this.#pointer = undefined;
+        this.#setHover(-1);
+      },
     });
     this.#machine = machine;
+    this.#overlay = overlay;
 
-    this.#listen(canvas, "pointerdown", (e: PointerEvent) => {
-      if (e.button !== 0 || !e.isPrimary) return; // left button or first touch only
-      canvas.setPointerCapture(e.pointerId);
-      machine.down(toInput(e));
-    });
-    this.#listen(canvas, "pointermove", (e: PointerEvent) => {
-      this.#pointer = this.#toCanvas(e);
-      if (machine.busy) machine.move(toInput(e));
-      else this.#hoverDirty = true;
-    });
-    this.#listen(canvas, "pointerup", (e: PointerEvent) => {
-      if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-      machine.up(toInput(e));
-    });
-    this.#listen(canvas, "pointercancel", () => machine.cancel());
-    this.#listen(canvas, "lostpointercapture", () => machine.cancel());
-    this.#listen(window, "blur", () => machine.cancel());
-    this.#listen(canvas, "pointerleave", () => {
-      this.#pointer = undefined;
-      this.#setHover(-1);
-    });
     this.#listen(
       canvas,
       "wheel",
@@ -376,31 +460,17 @@ export class SociogramView {
       { passive: false },
     );
 
-    let lastFrameAt: number | undefined;
-    const loop = (now: number): void => {
-      const engine = this.#engine;
-      if (engine === undefined) return;
-      try {
-        // Frame pacing feeds the adaptive link detail: slow frames on a large
-        // graph make long links fade sooner, fast frames bring them back.
-        if (lastFrameAt !== undefined) engine.report_frame_time(now - lastFrameAt);
-        lastFrameAt = now;
-        engine.frame();
-        if (this.#frameCount % SNAPSHOT_EVERY === 0) engine.request_snapshot();
-        engine.poll_snapshot();
-        this.#frameCount++;
+    this.#stopLoop = startFrameLoop({
+      engine: () => this.#engine,
+      afterFrame: () => this.#syncSimulation(),
+      afterSnapshot: (engine) => {
         if (this.#hoverDirty && this.#pointer !== undefined && !machine.busy) {
           this.#hoverDirty = false;
           this.#setHover(engine.pick(this.#pointer.x, this.#pointer.y));
         }
-      } catch (e) {
-        // A broken render loop must not keep spinning; tell the owner once.
-        this.#emit("error", e instanceof Error ? e : new Error(String(e)));
-        return;
-      }
-      this.#raf = requestAnimationFrame(loop);
-    };
-    this.#raf = requestAnimationFrame(loop);
+      },
+      failed: (error) => this.#emit("error", error),
+    });
   }
 
   #setHover(index: number): void {
@@ -409,69 +479,4 @@ export class SociogramView {
     this.#canvas.style.cursor = index >= 0 ? "pointer" : "";
     this.#emit("nodeHover", index >= 0 ? index : null);
   }
-
-  /** Keep the drawing buffer at device resolution (HiDPI aware). */
-  #observeSize(): void {
-    const canvas = this.#canvas;
-    const apply = (w: number, h: number): void => {
-      const engine = this.#engine;
-      if (engine === undefined) return;
-      const width = clampSide(w);
-      const height = clampSide(h);
-      if (width === canvas.width && height === canvas.height) return;
-      canvas.width = width;
-      canvas.height = height;
-      engine.resize(width, height);
-    };
-    const fromCssSize = (cssW: number, cssH: number): void => {
-      const ratio = Math.min(this.#maxPixelRatio, window.devicePixelRatio || 1);
-      apply(cssW * ratio, cssH * ratio);
-    };
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[entries.length - 1];
-      const css = entry?.contentBoxSize[0];
-      if (entry === undefined || css === undefined) return;
-      const ratio = Math.min(this.#maxPixelRatio, window.devicePixelRatio || 1);
-      let w = css.inlineSize * ratio;
-      let h = css.blockSize * ratio;
-      // The browser's own device-pixel size is snapped to whole pixels, which
-      // keeps edges crisp at fractional ratios (125%, 150%). Only trust it when
-      // it agrees with CSS size x ratio: some environments (device emulation)
-      // report CSS pixels there, which would leave the canvas blurry.
-      const device = entry.devicePixelContentBoxSize?.[0];
-      if (
-        device !== undefined &&
-        Math.abs(device.inlineSize - w) <= 2 &&
-        Math.abs(device.blockSize - h) <= 2
-      ) {
-        w = device.inlineSize;
-        h = device.blockSize;
-      }
-      apply(w, h);
-    });
-    try {
-      observer.observe(canvas, { box: "device-pixel-content-box" });
-    } catch {
-      observer.observe(canvas);
-    }
-    this.#cleanup.push(() => observer.disconnect());
-
-    // Moving the window to another monitor, or browser zoom, changes the ratio
-    // without necessarily changing the CSS size.
-    const watchRatio = (): void => {
-      const query = matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-      const onChange = (): void => {
-        const r = canvas.getBoundingClientRect();
-        fromCssSize(r.width, r.height);
-        watchRatio();
-      };
-      query.addEventListener("change", onChange, { once: true });
-      this.#cleanup.push(() => query.removeEventListener("change", onChange));
-    };
-    watchRatio();
-  }
-}
-
-function clampSide(n: number): number {
-  return Math.min(MAX_SIDE, Math.max(1, Math.round(n)));
 }

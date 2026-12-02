@@ -187,6 +187,115 @@ try {
   check("unknown or malformed node indices throw a RangeError", badIndices.every((r) => r === "RangeError"), JSON.stringify(badIndices));
   await page.evaluate(`window.__view.setPinnedNodes([])`);
 
+  // simulation controls: pause freezes, step moves once, resume moves, events fire in order
+  const positionsNow = () => page.evaluate(`[0, 1, 2, 3, 4].map((i) => window.__view.nodeScreenPosition(i))`);
+  const moved = (a, b) => a.reduce((m, p, i) => Math.max(m, Math.hypot(p.x - b[i].x, p.y - b[i].y)), 0);
+  await page.evaluate(`(() => {
+    const v = window.__view;
+    window.__events7 = [];
+    window.__ticks = 0;
+    for (const n of ["simulationStart", "simulationPause", "simulationResume", "simulationEnd"]) v.on(n, () => window.__events7.push(n));
+    v.on("simulationTick", () => window.__ticks++);
+    v.startSimulation(1);
+  })()`);
+  await sleep(300);
+  await page.evaluate(`window.__view.pauseSimulation()`);
+  await sleep(400);
+  const frozenA = await positionsNow();
+  await sleep(600);
+  check("pause freezes the layout", moved(frozenA, await positionsNow()) < 0.01 && (await page.evaluate(`window.__view.simulationState`)) === "paused");
+  await page.evaluate(`window.__ticks = 0; window.__view.stepSimulation()`);
+  await sleep(500);
+  const stepped = await positionsNow();
+  const ticks = await page.evaluate(`window.__ticks`);
+  await sleep(500);
+  check("step runs one layout step and stops", ticks === 1 && moved(stepped, await positionsNow()) < 0.01 && (await page.evaluate(`window.__view.simulationState`)) === "stopped", `ticks ${ticks}`);
+  check("step actually moved the graph", moved(frozenA, stepped) > 0.001);
+  // Disturb the graph first: reheating a layout that is at rest barely moves it.
+  await page.evaluate(`window.__view.setLayoutSettings({ linkDistance: 70 }); window.__view.pauseSimulation()`);
+  await sleep(300);
+  const beforeResume = await positionsNow();
+  await page.evaluate(`window.__view.resumeSimulation()`);
+  await sleep(600);
+  check("resume moves the graph again", moved(beforeResume, await positionsNow()) > 0.5);
+  await page.evaluate(`window.__view.stopSimulation(); window.__view.setLayoutSettings({ linkDistance: 30 }); window.__view.stopSimulation()`);
+  await sleep(200);
+  const beforeStart = await positionsNow();
+  const progressStopped = await page.evaluate(`window.__view.simulationProgress`);
+  await page.evaluate(`window.__tick = null; window.__view.on("simulationTick", (e) => (window.__tick = e)); window.__view.startSimulation(1)`);
+  const hoverAt = (await positionsNow())[0];
+  await page.mouse.move(hoverAt.x, hoverAt.y);
+  await sleep(600);
+  check("start moves the graph again", moved(beforeStart, await positionsNow()) > 0.5);
+  const tick = await page.evaluate(`window.__tick`);
+  check("a tick carries the energy", tick !== null && tick.energy > 0 && tick.energy <= 1, JSON.stringify(tick));
+  check("progress is 1 when stopped", progressStopped === 1, String(progressStopped));
+  // The hovered node moves while the layout runs, so only check the shape when one is reported.
+  check(
+    "a hovered node in a tick has an index and a position",
+    tick === null || tick.hoveredIndex === undefined || (Number.isInteger(tick.hoveredIndex) && Number.isFinite(tick.hoveredPosition.x)),
+    JSON.stringify(tick),
+  );
+  const created = await page.evaluate(`(async () => {
+    const { SociogramView } = await import("/packages/sociogram/dist/index.js");
+    const c = document.createElement("canvas");
+    c.style.cssText = "position:fixed;right:0;bottom:0;width:160px;height:120px";
+    document.body.appendChild(c);
+    const v = await SociogramView.create(c, { simulationEnabled: false, layout: { linkDistance: 55 } });
+    v.setData({ nodeCount: 2, edges: [0, 1] });
+    const result = [v.simulationAvailable, v.getLayoutSettings().linkDistance, v.simulationState, v.simulationProgress];
+    v.destroy();
+    c.remove();
+    return JSON.stringify(result);
+  })()`);
+  check("create options apply: switched off, with the given setting", created === '[false,55,"stopped",1]', created);
+  await page.evaluate(`window.__view.pauseSimulation(); window.__view.resumeSimulation(); window.__view.stopSimulation()`);
+  await sleep(300);
+  const order = await page.evaluate(`window.__events7.slice(-4).join(",")`);
+  check("simulation events arrive in order", order === "simulationPause,simulationResume,simulationEnd" || order.endsWith("simulationPause,simulationResume,simulationEnd"), order);
+  const stopped = await positionsNow();
+  await page.evaluate(`window.__view.setLayoutSettings({ linkDistance: 90 })`);
+  await sleep(1000);
+  check("changing a setting moves a stopped graph", moved(stopped, await positionsNow()) > 0.5);
+  const settingsError = await page.evaluate(`(() => { const r = []; for (const p of [{ friction: 1 }, { gravty: 1 }]) { try { window.__view.setLayoutSettings(p); r.push("no error"); } catch (e) { r.push(e instanceof RangeError ? "RangeError" : e.message); } } return r.join(); })()`);
+  check("bad settings throw a RangeError", settingsError === "RangeError,RangeError", settingsError);
+  await page.evaluate(`window.__view.setSimulationEnabled(false)`);
+  await sleep(400);
+  const off = await positionsNow();
+  await page.evaluate(`window.__view.reheat()`);
+  await sleep(700);
+  check("a switched-off simulation does not move", moved(off, await positionsNow()) < 0.01);
+  await page.evaluate(`window.__view.setSimulationEnabled(true); window.__view.setLayoutSettings({ linkDistance: 30 })`);
+
+
+  // a still graph is not redrawn, but its picture stays on screen and still reacts to changes
+  await page.evaluate(`window.__view.stopSimulation()`);
+  await sleep(600);
+  const onScreen = async () => {
+    const png = PNG.sync.read(await page.screenshot());
+    let n = 0;
+    for (let i = 0; i < png.data.length; i += 4) if (png.data[i] + png.data[i + 1] + png.data[i + 2] > 90) n++;
+    return { png, n };
+  };
+  const still1 = await onScreen();
+  await sleep(1200);
+  const still2 = await onScreen();
+  check("a still graph keeps its picture on screen", still1.n > 500 && Math.abs(still1.n - still2.n) < 5, `${still1.n} then ${still2.n} lit pixels`);
+  await page.mouse.move(240, 180);
+  await page.mouse.wheel({ deltaY: -300 });
+  await sleep(300);
+  const zoomed = await onScreen();
+  let zoomDiff = 0;
+  for (let i = 0; i < still2.png.data.length; i += 4) if (still2.png.data[i] !== zoomed.png.data[i] || still2.png.data[i + 1] !== zoomed.png.data[i + 1]) zoomDiff++;
+  check("a still graph redraws when the camera changes", zoomDiff > 2000, `${zoomDiff} pixels differ`);
+  await page.evaluate(`window.__view.setSelection([0, 1, 2])`);
+  await sleep(300);
+  const selected = await onScreen();
+  let selDiff = 0;
+  for (let i = 0; i < zoomed.png.data.length; i += 4) if (zoomed.png.data[i] !== selected.png.data[i] || zoomed.png.data[i + 1] !== selected.png.data[i + 1]) selDiff++;
+  check("a still graph redraws when the selection changes", selDiff > 500, `${selDiff} pixels differ`);
+  await page.evaluate(`window.__view.clearSelection(); window.__view.setSimulationEnabled(true); window.__view.setLayoutSettings({ linkDistance: 30 })`);
+
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);
   check("invalid data throws a clear error", /invalid graph/i.test(bad), bad);

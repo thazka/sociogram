@@ -8,8 +8,10 @@ use std::sync::{Arc, Mutex};
 
 mod capture;
 mod interaction;
+mod simulation;
 
 pub use interaction::{SelectHit, SelectionSummary, MAX_INDEX_LIST, MAX_POLYGON_VERTICES};
+pub use simulation::SimulationState;
 
 use crate::lod::{adapt_lod, auto_space_half, LinkFade, LINK_FADE_AUTO_MIN_LINKS};
 use capture::CaptureJob;
@@ -126,6 +128,7 @@ pub struct Scene {
     /// The validated graph, kept for selection (edges and neighbours).
     graph: Option<Graph>,
     interaction: interaction::InteractionState,
+    simulation: simulation::SimulationControl,
 }
 
 fn bounds(points: &[[f32; 2]]) -> Option<([f32; 2], [f32; 2])> {
@@ -168,6 +171,7 @@ impl Scene {
             idle_waiting: false,
             graph: None,
             interaction: Default::default(),
+            simulation: Default::default(),
         }
     }
 
@@ -185,12 +189,14 @@ impl Scene {
 
     /// Replace the graph. On error the previous graph stays in place.
     pub fn set_data(&mut self, device: &wgpu::Device, data: GraphData) -> Result<(), SceneError> {
+        let has_positions = data.positions.is_some();
         let graph = Graph::new(data)?;
         if graph.node_count() == 0 {
             self.layout = None;
             self.link_count = 0;
             self.graph = None;
             self.reset_interaction(0, 0);
+            self.reset_simulation(false, has_positions);
             self.renderer.set_nodes(device, &[]);
             self.renderer.set_links(device, &[]);
             self.reset_snapshot(Vec::new(), 0.0);
@@ -217,6 +223,7 @@ impl Scene {
         let max_size = graph.sizes().iter().copied().fold(0.0, f32::max);
         self.reset_snapshot(graph.positions().to_vec(), max_size);
         self.reset_interaction(graph.node_count(), graph.edge_count());
+        self.reset_simulation(graph.edge_count() > 0, has_positions);
         self.interaction.edge_instance = sociogram_gpu::edge_instance_map(&graph);
         self.graph = Some(graph);
         self.layout = Some(layout);
@@ -315,40 +322,11 @@ impl Scene {
         false
     }
 
-    /// Restart the layout cooling so the graph moves again.
-    pub fn reheat(&mut self) {
-        if let Some(l) = &mut self.layout {
-            l.reheat();
-        }
-    }
-
     /// Run layout steps and draw one frame into `view`.
     pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView) {
         self.apply_link_fade();
         self.renderer.set_camera(queue, &self.camera);
-        // Back-pressure: never queue a new batch of layout steps while the
-        // previous one is still running. Without this the CPU submits work
-        // faster than the GPU finishes it, the queue grows without bound and a
-        // single frame can stall for many seconds on large graphs.
-        if let Some(layout) = &mut self.layout {
-            if !self.layout_busy.load(Ordering::Acquire) {
-                let mut stepped = false;
-                for _ in 0..self.options.steps_per_frame {
-                    if layout.is_settled() {
-                        break;
-                    }
-                    layout.step(device, queue);
-                    stepped = true;
-                }
-                if stepped {
-                    self.renderer
-                        .set_positions(device, layout.positions_buffer());
-                    self.layout_busy.store(true, Ordering::Release);
-                    let busy = Arc::clone(&self.layout_busy);
-                    queue.on_submitted_work_done(move || busy.store(false, Ordering::Release));
-                }
-            }
-        }
+        self.advance_layout(device, queue);
         let mut encoder = device.create_command_encoder(&Default::default());
         self.renderer
             .render(&mut encoder, view, self.options.background);
@@ -356,16 +334,19 @@ impl Scene {
     }
 
     /// Start copying the current positions to the CPU (for picking and fitting).
-    /// Does nothing while a previous readback is still in flight. The result is
+    /// Returns whether a copy was started: false while a previous readback is
+    /// still in flight, or when there is no layout. The result is
     /// picked up by [`Scene::poll_snapshot`]; on native targets the caller must
     /// also poll the device for the copy to complete.
-    pub fn request_snapshot(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let Some(layout) = &self.layout else { return };
+    pub fn request_snapshot(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+        let Some(layout) = &self.layout else {
+            return false;
+        };
         // One readback at a time. It queues behind the layout steps already
         // submitted, so a snapshot arrives within a frame or two even while the
         // layout is running; the camera must keep following a growing graph.
         if self.readback.is_some() {
-            return;
+            return false;
         }
         let size = layout.node_count() as u64 * std::mem::size_of::<[f32; 2]>() as u64;
         let buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -386,6 +367,7 @@ impl Scene {
             }
         });
         self.readback = Some(Readback { buffer, status });
+        true
     }
 
     /// Apply a finished readback. Returns true when the snapshot was updated.

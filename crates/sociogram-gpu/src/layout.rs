@@ -1,7 +1,7 @@
 use crate::context::GpuError;
 use bytemuck::{Pod, Zeroable};
 use sociogram_core::grid_layout::total_cells;
-use sociogram_core::{Graph, GridLayoutConfig};
+use sociogram_core::{Graph, GridLayoutConfig, LayoutConfig};
 use wgpu::util::DeviceExt;
 
 /// Per-cell fixed-point sums are `i32`; this many nodes in a single cell
@@ -278,54 +278,97 @@ impl GpuLayout {
         &self.positions[self.current]
     }
 
+    /// Upload the parameters and run both passes once. `held_only` moves just
+    /// the held node: everything else, and every velocity, stays as it is.
+    fn dispatch(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, held_only: bool) {
+        let c = self.config.base;
+        if self.node_count == 0 {
+            return;
+        }
+        let (held_index, held_xy) = self.held.unwrap_or((u32::MAX, [0.0; 2]));
+        let params = Params {
+            counts: [
+                self.node_count,
+                self.config.grid_dim,
+                held_index,
+                held_only as u32,
+            ],
+            a: [c.gravity, c.repulsion, c.link_spring, c.link_distance],
+            b: [c.friction, self.alpha, self.config.space_half, c.center],
+            held: [held_xy[0], held_xy[1], 0.0, 0.0],
+        };
+        queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
+
+        let groups = self.node_count.div_ceil(WORKGROUP_SIZE);
+        let mut enc = device.create_command_encoder(&Default::default());
+        enc.clear_buffer(&self.cells, 0, None);
+        // Two passes: the cell buffer is written with atomics in the first
+        // and read as plain data in the second, which must not share a
+        // usage scope.
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("sociogram accumulate"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.accumulate);
+            pass.set_bind_group(0, &self.binds[self.current], &[]);
+            pass.set_bind_group(1, &self.cells_acc_bind, &[]);
+            pass.dispatch_workgroups(groups, 1, 1);
+        }
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("sociogram step"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(&self.step);
+            pass.set_bind_group(0, &self.binds[self.current], &[]);
+            pass.set_bind_group(2, &self.cells_ro_bind, &[]);
+            pass.dispatch_workgroups(groups, 1, 1);
+        }
+        queue.submit([enc.finish()]);
+        self.current = 1 - self.current;
+    }
+
     /// Run one layout iteration and submit it. Each call uploads its own
     /// parameters, so several steps per frame are several calls.
     pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let c = self.config.base;
-        if self.node_count > 0 {
-            let (held_index, held_xy) = self.held.unwrap_or((u32::MAX, [0.0; 2]));
-            let params = Params {
-                counts: [self.node_count, self.config.grid_dim, held_index, 0],
-                a: [c.gravity, c.repulsion, c.link_spring, c.link_distance],
-                b: [c.friction, self.alpha, self.config.space_half, 0.0],
-                held: [held_xy[0], held_xy[1], 0.0, 0.0],
-            };
-            queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
-
-            let groups = self.node_count.div_ceil(WORKGROUP_SIZE);
-            let mut enc = device.create_command_encoder(&Default::default());
-            enc.clear_buffer(&self.cells, 0, None);
-            // Two passes: the cell buffer is written with atomics in the first
-            // and read as plain data in the second, which must not share a
-            // usage scope.
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("sociogram accumulate"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.accumulate);
-                pass.set_bind_group(0, &self.binds[self.current], &[]);
-                pass.set_bind_group(1, &self.cells_acc_bind, &[]);
-                pass.dispatch_workgroups(groups, 1, 1);
-            }
-            {
-                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                    label: Some("sociogram step"),
-                    timestamp_writes: None,
-                });
-                pass.set_pipeline(&self.step);
-                pass.set_bind_group(0, &self.binds[self.current], &[]);
-                pass.set_bind_group(2, &self.cells_ro_bind, &[]);
-                pass.dispatch_workgroups(groups, 1, 1);
-            }
-            queue.submit([enc.finish()]);
-            self.current = 1 - self.current;
-        }
-        self.alpha *= 1.0 - c.alpha_decay;
+        self.dispatch(device, queue, false);
+        self.alpha *= 1.0 - self.config.base.alpha_decay;
         if self.held.is_some() {
             // While a node is held the layout stays warm (a floor under alpha).
             self.alpha = self.alpha.max(self.heat_floor);
         }
+    }
+
+    /// Move only the held node to its target; everything else, the energy and
+    /// all velocities stay as they are. Does nothing without a hold.
+    pub fn step_held_only(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        if self.held.is_some() {
+            self.dispatch(device, queue, true);
+        }
+    }
+
+    /// The force settings in use.
+    pub fn settings(&self) -> LayoutConfig {
+        self.config.base
+    }
+
+    /// Replace the force settings; used from the next step. On error nothing changes.
+    pub fn set_settings(&mut self, settings: LayoutConfig) -> Result<(), GpuError> {
+        settings
+            .validate()
+            .map_err(|e| GpuError::InvalidInput(e.0))?;
+        self.config.base = settings;
+        Ok(())
+    }
+
+    /// Set the layout energy (alpha), clamped to 0..=1.
+    pub fn set_energy(&mut self, energy: f32) {
+        self.alpha = if energy.is_nan() {
+            0.0
+        } else {
+            energy.clamp(0.0, 1.0)
+        };
     }
 
     /// Block until the GPU is idle and copy the latest positions back.

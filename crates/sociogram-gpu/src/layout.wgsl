@@ -1,7 +1,7 @@
 struct Params {
-    counts: vec4<u32>, // node_count, grid_dim, held_index (0xFFFFFFFF = none), 0
+    counts: vec4<u32>, // node_count, grid_dim, held_index (0xFFFFFFFF = none), held_only
     a: vec4<f32>,      // gravity, repulsion, link_spring, link_distance
-    b: vec4<f32>,      // friction, alpha, space_half, 0
+    b: vec4<f32>,      // friction, alpha, space_half, center
     held: vec4<f32>,   // held x, held y, 0, 0
 };
 
@@ -73,6 +73,38 @@ fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
+// Centre of mass of all nodes, from the coarsest grid level (the last
+// 4 x 4 block of cells), which already holds counts and position sums.
+fn centre_of_mass(g: u32, half: f32) -> vec2<f32> {
+    let levels = countTrailingZeros(g) - 1u;
+    var start = 0u;
+    for (var level = 0u; level + 1u < levels; level = level + 1u) {
+        let side = g >> level;
+        start = start + side * side;
+    }
+    let d = g >> (levels - 1u);
+    let cell_size = 2.0 * half / f32(d);
+    var sum = vec2<f32>(0.0);
+    for (var y = 0u; y < d; y = y + 1u) {
+        for (var x = 0u; x < d; x = x + 1u) {
+            let cell = cells[start + y * d + x];
+            if (cell.x == 0) {
+                continue;
+            }
+            let fc = f32(cell.x) * FIXED_SCALE;
+            // Half a fixed-point unit per node undoes the truncation bias of the sums
+            // (without it the centre force drags the whole graph along).
+            let bias = 0.5 * f32(cell.x);
+            let p = vec2<f32>(
+                f32(x) + (f32(cell.y) + bias) / fc,
+                f32(y) + (f32(cell.z) + bias) / fc,
+            ) * cell_size - vec2<f32>(half);
+            sum = sum + p * f32(cell.x);
+        }
+    }
+    return sum / f32(params.counts.x);
+}
+
 @compute @workgroup_size(64)
 fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
@@ -85,6 +117,11 @@ fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
         let half_space = params.b.z;
         pos_out[i] = clamp(params.held.xy, vec2<f32>(-half_space), vec2<f32>(half_space));
         vel[i] = vec2<f32>(0.0);
+        return;
+    }
+    // Held-only mode: every other node stays where it is and keeps its velocity.
+    if (params.counts.w != 0u) {
+        pos_out[i] = pos_in[i];
         return;
     }
     if (pinned[i] != 0u) {
@@ -172,6 +209,10 @@ fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     v = v - p * gravity * alpha;
+    let center = params.b.w;
+    if (center != 0.0) {
+        v = v + (centre_of_mass(g, half) - p) * center * alpha;
+    }
     v = v * (1.0 - friction);
     vel[i] = v;
     pos_out[i] = clamp(p + v, vec2<f32>(-half), vec2<f32>(half));

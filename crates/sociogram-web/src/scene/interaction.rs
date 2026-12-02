@@ -48,7 +48,7 @@ pub(super) struct InteractionState {
     dragging: Option<usize>,
     /// World-space vector from the pointer to the node when the drag began.
     grab_offset: [f32; 2],
-    drag_heat: f32,
+    pub(super) drag_heat: f32,
     dim: bool,
 }
 
@@ -106,7 +106,8 @@ impl Scene {
         let hit = self.pick(x, y)?;
         let node = *self.snapshot.get(hit)?;
         let pointer = self.camera.screen_to_world([x, y]);
-        let heat = self.interaction.drag_heat;
+        self.restart_for_drag(self.interaction.drag_heat);
+        let heat = self.hold_heat();
         self.layout.as_mut()?.hold(hit as u32, node, heat).ok()?;
         self.interaction.grab_offset = [node[0] - pointer[0], node[1] - pointer[1]];
         self.interaction.dragging = Some(hit);
@@ -123,7 +124,7 @@ impl Scene {
         };
         let p = self.camera.screen_to_world([x, y]);
         let o = self.interaction.grab_offset;
-        let heat = self.interaction.drag_heat;
+        let heat = self.hold_heat();
         if let Some(layout) = &mut self.layout {
             let _ = layout.hold(index as u32, [p[0] + o[0], p[1] + o[1]], heat);
         }

@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sociogram cpu probe</title>
+<style>html,body{margin:0;background:#000}#c{width:800px;height:600px;display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+const { SociogramView } = await import("/packages/sociogram/dist/index.js");
+window.__make = async (n) => {
+  window.__view?.destroy();
+  const canvas = document.getElementById("c");
+  const view = await SociogramView.create(canvas, {});
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const edges = new Uint32Array(n * 5 * 2);
+  for (let i = 0; i < n * 5; i++) { edges[i * 2] = Math.floor(i / 5); edges[i * 2 + 1] = Math.floor(rnd() * n); }
+  view.setData({ nodeCount: n, edges });
+  await view.whenIdle();
+  window.__view = view;
+};
+window.__ready = true;
+</script>

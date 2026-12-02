@@ -1,0 +1,64 @@
+// The render loop: one `requestAnimationFrame` callback that asks the engine for
+// a frame, keeps the position snapshot (used for picking) fresh and tells the
+// view what to do next. The engine draws only when the picture changes, so a
+// still graph costs next to nothing.
+
+import type { Sociogram } from "./wasm/sociogram_web.js";
+
+/** While drawing, a position snapshot is requested every this many frames. */
+const SNAPSHOT_EVERY = 6;
+
+export interface FrameLoopHost {
+  /** The engine, or `undefined` once the view is destroyed. */
+  engine(): Sociogram | undefined;
+  /** After the engine's frame: deliver simulation events. May destroy the view. */
+  afterFrame(): void;
+  /** After the snapshot step: update the hovered node. */
+  afterSnapshot(engine: Sociogram): void;
+  /** The loop stopped because of an error. */
+  failed(error: Error): void;
+}
+
+/** Starts the loop. The returned function stops it. */
+export function startFrameLoop(host: FrameLoopHost): () => void {
+  let raf = 0;
+  let frames = 0;
+  let lastDrawAt: number | undefined;
+  let snapshotDue = false;
+  const loop = (now: number): void => {
+    const engine = host.engine();
+    if (engine === undefined) return;
+    try {
+      const drew = engine.frame();
+      if (drew) {
+        // Frame pacing feeds the adaptive link detail: slow frames on a large
+        // graph make long links fade sooner, fast frames bring them back. Only
+        // the gap between two frames in a row says anything about speed; the
+        // first frame after a still period must not count as a slow one.
+        if (lastDrawAt !== undefined) engine.report_frame_time(now - lastDrawAt);
+        lastDrawAt = now;
+        snapshotDue = true;
+      } else {
+        lastDrawAt = undefined;
+      }
+      host.afterFrame();
+      if (host.engine() === undefined) return;
+      // While drawing, a snapshot every few frames; once the picture is still,
+      // one more after the last change (a copy already in flight may predate it,
+      // so keep asking until one starts).
+      if (drew ? frames % SNAPSHOT_EVERY === 0 : snapshotDue) {
+        if (engine.request_snapshot() && !drew) snapshotDue = false;
+      }
+      engine.poll_snapshot();
+      if (drew) frames++;
+      host.afterSnapshot(engine);
+    } catch (e) {
+      // A broken render loop must not keep spinning; tell the owner once.
+      host.failed(e instanceof Error ? e : new Error(String(e)));
+      return;
+    }
+    raf = requestAnimationFrame(loop);
+  };
+  raf = requestAnimationFrame(loop);
+  return () => cancelAnimationFrame(raf);
+}

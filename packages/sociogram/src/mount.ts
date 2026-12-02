@@ -12,11 +12,13 @@
 // replacement, and the framework never touches the canvas it did not render.
 
 import type { SelectionTool } from "./pointer.js";
+import type { LayoutSettings } from "./simulation.js";
 import type {
   GraphData,
   LinkFadeMode,
   NodeDragEvent,
   SelectionChange,
+  SimulationTick,
   SociogramOptions,
   SociogramView,
 } from "./view.js";
@@ -42,6 +44,15 @@ export interface MountCallbacks {
   onNodeDrag?: (e: NodeDragEvent) => void;
   onNodeDragEnd?: (e: NodeDragEvent) => void;
   onSelectionChange?: (e: SelectionChange) => void;
+  onSimulationStart?: () => void;
+  onSimulationPause?: () => void;
+  onSimulationResume?: () => void;
+  onSimulationEnd?: () => void;
+  /**
+   * Ticks arrive every frame, so the helper subscribes to them only while this
+   * is defined at the time of an update.
+   */
+  onSimulationTick?: ((e: SimulationTick) => void) | undefined;
 }
 
 /** What the wrapper wants on screen. Both fields are optional. */
@@ -54,6 +65,12 @@ export interface MountProps {
   /** Indices of pinned nodes. The same array reference is applied once. */
   pinnedNodes?: ArrayLike<number> | undefined;
   selectionTool?: SelectionTool | undefined;
+  /** Pause the simulation. A change back to `false` resumes it. */
+  paused?: boolean | undefined;
+  /** Force settings. The same object is applied once. */
+  layoutSettings?: Partial<LayoutSettings> | undefined;
+  /** Run the force simulation. Leave out for automatic. */
+  simulationEnabled?: boolean | undefined;
 }
 
 /** The parts of the DOM and of `SociogramView` this helper needs, so tests can fake them. */
@@ -130,6 +147,11 @@ export function mountSociogram(
   let appliedDrag: boolean | undefined;
   let appliedPins: ArrayLike<number> | undefined;
   let appliedTool: SelectionTool | undefined;
+  let appliedEnabled: boolean | undefined;
+  let appliedSettings: Partial<LayoutSettings> | undefined;
+  // The pause is in effect, as far as this helper knows.
+  let paused = false;
+  let offTick: (() => void) | undefined;
 
   const report = (e: unknown, phase: MountErrorPhase): void => {
     if (!destroyed) callbacks().onError?.(toError(e), phase);
@@ -137,15 +159,44 @@ export function mountSociogram(
 
   const apply = (): void => {
     if (view === undefined || destroyed) return;
+    // A view call can run host code (events), and that code may destroy the mount:
+    // check `destroyed` after every block that calls the view.
+    // Ticks come every frame, so they are subscribed only while the host listens.
+    const wantsTicks = callbacks().onSimulationTick !== undefined;
+    if (wantsTicks && offTick === undefined) {
+      offTick = view.on("simulationTick", (e) => callbacks().onSimulationTick?.(e));
+    } else if (!wantsTicks && offTick !== undefined) {
+      offTick();
+      offTick = undefined;
+    }
     const { data, linkFade } = wanted;
+    // Settings must be known before data: the layout space is sized from them on load.
+    if (wanted.simulationEnabled !== undefined && wanted.simulationEnabled !== appliedEnabled) {
+      appliedEnabled = wanted.simulationEnabled;
+      paused = false; // switching on restarts a running simulation
+      view.setSimulationEnabled(wanted.simulationEnabled);
+      if (destroyed) return;
+    }
+    if (wanted.layoutSettings !== undefined && wanted.layoutSettings !== appliedSettings) {
+      appliedSettings = wanted.layoutSettings;
+      paused = false; // pausing a stopped simulation does nothing, new settings may start it
+      try {
+        view.setLayoutSettings(wanted.layoutSettings);
+      } catch (e) {
+        report(e, "data");
+      }
+      if (destroyed) return;
+    }
     if (data !== undefined && data !== appliedData) {
       appliedData = data; // remember even on failure: do not retry the same bad object forever
+      paused = false; // new data starts running
       try {
         view.setData(data);
         appliedPins = undefined; // new data starts unpinned: apply the pins again below
       } catch (e) {
         report(e, "data");
       }
+      if (destroyed) return;
     }
     if (linkFade !== undefined && (!fadeApplied || !sameFade(linkFade, appliedFade))) {
       fadeApplied = true;
@@ -175,6 +226,13 @@ export function mountSociogram(
       } catch (e) {
         report(e, "data");
       }
+      if (destroyed) return;
+    }
+    // Last, so it also applies to what the blocks above just changed.
+    if (wanted.paused !== undefined && wanted.paused !== paused) {
+      paused = wanted.paused;
+      if (wanted.paused) view.pauseSimulation();
+      else view.resumeSimulation();
     }
   };
 
@@ -196,6 +254,10 @@ export function mountSociogram(
         created.on("nodeDrag", (e) => callbacks().onNodeDrag?.(e)),
         created.on("nodeDragEnd", (e) => callbacks().onNodeDragEnd?.(e)),
         created.on("selectionChange", (e) => callbacks().onSelectionChange?.(e)),
+        created.on("simulationStart", () => callbacks().onSimulationStart?.()),
+        created.on("simulationPause", () => callbacks().onSimulationPause?.()),
+        created.on("simulationResume", () => callbacks().onSimulationResume?.()),
+        created.on("simulationEnd", () => callbacks().onSimulationEnd?.()),
         created.on("error", (e) => report(e, "render")),
       );
       apply();
@@ -229,6 +291,8 @@ export function mountSociogram(
       if (destroyed) return;
       destroyed = true;
       for (const off of unsubscribe.splice(0)) off();
+      offTick?.();
+      offTick = undefined;
       view?.destroy();
       view = undefined;
       canvas.remove();
@@ -246,6 +310,9 @@ function definedOnly(props: MountProps): MountProps {
   if (props.dragNodes !== undefined) out.dragNodes = props.dragNodes;
   if (props.pinnedNodes !== undefined) out.pinnedNodes = props.pinnedNodes;
   if (props.selectionTool !== undefined) out.selectionTool = props.selectionTool;
+  if (props.paused !== undefined) out.paused = props.paused;
+  if (props.layoutSettings !== undefined) out.layoutSettings = props.layoutSettings;
+  if (props.simulationEnabled !== undefined) out.simulationEnabled = props.simulationEnabled;
   return out;
 }
 

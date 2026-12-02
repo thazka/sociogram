@@ -12,6 +12,8 @@
 // index or null), `nodeclick` (detail: index), `error` (detail: `{ error, phase }`).
 // Also `nodedragstart`, `nodedrag`, `nodedragend` (detail: `{ index, x, y }`, world
 // coordinates) and `selectionchange` (detail: `{ nodes, linkCount }`).
+// And `simulationstart`, `simulationpause`, `simulationresume`, `simulationend`
+// (detail: null) and `simulationtick` (detail: `{ energy, hoveredIndex?, hoveredPosition? }`).
 //
 // The class is created inside `defineSociogramElement` because `HTMLElement` does
 // not exist on the server: importing this module is safe during server rendering.
@@ -19,11 +21,13 @@
 import { mountSociogram } from "./mount.js";
 import type { Mounted, MountErrorPhase } from "./mount.js";
 import type { SelectionTool } from "./pointer.js";
+import type { LayoutSettings } from "./simulation.js";
 import type {
   GraphData,
   LinkFadeMode,
   NodeDragEvent,
   SelectionChange,
+  SimulationTick,
   SociogramOptions,
   SociogramView,
 } from "./view.js";
@@ -47,6 +51,13 @@ export interface SociogramElementEventMap {
   nodedragend: CustomEvent<NodeDragEvent>;
   /** The selection changed through the pointer or the API. */
   selectionchange: CustomEvent<SelectionChange>;
+  /** The simulation started, paused, resumed or ended. */
+  simulationstart: CustomEvent<null>;
+  simulationpause: CustomEvent<null>;
+  simulationresume: CustomEvent<null>;
+  simulationend: CustomEvent<null>;
+  /** Once per frame in which the layout stepped. */
+  simulationtick: CustomEvent<SimulationTick>;
   /** Creating the view failed, data was rejected, or rendering stopped. `phase` tells which. */
   error: CustomEvent<SociogramErrorDetail>;
 }
@@ -64,6 +75,12 @@ export interface SociogramElement extends HTMLElement {
   pinnedNodes: ArrayLike<number> | undefined;
   /** Rectangle or lasso selection tool; `"none"` (default) leaves the pointer for dragging and panning. */
   selectionTool: SelectionTool | undefined;
+  /** Pauses the simulation. A node drag restarts it; set it again to pause. */
+  paused: boolean | undefined;
+  /** Force settings; assign a new object to apply changes. */
+  layoutSettings: Partial<LayoutSettings> | undefined;
+  /** Run the force simulation. Leave unset for automatic. */
+  simulationEnabled: boolean | undefined;
   /** Create-time options. Set before the element is connected, or reconnect it. */
   options: SociogramOptions | undefined;
   /** The underlying view once ready, otherwise `undefined`. */
@@ -107,7 +124,17 @@ declare global {
   }
 }
 
-const UPGRADE_PROPERTIES = ["data", "linkFade", "dragNodes", "pinnedNodes", "selectionTool", "options"] as const;
+const UPGRADE_PROPERTIES = [
+  "data",
+  "linkFade",
+  "dragNodes",
+  "pinnedNodes",
+  "selectionTool",
+  "paused",
+  "layoutSettings",
+  "simulationEnabled",
+  "options",
+] as const;
 
 /**
  * Register the element (once; later calls return the existing class). Call it
@@ -128,6 +155,11 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
     #dragNodes: boolean | undefined;
     #pinnedNodes: ArrayLike<number> | undefined;
     #selectionTool: SelectionTool | undefined;
+    #paused: boolean | undefined;
+    #layoutSettings: Partial<LayoutSettings> | undefined;
+    #simulationEnabled: boolean | undefined;
+    // Ticks come every frame: the view builds them only once someone listens.
+    #wantsTicks = false;
     #options: SociogramOptions | undefined;
 
     get data(): GraphData | undefined {
@@ -168,6 +200,30 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
     set selectionTool(value: SelectionTool | undefined) {
       this.#selectionTool = value;
       this.#mounted?.update({ selectionTool: value });
+    }
+
+    get paused(): boolean | undefined {
+      return this.#paused;
+    }
+    set paused(value: boolean | undefined) {
+      this.#paused = value;
+      this.#mounted?.update({ paused: value });
+    }
+
+    get layoutSettings(): Partial<LayoutSettings> | undefined {
+      return this.#layoutSettings;
+    }
+    set layoutSettings(value: Partial<LayoutSettings> | undefined) {
+      this.#layoutSettings = value;
+      this.#mounted?.update({ layoutSettings: value });
+    }
+
+    get simulationEnabled(): boolean | undefined {
+      return this.#simulationEnabled;
+    }
+    set simulationEnabled(value: boolean | undefined) {
+      this.#simulationEnabled = value;
+      this.#mounted?.update({ simulationEnabled: value });
     }
 
     get options(): SociogramOptions | undefined {
@@ -211,6 +267,9 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
           dragNodes: this.#dragNodes,
           pinnedNodes: this.#pinnedNodes,
           selectionTool: this.#selectionTool,
+          paused: this.#paused,
+          layoutSettings: this.#layoutSettings,
+          simulationEnabled: this.#simulationEnabled,
         },
         callbacks: () => ({
           onReady: (view) => this.#emit("ready", view),
@@ -220,6 +279,11 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
           onNodeDrag: (e) => this.#emit("nodedrag", e),
           onNodeDragEnd: (e) => this.#emit("nodedragend", e),
           onSelectionChange: (e) => this.#emit("selectionchange", e),
+          onSimulationStart: () => this.#emit("simulationstart", null),
+          onSimulationPause: () => this.#emit("simulationpause", null),
+          onSimulationResume: () => this.#emit("simulationresume", null),
+          onSimulationEnd: () => this.#emit("simulationend", null),
+          onSimulationTick: this.#wantsTicks ? (e) => this.#emit("simulationtick", e) : undefined,
           onError: (error, phase) => this.#emit<SociogramErrorDetail>("error", { error, phase }),
         }),
       });
@@ -228,6 +292,16 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
     disconnectedCallback(): void {
       this.#mounted?.destroy();
       this.#mounted = undefined;
+    }
+
+    // `any`: the interface declares typed overloads; this one implementation serves them all.
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    override addEventListener(type: string, listener: any, options?: boolean | AddEventListenerOptions): void {
+      super.addEventListener(type, listener, options);
+      if (type === "simulationtick" && !this.#wantsTicks) {
+        this.#wantsTicks = true; // stays on: removals are not tracked
+        this.#mounted?.update({});
+      }
     }
 
     #emit<T>(type: string, detail: T): void {

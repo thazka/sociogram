@@ -10,16 +10,18 @@
 // Keep the graph in a `shallowRef` or `markRaw` it: it can hold large typed
 // arrays that Vue does not need to track.
 
-import { defineComponent, h, onBeforeUnmount, onMounted, shallowRef, toRaw, watch } from "vue";
+import { defineComponent, getCurrentInstance, h, onBeforeUnmount, onMounted, onUpdated, shallowRef, toRaw, watch } from "vue";
 import type { PropType } from "vue";
 import { mountSociogram } from "./mount.js";
 import type { Mounted, MountErrorPhase } from "./mount.js";
 import type { SelectionTool } from "./pointer.js";
+import type { LayoutSettings } from "./simulation.js";
 import type {
   GraphData,
   LinkFadeMode,
   NodeDragEvent,
   SelectionChange,
+  SimulationTick,
   SociogramOptions,
   SociogramView,
 } from "./view.js";
@@ -46,6 +48,9 @@ export const Sociogram = defineComponent({
     /** Keep the array reference stable: a new array re-applies the pins. */
     pinnedNodes: { type: [Array, Object] as PropType<ArrayLike<number>>, default: undefined },
     selectionTool: { type: String as PropType<SelectionTool>, default: undefined },
+    paused: { type: Boolean, default: undefined },
+    layoutSettings: { type: Object as PropType<Partial<LayoutSettings>>, default: undefined },
+    simulationEnabled: { type: Boolean, default: undefined },
     /** Create-time options. Changing `wasmUrl` or `maxPixelRatio` remounts the view. */
     options: { type: Object as PropType<SociogramOptions>, default: undefined },
   },
@@ -58,8 +63,14 @@ export const Sociogram = defineComponent({
     nodeDrag: (_e: NodeDragEvent) => true,
     nodeDragEnd: (_e: NodeDragEvent) => true,
     selectionChange: (_e: SelectionChange) => true,
+    simulationStart: () => true,
+    simulationPause: () => true,
+    simulationResume: () => true,
+    simulationEnd: () => true,
+    simulationTick: (_e: SimulationTick) => true,
   },
   setup(props, { emit, expose, slots }) {
+    const instance = getCurrentInstance();
     const host = shallowRef<HTMLElement | null>(null);
     const failure = shallowRef<Error | undefined>(undefined);
     let mounted: Mounted | undefined;
@@ -78,6 +89,8 @@ export const Sociogram = defineComponent({
       if (given?.dragHeat !== undefined) options.dragHeat = given.dragHeat;
       if (given?.clickSelection !== undefined) options.clickSelection = given.clickSelection;
       if (given?.dimUnselected !== undefined) options.dimUnselected = given.dimUnselected;
+      if (given?.simulationEnabled !== undefined) options.simulationEnabled = given.simulationEnabled;
+      if (given?.layout !== undefined) options.layout = given.layout;
       mounted = mountSociogram(element, {
         options,
         initial: {
@@ -86,6 +99,9 @@ export const Sociogram = defineComponent({
           dragNodes: props.dragNodes,
           pinnedNodes: raw(props.pinnedNodes),
           selectionTool: props.selectionTool,
+          paused: props.paused,
+          layoutSettings: raw(props.layoutSettings),
+          simulationEnabled: props.simulationEnabled,
         },
         callbacks: () => ({
           onReady: (view) => emit("ready", view),
@@ -95,6 +111,13 @@ export const Sociogram = defineComponent({
           onNodeDrag: (e) => emit("nodeDrag", e),
           onNodeDragEnd: (e) => emit("nodeDragEnd", e),
           onSelectionChange: (e) => emit("selectionChange", e),
+          onSimulationStart: () => emit("simulationStart"),
+          onSimulationPause: () => emit("simulationPause"),
+          onSimulationResume: () => emit("simulationResume"),
+          onSimulationEnd: () => emit("simulationEnd"),
+          // Only while the parent listens (`@simulation-tick`), so no payloads are built otherwise.
+          onSimulationTick:
+            instance?.vnode.props?.["onSimulationTick"] === undefined ? undefined : (e) => emit("simulationTick", e),
           onError: (error, phase) => {
             if (phase === "create") failure.value = error;
             emit("error", error, phase);
@@ -109,6 +132,8 @@ export const Sociogram = defineComponent({
 
     onMounted(start);
     onBeforeUnmount(stop);
+    // A listener added later takes effect.
+    onUpdated(() => mounted?.update({}));
 
     watch(
       () => props.data,
@@ -129,6 +154,18 @@ export const Sociogram = defineComponent({
     watch(
       () => props.selectionTool,
       (selectionTool) => mounted?.update({ selectionTool }),
+    );
+    watch(
+      () => props.paused,
+      (paused) => mounted?.update({ paused }),
+    );
+    watch(
+      () => props.layoutSettings,
+      (layoutSettings) => mounted?.update({ layoutSettings: raw(layoutSettings) }),
+    );
+    watch(
+      () => props.simulationEnabled,
+      (simulationEnabled) => mounted?.update({ simulationEnabled }),
     );
     watch(
       () => [props.options?.wasmUrl, props.options?.maxPixelRatio] as const,

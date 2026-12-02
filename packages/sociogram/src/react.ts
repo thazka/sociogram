@@ -13,11 +13,13 @@ import type { CSSProperties, ReactNode } from "react";
 import { mountSociogram } from "./mount.js";
 import type { Mounted, MountErrorPhase } from "./mount.js";
 import type { SelectionTool } from "./pointer.js";
+import type { LayoutSettings } from "./simulation.js";
 import type {
   GraphData,
   LinkFadeMode,
   NodeDragEvent,
   SelectionChange,
+  SimulationTick,
   SociogramOptions,
   SociogramView,
 } from "./view.js";
@@ -44,6 +46,17 @@ export interface SociogramProps {
   onNodeDragStart?: (e: NodeDragEvent) => void;
   onNodeDrag?: (e: NodeDragEvent) => void;
   onNodeDragEnd?: (e: NodeDragEvent) => void;
+  /** Pauses the simulation. A node drag restarts it; toggle the prop to pause again. */
+  paused?: boolean;
+  /** Force settings. A new object with changed values warms the layout again. */
+  layoutSettings?: Partial<LayoutSettings>;
+  /** Run the force simulation. Omit for automatic. */
+  simulationEnabled?: boolean;
+  onSimulationStart?: () => void;
+  onSimulationPause?: () => void;
+  onSimulationResume?: () => void;
+  onSimulationEnd?: () => void;
+  onSimulationTick?: (e: SimulationTick) => void;
   className?: string;
   /** The component fills its parent by default: give the parent a height. */
   style?: CSSProperties;
@@ -64,7 +77,8 @@ export interface SociogramHandle {
 const fill: CSSProperties = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 };
 
 export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function Sociogram(props, ref) {
-  const { data, linkFade, dragNodes, pinnedNodes, selectionTool, className, style, fallback } = props;
+  const { data, linkFade, dragNodes, pinnedNodes, selectionTool, paused, layoutSettings, simulationEnabled } = props;
+  const { className, style, fallback } = props;
   const wasmUrl = props.options?.wasmUrl;
   const maxPixelRatio = props.options?.maxPixelRatio;
 
@@ -87,6 +101,8 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
     if (given?.dragHeat !== undefined) options.dragHeat = given.dragHeat;
     if (given?.clickSelection !== undefined) options.clickSelection = given.clickSelection;
     if (given?.dimUnselected !== undefined) options.dimUnselected = given.dimUnselected;
+    if (given?.simulationEnabled !== undefined) options.simulationEnabled = given.simulationEnabled;
+    if (given?.layout !== undefined) options.layout = given.layout;
     const mounted = mountSociogram(host, {
       options,
       initial: {
@@ -95,6 +111,9 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
         dragNodes: latest.current.dragNodes,
         pinnedNodes: latest.current.pinnedNodes,
         selectionTool: latest.current.selectionTool,
+        paused: latest.current.paused,
+        layoutSettings: latest.current.layoutSettings,
+        simulationEnabled: latest.current.simulationEnabled,
       },
       callbacks: () => ({
         onReady: (view) => latest.current.onReady?.(view),
@@ -104,6 +123,13 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
         onNodeDrag: (e) => latest.current.onNodeDrag?.(e),
         onNodeDragEnd: (e) => latest.current.onNodeDragEnd?.(e),
         onSelectionChange: (e) => latest.current.onSelectionChange?.(e),
+        onSimulationStart: () => latest.current.onSimulationStart?.(),
+        onSimulationPause: () => latest.current.onSimulationPause?.(),
+        onSimulationResume: () => latest.current.onSimulationResume?.(),
+        onSimulationEnd: () => latest.current.onSimulationEnd?.(),
+        // `undefined` while nobody listens, so the view builds no tick payloads.
+        onSimulationTick:
+          latest.current.onSimulationTick === undefined ? undefined : (e) => latest.current.onSimulationTick?.(e),
         onError: (error, phase) => {
           if (phase === "create") setFailure(error);
           latest.current.onError?.(error, phase);
@@ -117,9 +143,20 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
     };
   }, [wasmUrl, maxPixelRatio]);
 
+  const hasTickHandler = props.onSimulationTick !== undefined;
   useEffect(() => {
-    mountedRef.current?.update({ data, linkFade, dragNodes, pinnedNodes, selectionTool });
-  }, [data, linkFade, dragNodes, pinnedNodes, selectionTool]);
+    // An update also re-checks whether ticks are wanted (`hasTickHandler`).
+    mountedRef.current?.update({
+      data,
+      linkFade,
+      dragNodes,
+      pinnedNodes,
+      selectionTool,
+      paused,
+      layoutSettings,
+      simulationEnabled,
+    });
+  }, [data, linkFade, dragNodes, pinnedNodes, selectionTool, paused, layoutSettings, simulationEnabled, hasTickHandler]);
 
   useImperativeHandle(
     ref,

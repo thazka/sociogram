@@ -1,0 +1,76 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sociogram simulation probe</title>
+<style>html,body{margin:0;background:#000}#c{width:800px;height:600px;display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+// Frame pacing at 100,000 nodes while the layout runs. Phases that need a feature
+// the build does not have yet are skipped, so the same page gives the baseline.
+const n = 100000;
+const SECONDS = 4;
+const out = {};
+let last = performance.now();
+let gaps = [];
+let measuring = false;
+const tick = (now) => {
+  if (measuring) gaps.push(now - last);
+  last = now;
+  requestAnimationFrame(tick);
+};
+requestAnimationFrame(tick);
+try {
+  const { SociogramView } = await import("/packages/sociogram/dist/view.js");
+  const view = await SociogramView.create(document.getElementById("c"), {});
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const edges = new Uint32Array(n * 5 * 2);
+  for (let i = 0; i < n * 5; i++) { edges[i * 2] = Math.floor(i / 5); edges[i * 2 + 1] = Math.floor(rnd() * n); }
+  view.setData({ nodeCount: n, edges });
+  await view.whenIdle();
+  await new Promise((r) => setTimeout(r, 3000));
+  // A slower layout step mostly means fewer steps while frames keep drawing
+  // (back-pressure), so steps per second are counted too, through the tick event.
+  let steps = 0;
+  const sample = async (label, countSteps = false) => {
+    view.reheat(); // the layout must be running during every phase
+    await new Promise((r) => setTimeout(r, 500));
+    const off = countSteps ? view.on("simulationTick", () => steps++) : undefined;
+    gaps = []; steps = 0; measuring = true;
+    await new Promise((r) => setTimeout(r, SECONDS * 1000));
+    measuring = false;
+    off?.();
+    if (countSteps && steps === 0) throw new Error(`no layout steps seen in phase ${label}`);
+    const sorted = [...gaps].sort((a, b) => a - b);
+    out[label] = {
+      fps: Math.round(gaps.length / SECONDS),
+      p95GapMs: Math.round(sorted[Math.floor(sorted.length * 0.95)] ?? 0),
+      maxGapMs: Math.round(sorted[sorted.length - 1] ?? 0),
+      ...(countSteps ? { stepsPerSec: Math.round(steps / SECONDS) } : {}),
+    };
+  };
+  await sample("running");
+  if (typeof view.stepSimulation === "function") {
+    await sample("withTickListener", true);
+    view.setLayoutSettings({ center: 0.01 });
+    await sample("withCenterForce", true);
+    view.setLayoutSettings({ center: 0 });
+    // Hovering makes each tick also look up the node under the pointer.
+    const canvas = document.getElementById("c");
+    const p = view.nodeScreenPosition(0);
+    canvas.dispatchEvent(new PointerEvent("pointermove", { clientX: p.x, clientY: p.y, isPrimary: true }));
+    await sample("hovered", true);
+    // A settings slider: 60 changes, one per frame.
+    gaps = []; measuring = true;
+    for (let i = 0; i < 60; i++) {
+      view.setLayoutSettings({ linkDistance: 30 + (i % 20) });
+      await new Promise((r) => requestAnimationFrame(r));
+    }
+    measuring = false;
+    out.slider = { maxGapMs: Math.round(Math.max(...gaps)) };
+  }
+  window.__log = out;
+  window.__ready = true;
+} catch (e) {
+  window.__error = `${e.name}: ${e.message}`;
+}
+</script>

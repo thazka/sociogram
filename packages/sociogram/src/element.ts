@@ -21,6 +21,8 @@
 import { mountSociogram } from "./mount.js";
 import type { Mounted, MountErrorPhase } from "./mount.js";
 import type { SelectionTool } from "./pointer.js";
+import type { FitViewOptions } from "./camera.js";
+import type { ScreenshotOptions } from "./screenshot.js";
 import type { LayoutSettings } from "./simulation.js";
 import type {
   GraphData,
@@ -85,10 +87,10 @@ export interface SociogramElement extends HTMLElement {
   options: SociogramOptions | undefined;
   /** The underlying view once ready, otherwise `undefined`. */
   readonly view: SociogramView | undefined;
-  fitView(): void;
+  fitView(options?: FitViewOptions): void;
   reheat(): void;
   /** Rejects when the view is not ready. */
-  screenshot(): Promise<Blob>;
+  screenshot(options?: ScreenshotOptions): Promise<Blob>;
 
   // Typed listeners. `error` would otherwise be typed as the DOM's `ErrorEvent`,
   // which this element never dispatches.
@@ -237,15 +239,15 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
       return this.#mounted?.view;
     }
 
-    fitView(): void {
-      this.#mounted?.view?.fitView();
+    fitView(options?: FitViewOptions): void {
+      this.#mounted?.view?.fitView(options);
     }
     reheat(): void {
       this.#mounted?.view?.reheat();
     }
-    screenshot(): Promise<Blob> {
+    screenshot(options?: ScreenshotOptions): Promise<Blob> {
       const view = this.#mounted?.view;
-      return view === undefined ? Promise.reject(new Error("Sociogram is not ready yet")) : view.screenshot();
+      return view === undefined ? Promise.reject(new Error("Sociogram is not ready yet")) : view.screenshot(options);
     }
 
     connectedCallback(): void {

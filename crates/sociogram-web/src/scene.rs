@@ -6,10 +6,12 @@ use std::fmt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod camera_move;
 mod capture;
 mod interaction;
 mod simulation;
 
+use camera_move::CameraMove;
 pub use interaction::{SelectHit, SelectionSummary, MAX_INDEX_LIST, MAX_POLYGON_VERTICES};
 pub use simulation::SimulationState;
 
@@ -120,6 +122,8 @@ pub struct Scene {
     pick: PickIndex,
     readback: Option<Readback>,
     auto_fit: bool,
+    /// A camera animation in progress.
+    camera_move: Option<CameraMove>,
     /// True while a batch of layout steps is still executing on the GPU.
     layout_busy: Arc<AtomicBool>,
     /// Set by the GPU when everything submitted before `request_idle` has finished.
@@ -166,6 +170,7 @@ impl Scene {
             pick: PickIndex::build(&[], 1.0),
             readback: None,
             auto_fit: true,
+            camera_move: None,
             layout_busy: Arc::new(AtomicBool::new(false)),
             idle_done: Arc::new(AtomicBool::new(false)),
             idle_waiting: false,
@@ -236,6 +241,7 @@ impl Scene {
         self.snapshot = positions;
         self.readback = None;
         self.auto_fit = true;
+        self.camera_move = None;
         self.fit_to_snapshot();
     }
 
@@ -254,18 +260,14 @@ impl Scene {
 
     pub fn pan_by_pixels(&mut self, dx: f32, dy: f32) {
         self.auto_fit = false;
+        self.cancel_camera_move();
         self.camera.pan_by_pixels(dx, dy);
     }
 
     pub fn zoom_at(&mut self, factor: f32, x: f32, y: f32) {
         self.auto_fit = false;
+        self.cancel_camera_move();
         self.camera.zoom_at(factor, [x, y]);
-    }
-
-    /// Fit the view to the latest position snapshot and stop auto-fitting.
-    pub fn fit_view(&mut self) {
-        self.auto_fit = false;
-        self.fit_to_snapshot();
     }
 
     /// Tell the scene how long the last frame took (milliseconds between
@@ -287,13 +289,13 @@ impl Scene {
     }
 
     /// Push the effective fade range to the renderer (depends on the viewport
-    /// and, in `Auto` mode, on the number of links).
-    fn apply_link_fade(&mut self) {
+    /// and, in `Auto` mode, on the number of links). `side` is the longer side
+    /// of the picture and `scale` its size relative to the screen (1 on screen).
+    fn apply_link_fade(&mut self, side: f32, scale: f32) {
         let (start, end) = match self.link_fade {
             LinkFade::Off => (0.0, 0.0),
-            LinkFade::Px { start, end } => (start, end),
+            LinkFade::Px { start, end } => (start * scale, end * scale),
             LinkFade::Auto if self.link_count >= LINK_FADE_AUTO_MIN_LINKS => {
-                let side = self.camera.viewport[0].max(self.camera.viewport[1]);
                 (side * 0.125 * self.lod_scale, side * 0.375 * self.lod_scale)
             }
             LinkFade::Auto => (0.0, 0.0),
@@ -324,7 +326,7 @@ impl Scene {
 
     /// Run layout steps and draw one frame into `view`.
     pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView) {
-        self.apply_link_fade();
+        self.apply_link_fade(self.camera.viewport[0].max(self.camera.viewport[1]), 1.0);
         self.renderer.set_camera(queue, &self.camera);
         self.advance_layout(device, queue);
         let mut encoder = device.create_command_encoder(&Default::default());

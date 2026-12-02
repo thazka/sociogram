@@ -32,7 +32,7 @@ try {
   results.push(["first drain (pipeline compile + first work)", Math.round(await drain())]);
   for (const frames of [1, 1, 1, 5, 5]) {
     const t = performance.now();
-    for (let i = 0; i < frames; i++) g.frame();
+    for (let i = 0; i < frames; i++) g.frame(performance.now());
     const queuedMs = performance.now() - t;
     const total = await drain();
     results.push([`${frames} frame(s) = ${frames * 2} layout steps`, `${Math.round(total)} ms total, ${Math.round(total / (frames * 2))} ms/step (submit took ${Math.round(queuedMs)} ms)`]);

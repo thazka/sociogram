@@ -1,5 +1,29 @@
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
+export interface ScreenshotOptions {
+  /**
+   * How much larger than the canvas the picture is, in both directions. The
+   * picture shows the same thing, only sharper. Default `1`. The result may not
+   * be wider or taller than {@link MAX_SCREENSHOT_SIDE} pixels.
+   */
+  scale?: number;
+}
+
+/** Longest side of a screenshot, in pixels. The engine enforces the same limit. */
+export const MAX_SCREENSHOT_SIDE = 8192;
+
+/** The scale to use, or a `RangeError` for a scale that cannot give a picture of this canvas. */
+export function screenshotScale(options: ScreenshotOptions | undefined, width: number, height: number): number {
+  const scale = options?.scale ?? 1;
+  if (!Number.isFinite(scale) || scale <= 0) throw new RangeError("scale must be a positive number");
+  const wide = Math.round(width * scale);
+  const high = Math.round(height * scale);
+  if (wide < 1 || high < 1 || wide > MAX_SCREENSHOT_SIDE || high > MAX_SCREENSHOT_SIDE) {
+    throw new RangeError(`a screenshot of ${wide}x${high} pixels is outside 1..${MAX_SCREENSHOT_SIDE}`);
+  }
+  return scale;
+}
+
 /**
  * Wait for the capture that was just requested and encode it as a PNG.
  * `engine` returns `undefined` once the view is destroyed.

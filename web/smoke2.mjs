@@ -296,6 +296,101 @@ try {
   check("a still graph redraws when the selection changes", selDiff > 500, `${selDiff} pixels differ`);
   await page.evaluate(`window.__view.clearSelection(); window.__view.setSimulationEnabled(true); window.__view.setLayoutSettings({ linkDistance: 30 })`);
 
+  // ---- camera: animated moves, user input wins, conversions, scaled screenshots
+  await page.evaluate(`window.__view.setSelectionTool("none"); window.__view.clearSelection(); window.__view.pauseSimulation()`);
+  await sleep(500); // positions are still, and the snapshot has caught up
+  await page.evaluate(`(() => {
+    window.__cam = [];
+    window.__camOff = window.__view.on("cameraChange", (e) => window.__cam.push({ t: performance.now(), zoom: e.zoom, x: e.x, y: e.y }));
+    window.__view.fitView({ duration: 0 });
+  })()`);
+  await sleep(150);
+  const z0 = await page.evaluate("window.__view.getZoom()");
+  check("fitView({ duration: 0 }) jumps and reports the camera", z0 > 0 && (await page.evaluate("window.__cam.length")) >= 1, `zoom ${z0.toFixed(3)}`);
+
+  // an animation passes through the middle and ends exactly on the target
+  await page.evaluate(`window.__cam.length = 0; window.__view.setZoom(${z0 * 3}, { duration: 400 })`);
+  await sleep(900);
+  const anim = await page.evaluate(`(() => ({ zooms: window.__cam.map((c) => c.zoom), z: window.__view.getZoom() }))()`);
+  const mids = anim.zooms.filter((z) => z > z0 * 1.05 && z < z0 * 2.95);
+  const rising = anim.zooms.every((z, i) => i === 0 || z >= anim.zooms[i - 1] - 1e-6);
+  check("an animated zoom passes through the middle", mids.length >= 3 && rising, `${anim.zooms.length} frames, ${mids.length} between`);
+  check("an animated zoom ends on the target", Math.abs(anim.z - z0 * 3) < z0 * 0.001, `${anim.z} vs ${z0 * 3}`);
+  await sleep(300);
+  const quiet = await page.evaluate("window.__cam.length");
+  await sleep(400);
+  check("a still camera reports nothing more", (await page.evaluate("window.__cam.length")) === quiet);
+
+  // the user wins: a wheel turn during an animation stops it where it is
+  await page.evaluate(`window.__view.fitView({ duration: 0 }); window.__cam.length = 0; window.__view.setZoom(${z0 * 8}, { duration: 1200 })`);
+  await sleep(350);
+  const cbox = await page.evaluate(`(() => { const r = document.querySelector("canvas").getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
+  await page.mouse.move(cbox.x, cbox.y);
+  await page.mouse.wheel({ deltaY: 100 });
+  await sleep(200);
+  const atWheel = await page.evaluate("window.__view.getZoom()");
+  await sleep(1500);
+  const later = await page.evaluate("window.__view.getZoom()");
+  check("a wheel turn stops an animation", Math.abs(later - atWheel) < atWheel * 1e-4 && later < z0 * 7, `${atWheel} then ${later}`);
+  const jump = await page.evaluate(`(() => { const z = window.__cam.map((c) => c.zoom); let worst = 0; for (let i = 1; i < z.length; i++) worst = Math.max(worst, Math.abs(Math.log(z[i] / z[i - 1]))); return worst; })()`);
+  check("no frame jumps when the user interrupts", jump < 0.35, `largest step x${Math.exp(jump).toFixed(2)}`);
+
+  // conversions: world and screen agree, a node can be centred
+  const conv = await page.evaluate(`(() => {
+    const v = window.__view;
+    const p = v.worldToScreen(12.5, -3);
+    const w = v.screenToWorld(p.x, p.y);
+    v.zoomToNode(0, { duration: 0 });
+    const r = document.querySelector("canvas").getBoundingClientRect();
+    const n = v.nodeScreenPosition(0);
+    return { w, dx: n.x - r.left - r.width / 2, dy: n.y - r.top - r.height / 2, r: v.worldToScreenRadius(2) / v.getZoom() };
+  })()`);
+  check("screenToWorld undoes worldToScreen", Math.abs(conv.w.x - 12.5) < 1e-2 && Math.abs(conv.w.y + 3) < 1e-2, JSON.stringify(conv.w));
+  check("zoomToNode puts the node in the middle", Math.abs(conv.dx) < 1 && Math.abs(conv.dy) < 1, `${conv.dx.toFixed(2)}, ${conv.dy.toFixed(2)}`);
+  check("worldToScreenRadius follows the zoom", Math.abs(conv.r - 2) < 1e-3, String(conv.r));
+
+  // bad camera input is a RangeError and changes nothing
+  const badCam = await page.evaluate(`(async () => {
+    const v = window.__view;
+    const before = v.getZoom();
+    const calls = [() => v.fitView({ duration: -1 }), () => v.fitView({ padding: 0.5 }), () => v.fitViewToNodes([]), () => v.fitViewToNodes([1e9]),
+      () => v.fitViewToPoints([1]), () => v.zoomToNode(-1), () => v.setZoom(0), () => v.screenshot({ scale: 0 })];
+    const out = [];
+    for (const f of calls) { try { await f(); out.push("no error"); } catch (e) { out.push(e instanceof RangeError ? "ok" : String(e)); } }
+    return { out, same: v.getZoom() === before };
+  })()`);
+  check("bad camera input throws RangeError and changes nothing", badCam.out.every((o) => o === "ok") && badCam.same, JSON.stringify(badCam.out));
+
+  // a scaled screenshot is bigger and shows the same view
+  const shots = await page.evaluate(`(async () => {
+    const v = window.__view;
+    v.fitView({ duration: 0 });
+    await new Promise((r) => setTimeout(r, 200));
+    const read = async (options) => {
+      const bmp = await createImageBitmap(await v.screenshot(options));
+      const c = new OffscreenCanvas(bmp.width, bmp.height);
+      const g = c.getContext("2d");
+      g.drawImage(bmp, 0, 0);
+      const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
+      const bg = [d[0], d[1], d[2]];
+      let lit = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] !== bg[0] || d[i + 1] !== bg[1] || d[i + 2] !== bg[2]) lit++;
+      return { w: bmp.width, h: bmp.height, lit };
+    };
+    const one = await read();
+    const two = await read({ scale: 2 });
+    let huge = "no error";
+    try { await v.screenshot({ scale: 100 }); } catch (e) { huge = e instanceof RangeError ? "RangeError" : String(e); }
+    const again = await read();
+    return { one, two, huge, again };
+  })()`);
+  check("screenshot({ scale: 2 }) is twice the size", shots.two.w === shots.one.w * 2 && shots.two.h === shots.one.h * 2, `${shots.one.w}x${shots.one.h} -> ${shots.two.w}x${shots.two.h}`);
+  const coverage = shots.two.lit / Math.max(shots.one.lit, 1);
+  check("a scaled screenshot shows the same graph, sharper", coverage > 3 && coverage < 5.5, `covered pixels x${coverage.toFixed(2)}`);
+  check("an oversized screenshot is a RangeError and the next one works", shots.huge === "RangeError" && shots.again.w === shots.one.w, shots.huge);
+
+  await page.evaluate(`window.__camOff(); window.__view.resumeSimulation()`);
+
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);
   check("invalid data throws a clear error", /invalid graph/i.test(bad), bad);

@@ -22,6 +22,9 @@ pub struct Renderer {
     links: Option<(wgpu::Buffer, u32)>,
     /// Screen-length range (pixels) over which links fade out; `[0, 0]` = off.
     link_fade: [f32; 2],
+    /// Size of one logical pixel in drawing-buffer pixels: 1 on screen, more
+    /// for a scaled capture, so node radii and link widths grow with the picture.
+    pixel_scale: f32,
     selection_layout: wgpu::BindGroupLayout,
     selection_bind: wgpu::BindGroup,
     node_flags: wgpu::Buffer,
@@ -219,6 +222,7 @@ impl Renderer {
             nodes: None,
             links: None,
             link_fade: [0.0, 0.0],
+            pixel_scale: 1.0,
             selection_layout,
             selection_bind,
             node_flags,
@@ -233,6 +237,7 @@ impl Renderer {
     /// captures both call this, so both carry the current dimming.
     pub fn set_camera(&self, queue: &wgpu::Queue, camera: &Camera) {
         let mut uniform = camera.uniform();
+        uniform[3] = self.pixel_scale;
         uniform[6] = self.link_fade[0];
         uniform[7] = self.link_fade[1];
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&uniform));
@@ -298,6 +303,17 @@ impl Renderer {
     /// Fade links out between `start_px` and `end_px` of on-screen length, and
     /// skip drawing those beyond `end_px`. Pass `end_px <= 0` to draw all links.
     /// Invalid ranges (NaN, negative start, `end < start`) turn the fade off.
+    /// Draw node radii and link widths `scale` times larger (1.0 = normal).
+    /// Used for scaled captures together with a camera that is `scale` times
+    /// larger. Values that are not finite and positive reset to 1.0.
+    pub fn set_pixel_scale(&mut self, scale: f32) {
+        self.pixel_scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+    }
+
     pub fn set_link_fade(&mut self, start_px: f32, end_px: f32) {
         let valid =
             start_px.is_finite() && end_px.is_finite() && start_px >= 0.0 && end_px > start_px;

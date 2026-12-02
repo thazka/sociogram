@@ -63,6 +63,19 @@ impl Camera {
         self.center = [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5];
     }
 
+    /// Where the camera must be so the bounds fill the viewport with `padding`
+    /// (a fraction of the viewport, 0 up to but not including 0.5) kept free on
+    /// every side. Returns `(center, zoom)` without moving this camera.
+    pub fn fit_target(&self, min: [f32; 2], max: [f32; 2], padding: f32) -> ([f32; 2], f32) {
+        let padding = padding.clamp(0.0, 0.499);
+        let w = (max[0] - min[0]).max(1e-6);
+        let h = (max[1] - min[1]).max(1e-6);
+        let avail_w = (self.viewport[0] * (1.0 - 2.0 * padding)).max(1.0);
+        let avail_h = (self.viewport[1] * (1.0 - 2.0 * padding)).max(1.0);
+        let zoom = (avail_w / w).min(avail_h / h).clamp(MIN_ZOOM, MAX_ZOOM);
+        ([(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5], zoom)
+    }
+
     /// `[center.x, center.y, zoom, 0, width, height, 0, 0]`, the layout of the
     /// shader's `Camera` uniform (two `vec4<f32>`).
     pub fn uniform(&self) -> [f32; 8] {
@@ -160,6 +173,28 @@ mod tests {
         c.fit_bounds([5.0, 5.0], [5.0, 5.0], 10.0);
         assert!(c.zoom.is_finite() && c.zoom <= MAX_ZOOM);
         assert!(close(c.center, [5.0, 5.0]));
+    }
+
+    #[test]
+    fn fit_target_leaves_a_fraction_of_the_viewport_free() {
+        let c = Camera::new([400.0, 300.0]);
+        let (center, zoom) = c.fit_target([-100.0, -50.0], [100.0, 50.0], 0.1);
+        // 80% of 400 px for 200 world units.
+        assert!((zoom - 1.6).abs() < 1e-5);
+        assert!(close(center, [0.0, 0.0]));
+        // The camera itself did not move.
+        assert_eq!(c.zoom, 1.0);
+    }
+
+    #[test]
+    fn fit_target_clamps_padding_and_survives_a_point() {
+        let c = Camera::new([400.0, 300.0]);
+        let (_, zoom) = c.fit_target([0.0, 0.0], [10.0, 10.0], 5.0);
+        assert!(zoom.is_finite() && zoom > 0.0);
+        let (center, zoom) = c.fit_target([3.0, 4.0], [3.0, 4.0], 0.1);
+        assert!(close(center, [3.0, 4.0]) && zoom <= MAX_ZOOM);
+        let (_, zoom) = c.fit_target([0.0, 0.0], [10.0, 10.0], -1.0);
+        assert!((zoom - 30.0).abs() < 1e-4);
     }
 
     #[test]

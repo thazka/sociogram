@@ -234,7 +234,7 @@ impl Scene {
     /// run or a held node is being placed. A still picture needs no new frame
     /// until something else (camera, data, selection, size) changes.
     pub fn is_animating(&self) -> bool {
-        self.step_plan() != StepPlan::Idle
+        self.camera_move.is_some() || self.step_plan() != StepPlan::Idle
     }
 
     pub(super) fn step_plan(&self) -> StepPlan {

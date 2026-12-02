@@ -39,7 +39,10 @@ fn vs_node(
     inst: NodeIn,
 ) -> NodeOut {
     let c = CORNERS[vi];
-    let radius_px = max(inst.size * sqrt(cam.view.z), 1.0);
+    // view.w is the pixel scale of a scaled capture (1 on screen): sizes follow
+    // sqrt(zoom) of the unscaled view and then grow with the picture.
+    let ps = cam.view.w;
+    let radius_px = max(inst.size * sqrt(cam.view.z / ps), 1.0) * ps;
     let ndc = to_ndc(positions[ii]) + c * radius_px / (cam.viewport.xy * 0.5);
     var o: NodeOut;
     o.clip = vec4<f32>(ndc, 0.0, 1.0);
@@ -85,7 +88,7 @@ fn vs_link(
     let pb = (positions[inst.dst] - cam.view.xy) * cam.view.z;
     let dir = normalize(pb - pa + vec2<f32>(1e-6, 0.0));
     let nrm = vec2<f32>(-dir.y, dir.x);
-    let half_w = max(inst.width * 0.5, 0.5);
+    let half_w = max(inst.width * 0.5, 0.5) * cam.view.w;
     let px = mix(pa, pb, t) + nrm * side * half_w;
     var o: LinkOut;
     // Long links cost the most to draw (fill rate) and add the least to the

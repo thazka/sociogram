@@ -12,7 +12,7 @@ pub const MAX_INDEX_LIST: usize = 2_000_000;
 /// nodes times vertices.
 pub const MAX_POLYGON_VERTICES: usize = 5_000;
 
-fn invalid(message: impl Into<String>) -> SceneError {
+pub(super) fn invalid(message: impl Into<String>) -> SceneError {
     SceneError::Gpu(sociogram_gpu::GpuError::InvalidInput(message.into()))
 }
 
@@ -112,6 +112,7 @@ impl Scene {
         self.interaction.grab_offset = [node[0] - pointer[0], node[1] - pointer[1]];
         self.interaction.dragging = Some(hit);
         self.auto_fit = false;
+        self.cancel_camera_move();
         Some(hit)
     }
 

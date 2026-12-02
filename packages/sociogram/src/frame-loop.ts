@@ -29,7 +29,7 @@ export function startFrameLoop(host: FrameLoopHost): () => void {
     const engine = host.engine();
     if (engine === undefined) return;
     try {
-      const drew = engine.frame();
+      const drew = engine.frame(now);
       if (drew) {
         // Frame pacing feeds the adaptive link detail: slow frames on a large
         // graph make long links fade sooner, fast frames bring them back. Only

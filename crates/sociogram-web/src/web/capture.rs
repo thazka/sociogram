@@ -32,13 +32,14 @@ impl ImageCapture {
 
 #[wasm_bindgen]
 impl Sociogram {
-    /// Render the current view offscreen and start copying it to the CPU.
-    /// Collect it with `poll_capture`. Throws if a capture is already running.
-    pub fn request_capture(&mut self) -> Result<(), JsError> {
+    /// Render the current view offscreen, `scale` times larger than on screen,
+    /// and start copying it to the CPU. Collect it with `poll_capture`. Throws
+    /// if a capture is already running or the size is out of range.
+    pub fn request_capture(&mut self, scale: f32) -> Result<(), JsError> {
         let inner = self.inner_quiet()?;
         inner
             .scene
-            .request_capture(&inner.ctx.device, &inner.ctx.queue)
+            .request_capture_scaled(&inner.ctx.device, &inner.ctx.queue, scale)
             .map_err(js_error)
     }
 

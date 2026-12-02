@@ -31,7 +31,8 @@ A real one: 100,000 nodes and 305,000 links grouped into communities, drawn at 4
 - Renders nodes (anti-aliased circles) and links with per-node color and size.
 - Pan, zoom to the cursor, hover and click on nodes, auto-fit camera.
 - Sharp on high-DPI screens (the drawing buffer follows `devicePixelRatio`).
-- `screenshot()` renders the current view offscreen and returns a PNG.
+- `screenshot()` renders the current view offscreen and returns a PNG, optionally larger (`{ scale: 2 }`).
+- Animated camera: fit all nodes, some nodes or some points, zoom to a node, with the pan and zoom you do yourself always taking over.
 - Drag nodes, pin nodes, and select nodes and links by click, rectangle or lasso; everything outside the selection is dimmed.
 - Large graphs stay fast: long links fade out by on-screen length, and the detail adapts to the frame rate.
 - Works with React, Next.js, Vue, Nuxt and Angular (see [Use it in your framework](#use-it-in-your-framework)), or with plain TypeScript.
@@ -114,7 +115,33 @@ view.on("simulationTick", ({ energy, hoveredIndex, hoveredPosition }) => {});
 - **Dragging.** A drag with `dragHeat` above 0 restarts a paused or stopped simulation (and a switched-off one does not run). Pause again afterwards if you want it frozen.
 - **Wrappers.** Props `paused`, `layoutSettings`, `simulationEnabled`; events `simulationStart`, `simulationPause`, `simulationResume`, `simulationEnd`, `simulationTick` (`onSimulationTick` in React, lower case `simulationtick` on the Web Component, with `detail`). A drag can restart a paused simulation; toggle `paused` to pause it again. Pass a stable `layoutSettings` object: a new object with changed values warms the layout again.
 - **Still graphs cost almost nothing.** The engine draws a frame only when something changed: the layout is moving nodes, or the camera, data, selection, settings or size changed. A paused, stopped or cooled graph leaves the canvas as it is. (Measured in headless Chrome: paused or stopped uses the same CPU as an empty `requestAnimationFrame` loop.)
-- Not included yet: collision, cluster forces, impulses, animated camera.
+- Not included yet: collision, cluster forces, impulses.
+
+## Camera and screenshots
+
+```ts
+view.fitView();                                        // all nodes, animated (250 ms, 10% free on each side)
+view.fitView({ duration: 0, padding: 0 });             // jump, fill the view
+view.fitViewToNodes([3, 8, 21], { duration: 500 });
+view.fitViewToPoints([0, 0, 100, 50]);                 // world coordinates x0, y0, x1, y1, ...
+view.zoomToNode(42, { zoom: 4 });                      // centre a node; keeps the zoom without `zoom`
+view.setZoom(2, { duration: 300 });                    // around the middle of the view
+view.getZoom();                                        // CSS pixels per world unit
+view.worldToScreen(x, y);                              // CSS pixels from the top-left of the canvas
+view.screenToWorld(px, py);
+view.worldToScreenRadius(r);
+view.on("cameraChange", ({ x, y, zoom }) => {});       // once per drawn frame in which the camera moved
+const png = await view.screenshot({ scale: 2 });       // twice as many pixels, same view
+```
+
+- **The user wins.** Panning, zooming with the wheel or dragging a node stops a running animation where it is, with no jump.
+- **The target is fixed when you call.** A fit uses the node positions at that moment. While the layout is still moving the graph, the nodes keep moving after the camera has arrived, so fit again (or wait for `simulationEnd`) when the layout has settled.
+- **Padding** is a fraction of the viewport on each side, from 0 up to, not including, 0.5. The automatic fit after `setData` still keeps a fixed 40 pixels.
+- **Behaviour change.** `fitView()` used to jump; it now animates. Use `{ duration: 0 }` for the old behaviour. Any camera call turns the automatic fit off.
+- **Bad input** (negative or non-finite duration, padding out of range, an unknown node index, an empty list, an odd number of coordinates, a zoom that is not positive) throws a `RangeError` and changes nothing.
+- **Screenshots.** `scale` is a positive number; the picture may not exceed 8192 pixels on either side (`RangeError`). Node sizes, link widths and link fade grow with the picture, so a larger screenshot is a sharper copy of the same view, not a wider one. The default scale is 1.
+- **Wrappers.** `fitView(options)` and `screenshot(options)` on the handle pass the options on; for the rest use `handle.view`. `cameraChange` is available on the view only.
+- Limit: the animation target comes from a position snapshot that can lag the GPU by a few frames while the layout runs.
 
 ## Use it in your framework
 
@@ -183,7 +210,7 @@ In Angular, add `schemas: [CUSTOM_ELEMENTS_SCHEMA]` to the component and write `
 ]
 ```
 
-All three take `data`, `linkFade` and `options`, report `nodeClick`, `nodeHover`, `ready` and `error` (lower case on the Web Component: `nodeclick`, `nodehover`), and offer `fitView()`, `reheat()` and `screenshot()`. In React and Vue, `onError` and `@error` also receive the phase (`create`, `data`, `render` or `callback`), and the `fallback` is shown only for `create`.
+All three take `data`, `linkFade` and `options`, report `nodeClick`, `nodeHover`, `ready` and `error` (lower case on the Web Component: `nodeclick`, `nodehover`), and offer `fitView(options)`, `reheat()` and `screenshot(options)`. In React and Vue, `onError` and `@error` also receive the phase (`create`, `data`, `render` or `callback`), and the `fallback` is shown only for `create`.
 
 **Bundlers.** Vite, Next.js (webpack and Turbopack) and Nuxt find the engine's WebAssembly file without any configuration. Angular needs the asset above. For any other setup, copy `node_modules/sociogram/dist/wasm/sociogram_web_bg.wasm` somewhere public and pass its URL as the `wasmUrl` option; a failed load throws `WasmLoadError` with that hint.
 

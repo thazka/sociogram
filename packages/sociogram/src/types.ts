@@ -2,6 +2,7 @@
 // file so `view.ts` stays small; `view.ts` re-exports them, so importing them
 // from either place works.
 
+import type { CameraChange } from "./camera.js";
 import type { ClickSelection } from "./pointer.js";
 import type { LayoutSettings } from "./simulation.js";
 
@@ -77,6 +78,11 @@ export interface SociogramEvents {
   simulationEnd: () => void;
   /** Once per frame in which the layout stepped. */
   simulationTick: (e: SimulationTick) => void;
+  /**
+   * The camera moved (pan, zoom, fit or animation): once per drawn frame, plus
+   * once with the starting position. Nothing is computed while nobody listens.
+   */
+  cameraChange: (e: CameraChange) => void;
   /** Fired once if the render loop stopped because of an error. */
   error: (error: Error) => void;
 }

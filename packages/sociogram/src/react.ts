@@ -13,6 +13,8 @@ import type { CSSProperties, ReactNode } from "react";
 import { mountSociogram } from "./mount.js";
 import type { Mounted, MountErrorPhase } from "./mount.js";
 import type { SelectionTool } from "./pointer.js";
+import type { FitViewOptions } from "./camera.js";
+import type { ScreenshotOptions } from "./screenshot.js";
 import type { LayoutSettings } from "./simulation.js";
 import type {
   GraphData,
@@ -68,10 +70,10 @@ export interface SociogramProps {
 export interface SociogramHandle {
   /** The underlying view once ready, otherwise `undefined`. */
   readonly view: SociogramView | undefined;
-  fitView(): void;
+  fitView(options?: FitViewOptions): void;
   reheat(): void;
   /** Rejects when the view is not ready. */
-  screenshot(): Promise<Blob>;
+  screenshot(options?: ScreenshotOptions): Promise<Blob>;
 }
 
 const fill: CSSProperties = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 };
@@ -164,11 +166,11 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
       get view() {
         return mountedRef.current?.view;
       },
-      fitView: () => mountedRef.current?.view?.fitView(),
+      fitView: (options) => mountedRef.current?.view?.fitView(options),
       reheat: () => mountedRef.current?.view?.reheat(),
-      screenshot: () => {
+      screenshot: (options) => {
         const view = mountedRef.current?.view;
-        return view === undefined ? Promise.reject(new Error("Sociogram is not ready yet")) : view.screenshot();
+        return view === undefined ? Promise.reject(new Error("Sociogram is not ready yet")) : view.screenshot(options);
       },
     }),
     [],

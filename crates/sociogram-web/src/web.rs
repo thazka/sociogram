@@ -11,6 +11,7 @@ use std::fmt::Display;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
+mod camera;
 mod capture;
 mod simulation;
 
@@ -159,12 +160,14 @@ impl Sociogram {
     /// Run layout steps and draw one frame, but only when the picture changes:
     /// something was changed through this API, or the layout is moving nodes.
     /// A still graph costs no GPU work and leaves the canvas as it is. Returns
-    /// whether a frame was presented.
-    pub fn frame(&mut self) -> Result<bool, JsError> {
+    /// whether a frame was presented. `now` is a monotonic time in milliseconds
+    /// (the `requestAnimationFrame` timestamp) that drives camera animations.
+    pub fn frame(&mut self, now: f64) -> Result<bool, JsError> {
         let inner = self.inner_quiet()?;
         if !inner.dirty && !inner.scene.is_animating() {
             return Ok(false);
         }
+        inner.scene.advance_camera(now);
         match inner.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
@@ -196,11 +199,6 @@ impl Sociogram {
 
     pub fn zoom_at(&mut self, factor: f32, x: f32, y: f32) -> Result<(), JsError> {
         self.inner_mut()?.scene.zoom_at(factor, x, y);
-        Ok(())
-    }
-
-    pub fn fit_view(&mut self) -> Result<(), JsError> {
-        self.inner_mut()?.scene.fit_view();
         Ok(())
     }
 

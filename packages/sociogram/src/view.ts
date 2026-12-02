@@ -6,8 +6,14 @@ import { startFrameLoop } from "./frame-loop.js";
 import { OP_CODE } from "./pointer-engine.js";
 import { wirePointer } from "./pointer-wiring.js";
 import { clampSide, observeCanvasSize } from "./resize.js";
-import { capturePng } from "./screenshot.js";
+import { CameraMethods } from "./camera.js";
+import { waitForIdle } from "./idle.js";
+import { wheelHandler } from "./wheel.js";
+import { capturePng, screenshotScale } from "./screenshot.js";
+import type { ScreenshotOptions } from "./screenshot.js";
 import { buildTick, SimulationNotifier } from "./simulation-events.js";
+import { applyCreateOptions } from "./create-options.js";
+import { applyLinkFade } from "./link-fade.js";
 import { mergeSettings, settingsFromArray, settingsToArray, stateFromCode } from "./simulation.js";
 import type { LayoutSettings, SimulationEventName, SimulationState } from "./simulation.js";
 import type { ClickSelection, PointerMachine, SelectOp, SelectionTool } from "./pointer.js";
@@ -52,7 +58,7 @@ function loadWasm(url: string | URL | undefined): Promise<unknown> {
 
 export { WasmLoadError, WebGpuUnsupportedError };
 
-export class SociogramView {
+export class SociogramView extends CameraMethods {
   readonly #canvas: HTMLCanvasElement;
   readonly #maxPixelRatio: number;
   readonly #listeners: Listeners = {
@@ -67,6 +73,7 @@ export class SociogramView {
     simulationResume: new Set(),
     simulationEnd: new Set(),
     simulationTick: new Set(),
+    cameraChange: new Set(),
     error: new Set(),
   };
   readonly #simulation = new SimulationNotifier({
@@ -90,6 +97,7 @@ export class SociogramView {
   #overlay: DomOverlay | undefined;
 
   private constructor(canvas: HTMLCanvasElement, engine: Sociogram, maxPixelRatio: number, options: SociogramOptions) {
+    super();
     this.#canvas = canvas;
     this.#engine = engine;
     this.#maxPixelRatio = maxPixelRatio;
@@ -116,19 +124,8 @@ export class SociogramView {
     } catch (e) {
       throw new WebGpuUnsupportedError(e instanceof Error ? e.message : String(e));
     }
-    const heat = options.dragHeat ?? 0.3;
-    if (!Number.isFinite(heat) || heat < 0 || heat > 1) {
-      engine.free();
-      throw new RangeError("dragHeat must be between 0 and 1");
-    }
-    engine.set_drag_heat(heat);
-    engine.set_dim_unselected(options.dimUnselected ?? true);
     try {
-      if (options.simulationEnabled !== undefined) engine.set_simulation_enabled(options.simulationEnabled ? 1 : 2);
-      if (options.layout !== undefined) {
-        const merged = mergeSettings(settingsFromArray(engine.layout_settings()), options.layout);
-        engine.set_layout_settings(settingsToArray(merged));
-      }
+      applyCreateOptions(engine, options);
     } catch (e) {
       engine.free();
       throw e;
@@ -157,10 +154,6 @@ export class SociogramView {
     const set = this.#listeners[event] as Set<SociogramEvents[K]>;
     set.add(listener);
     return () => void set.delete(listener);
-  }
-
-  fitView(): void {
-    this.#live().fit_view();
   }
 
   /** Make the layout move again. */
@@ -284,8 +277,8 @@ export class SociogramView {
     const p = this.#live().node_screen_position(index);
     if (p.length < 2) return undefined;
     const r = this.#canvas.getBoundingClientRect();
-    const scale = this.#canvas.width / Math.max(r.width, 1);
-    return { x: r.left + (p[0] as number) / scale, y: r.top + (p[1] as number) / scale };
+    const ratio = this.#ratio();
+    return { x: r.left + (p[0] as number) / ratio, y: r.top + (p[1] as number) / ratio };
   }
 
   /**
@@ -293,18 +286,7 @@ export class SociogramView {
    * negative, `endPx <= startPx`) throw a `RangeError`.
    */
   setLinkFade(mode: LinkFadeMode): void {
-    const engine = this.#live();
-    if (mode === "auto") engine.set_link_fade_auto();
-    else if (mode === "off") engine.set_link_fade_off();
-    else {
-      const { startPx, endPx } = mode;
-      if (!Number.isFinite(startPx) || !Number.isFinite(endPx) || startPx < 0 || endPx <= startPx) {
-        throw new RangeError("setLinkFade: expected finite 0 <= startPx < endPx");
-      }
-      // CSS pixels to drawing-buffer pixels.
-      const scale = this.#canvas.width / Math.max(this.#canvas.getBoundingClientRect().width, 1);
-      engine.set_link_fade(startPx * scale, endPx * scale);
-    }
+    applyLinkFade(this.#live(), mode, this.#ratio());
   }
 
   /**
@@ -313,20 +295,18 @@ export class SociogramView {
    * view is destroyed meanwhile or the GPU does not answer in time.
    */
   async whenIdle(timeoutMs = IDLE_TIMEOUT_MS): Promise<void> {
-    this.#live().request_idle();
-    const start = performance.now();
-    for (;;) {
-      const engine = this.#engine;
-      if (engine === undefined) throw new Error("destroyed while waiting for the GPU");
-      if (engine.poll_idle()) return;
-      if (performance.now() - start > timeoutMs) throw new Error("the GPU did not become idle in time");
-      await new Promise((r) => setTimeout(r, 4));
-    }
+    this.#live();
+    return waitForIdle(() => this.#engine, timeoutMs);
   }
 
-  /** Render the current view offscreen and return it as a PNG. */
-  async screenshot(): Promise<Blob> {
-    this.#live().request_capture();
+  /**
+   * Render the current view offscreen and return it as a PNG. `scale` above 1
+   * gives a sharper, larger picture of the same view; `RangeError` for a scale
+   * that is not positive or would exceed 8192 pixels.
+   */
+  async screenshot(options?: ScreenshotOptions): Promise<Blob> {
+    const engine = this.#live();
+    engine.request_capture(screenshotScale(options, this.#canvas.width, this.#canvas.height));
     return capturePng(() => this.#engine, CAPTURE_TIMEOUT_MS);
   }
 
@@ -367,9 +347,29 @@ export class SociogramView {
     else this.#emit("simulationEnd");
   }
 
+  protected cameraEngine(): Sociogram {
+    return this.#live();
+  }
+
+  protected cameraRatio(): number {
+    return this.#ratio();
+  }
+
+  /** Drawing-buffer pixels per CSS pixel. */
+  #ratio(): number {
+    return this.#canvas.width / Math.max(this.#canvas.getBoundingClientRect().width, 1);
+  }
+
   #live(): Sociogram {
     if (this.#engine === undefined) throw new Error("this SociogramView was destroyed");
     return this.#engine;
+  }
+
+  #emitCamera(): void {
+    // Reading the camera costs a wasm call and an allocation, every frame.
+    if (this.#engine === undefined || this.#listeners.cameraChange.size === 0) return;
+    const change = this.nextCameraChange();
+    if (change !== undefined) this.#emit("cameraChange", change);
   }
 
   #emitSelection(): void {
@@ -445,24 +445,19 @@ export class SociogramView {
     this.#machine = machine;
     this.#overlay = overlay;
 
-    this.#listen(
-      canvas,
-      "wheel",
-      (e: WheelEvent) => {
-        e.preventDefault();
-        const engine = this.#engine;
-        if (engine === undefined) return;
-        const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
-        const p = this.#toCanvas(e);
-        engine.zoom_at(Math.exp(-e.deltaY * unit * 0.0015), p.x, p.y);
-        this.#hoverDirty = true;
-      },
-      { passive: false },
+    const onWheel = wheelHandler(
+      () => this.#engine,
+      (e) => this.#toCanvas(e),
+      () => (this.#hoverDirty = true),
     );
+    this.#listen(canvas, "wheel", onWheel, { passive: false });
 
     this.#stopLoop = startFrameLoop({
       engine: () => this.#engine,
-      afterFrame: () => this.#syncSimulation(),
+      afterFrame: () => {
+        this.#syncSimulation();
+        this.#emitCamera();
+      },
       afterSnapshot: (engine) => {
         if (this.#hoverDirty && this.#pointer !== undefined && !machine.busy) {
           this.#hoverDirty = false;

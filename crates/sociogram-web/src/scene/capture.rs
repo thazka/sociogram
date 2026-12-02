@@ -36,18 +36,40 @@ impl Scene {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<(), SceneError> {
+        self.request_capture_scaled(device, queue, 1.0)
+    }
+
+    /// Like [`Scene::request_capture`], but the picture is `scale` times larger
+    /// in both directions and shows the same thing: zoom, node radii, link
+    /// widths and link fade all grow with it, so it is sharper, not wider.
+    /// The scale must be finite and positive, and the result at most
+    /// [`MAX_CAPTURE_SIDE`] on each side.
+    pub fn request_capture_scaled(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        scale: f32,
+    ) -> Result<(), SceneError> {
+        if !scale.is_finite() || scale <= 0.0 {
+            return Err(SceneError::Gpu(GpuError::InvalidInput(
+                "capture scale must be a positive number".into(),
+            )));
+        }
         if self.capture.is_some() {
             return Err(SceneError::Gpu(GpuError::InvalidInput(
                 "a capture is already in progress".into(),
             )));
         }
-        let width = self.camera.viewport[0] as u32;
-        let height = self.camera.viewport[1] as u32;
-        if width == 0 || height == 0 || width > MAX_CAPTURE_SIDE || height > MAX_CAPTURE_SIDE {
+        // Checked in f64 before converting, so a huge scale cannot wrap around.
+        let wide = (f64::from(self.camera.viewport[0]) * f64::from(scale)).round();
+        let high = (f64::from(self.camera.viewport[1]) * f64::from(scale)).round();
+        let limit = f64::from(MAX_CAPTURE_SIDE);
+        if !(1.0..=limit).contains(&wide) || !(1.0..=limit).contains(&high) {
             return Err(SceneError::Gpu(GpuError::InvalidInput(format!(
-                "capture size {width}x{height} is outside 1..={MAX_CAPTURE_SIDE}"
+                "capture size {wide}x{high} is outside 1..={MAX_CAPTURE_SIDE}"
             ))));
         }
+        let (width, height) = (wide as u32, high as u32);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("sociogram capture"),
             size: wgpu::Extent3d {
@@ -72,8 +94,12 @@ impl Scene {
             mapped_at_creation: false,
         });
 
-        self.apply_link_fade();
-        self.renderer.set_camera(queue, &self.camera);
+        let mut camera = self.camera;
+        camera.viewport = [width as f32, height as f32];
+        camera.zoom *= scale;
+        self.apply_link_fade(camera.viewport[0].max(camera.viewport[1]), scale);
+        self.renderer.set_pixel_scale(scale);
+        self.renderer.set_camera(queue, &camera);
         let mut encoder = device.create_command_encoder(&Default::default());
         self.renderer
             .render(&mut encoder, &view, self.options.background);
@@ -99,6 +125,8 @@ impl Scene {
             },
         );
         queue.submit([encoder.finish()]);
+        // The next frame on screen is drawn at normal size again.
+        self.renderer.set_pixel_scale(1.0);
 
         let status: MapStatus = Arc::new(Mutex::new(None));
         let callback_status = Arc::clone(&status);

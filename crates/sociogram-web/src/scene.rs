@@ -9,10 +9,12 @@ use std::sync::{Arc, Mutex};
 mod camera_move;
 mod capture;
 mod interaction;
+mod labels;
 mod simulation;
 
 use camera_move::CameraMove;
 pub use interaction::{SelectHit, SelectionSummary, MAX_INDEX_LIST, MAX_POLYGON_VERTICES};
+pub use labels::MAX_LABELS;
 pub use simulation::SimulationState;
 
 use crate::lod::{adapt_lod, auto_space_half, LinkFade, LINK_FADE_AUTO_MIN_LINKS};
@@ -122,6 +124,8 @@ pub struct Scene {
     pick: PickIndex,
     readback: Option<Readback>,
     auto_fit: bool,
+    /// One number per node that ranks it for labelling.
+    label_weights: Vec<f32>,
     /// A camera animation in progress.
     camera_move: Option<CameraMove>,
     /// True while a batch of layout steps is still executing on the GPU.
@@ -170,6 +174,7 @@ impl Scene {
             pick: PickIndex::build(&[], 1.0),
             readback: None,
             auto_fit: true,
+            label_weights: Vec::new(),
             camera_move: None,
             layout_busy: Arc::new(AtomicBool::new(false)),
             idle_done: Arc::new(AtomicBool::new(false)),
@@ -195,6 +200,7 @@ impl Scene {
     /// Replace the graph. On error the previous graph stays in place.
     pub fn set_data(&mut self, device: &wgpu::Device, data: GraphData) -> Result<(), SceneError> {
         let has_positions = data.positions.is_some();
+        let sizes_given = data.sizes.is_some();
         let graph = Graph::new(data)?;
         if graph.node_count() == 0 {
             self.layout = None;
@@ -202,6 +208,7 @@ impl Scene {
             self.graph = None;
             self.reset_interaction(0, 0);
             self.reset_simulation(false, has_positions);
+            self.label_weights = Vec::new();
             self.renderer.set_nodes(device, &[]);
             self.renderer.set_links(device, &[]);
             self.reset_snapshot(Vec::new(), 0.0);
@@ -229,6 +236,7 @@ impl Scene {
         self.reset_snapshot(graph.positions().to_vec(), max_size);
         self.reset_interaction(graph.node_count(), graph.edge_count());
         self.reset_simulation(graph.edge_count() > 0, has_positions);
+        self.label_weights = labels::default_weights(&graph, sizes_given);
         self.interaction.edge_instance = sociogram_gpu::edge_instance_map(&graph);
         self.graph = Some(graph);
         self.layout = Some(layout);

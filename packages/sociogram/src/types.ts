@@ -3,6 +3,7 @@
 // from either place works.
 
 import type { CameraChange } from "./camera.js";
+import type { LabelOptions } from "./labels.js";
 import type { ClickSelection } from "./pointer.js";
 import type { LayoutSettings } from "./simulation.js";
 
@@ -16,6 +17,10 @@ export interface GraphData {
   sizes?: Float32Array;
   /** RGBA (0..1), four numbers per node. */
   colors?: Float32Array;
+  /** One text per node (not copied: do not change it afterwards). Drawn as labels; see `setLabels`. */
+  labels?: readonly string[];
+  /** One finite number per node that ranks labels. Default: `sizes` if given, otherwise the number of links. */
+  labelWeights?: ArrayLike<number>;
 }
 
 /**
@@ -45,6 +50,8 @@ export interface SociogramOptions {
   simulationEnabled?: boolean;
   /** Force settings applied when the view is created. */
   layout?: Partial<LayoutSettings>;
+  /** Label options applied when the view is created. */
+  labels?: LabelOptions;
 }
 
 /** A node drag started, moved or ended. `x` and `y` are world coordinates. */

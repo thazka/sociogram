@@ -391,6 +391,100 @@ try {
 
   await page.evaluate(`window.__camOff(); window.__view.resumeSimulation()`);
 
+  // ---- labels: DOM layer, priority, selection dimming, CSS variables, screenshots
+  const labelSetup = await page.evaluate(`(async () => {
+    const v = window.__view;
+    v.setSelectionTool("none");
+    v.setSimulationEnabled(false); // gravity would pull these unlinked nodes together
+    const labels = Array.from({ length: 30 }, (_, i) => "node " + i);
+    const positions = new Float32Array(60);
+    for (let i = 0; i < 30; i++) { positions[2 * i] = (i % 5) * 500; positions[2 * i + 1] = Math.floor(i / 5) * 200; }
+    v.setData({ nodeCount: 30, edges: [], positions, labels, labelWeights: Array.from({ length: 30 }, (_, i) => i) });
+    v.setLabels({ maxLabels: 5 });
+    v.fitView({ duration: 0 });
+    await new Promise((r) => setTimeout(r, 600));
+    return true;
+  })()`);
+  const shown = () => page.evaluate(`(() => {
+    const layer = document.querySelector("canvas").nextElementSibling;
+    if (!layer) return null;
+    return Array.from(layer.children).filter((c) => c.style.display !== "none").map((c) => ({ text: c.textContent, opacity: c.style.opacity, transform: c.style.transform, color: getComputedStyle(c).color }));
+  })()`);
+  let items = await shown();
+  const top5 = (items ?? []).map((i) => i.text).sort().join(",");
+  check("the five heaviest nodes are labelled", labelSetup && top5 === "node 25,node 26,node 27,node 28,node 29", top5);
+  check("labels are not dimmed without a selection", (items ?? []).every((i) => i.opacity === ""));
+
+  const before = (items ?? []).find((i) => i.text === "node 27")?.transform;
+  await page.evaluate(`window.__view.setZoom(window.__view.getZoom() * 1.4, { duration: 0 })`);
+  await sleep(300);
+  items = await shown();
+  const after = (items ?? []).find((i) => i.text === "node 27")?.transform;
+  check("labels follow the camera", before !== undefined && after !== undefined && before !== after, `${before} -> ${after}`);
+  await page.evaluate(`window.__view.fitView({ duration: 0 })`);
+  await sleep(300);
+
+  await page.evaluate(`window.__view.setSelection([0])`);
+  await sleep(300);
+  items = await shown();
+  const byText = Object.fromEntries((items ?? []).map((i) => [i.text, i.opacity]));
+  check("a selection labels the selected node and dims the others", byText["node 0"] === "" && byText["node 29"] === "0.2", JSON.stringify(byText));
+  await page.evaluate(`window.__view.setLabels({ showUnselected: false })`);
+  await sleep(300);
+  items = await shown();
+  check("showUnselected: false leaves only the selected label", (items ?? []).length === 1 && items[0].text === "node 0", JSON.stringify(items));
+  await page.evaluate(`window.__view.setLabels({ showUnselected: true }); window.__view.clearSelection()`);
+
+  await page.evaluate(`document.querySelector("canvas").parentElement.style.setProperty("--sociogram-label-color", "rgb(255, 0, 0)")`);
+  await sleep(200);
+  items = await shown();
+  check("labels are styled by CSS variables", (items ?? []).length > 0 && items.every((i) => i.color === "rgb(255, 0, 0)"), items?.[0]?.color);
+
+  await page.evaluate(`window.__view.setAnnotations([{ x: 1000, y: 500, text: "centre note" }])`);
+  await sleep(300);
+  items = await shown();
+  check("an annotation is drawn at its world position", (items ?? []).some((i) => i.text === "centre note"));
+  await page.evaluate(`window.__view.setAnnotations([])`);
+
+  // screenshots carry the labels, scaled with the picture
+  const shotsL = await page.evaluate(`(async () => {
+    const v = window.__view;
+    const read = async (options) => {
+      const bmp = await createImageBitmap(await v.screenshot(options));
+      const c = new OffscreenCanvas(bmp.width, bmp.height);
+      const g = c.getContext("2d");
+      g.drawImage(bmp, 0, 0);
+      return { w: bmp.width, h: bmp.height, d: g.getImageData(0, 0, bmp.width, bmp.height).data };
+    };
+    const withLabels = await read();
+    const without = await read({ labels: false });
+    const big = await read({ scale: 2 });
+    let red = 0;
+    for (let i = 0; i < big.d.length; i += 4) if (big.d[i] > 200 && big.d[i + 1] < 60 && big.d[i + 2] < 60) red++;
+    let diff = 0;
+    for (let i = 0; i < withLabels.d.length; i += 4) if (withLabels.d[i] !== without.d[i] || withLabels.d[i + 1] !== without.d[i + 1] || withLabels.d[i + 2] !== without.d[i + 2]) diff++;
+    return { diff, redBig: red, w: big.w, base: withLabels.w };
+  })()`);
+  check("a screenshot contains the labels", shotsL.diff > 300, `${shotsL.diff} pixels differ from the picture without labels`);
+  check("a scaled screenshot draws the labels in the label colour", shotsL.w === shotsL.base * 2 && shotsL.redBig > 300, `${shotsL.redBig} red pixels`);
+
+  // bad input changes nothing
+  const badLabels = await page.evaluate(`(() => {
+    const v = window.__view;
+    const calls = [() => v.setLabels({ maxLabels: -1 }), () => v.setLabels({ nope: 1 }), () => v.setData({ nodeCount: 3, edges: [], labels: ["a"] }),
+      () => v.setData({ nodeCount: 2, edges: [], labelWeights: [1, NaN] }), () => v.setAnnotations([{ x: NaN, y: 0, text: "x" }]), () => v.setFocusedNode(-2)];
+    return calls.map((f) => { try { f(); return "no error"; } catch (e) { return e instanceof RangeError ? "ok" : String(e); } });
+  })()`);
+  check("bad label input throws RangeError", badLabels.every((o) => o === "ok"), JSON.stringify(badLabels));
+  items = await shown();
+  check("the graph and its labels survive bad input", (items ?? []).length >= 5);
+
+  await page.evaluate(`window.__view.setLabels({ show: false })`);
+  await sleep(300);
+  items = await shown();
+  check("show: false removes the labels", (items ?? []).length === 0, String((items ?? []).length));
+  await page.evaluate(`window.__view.setLabels({ show: true }); document.querySelector("canvas").parentElement.style.removeProperty("--sociogram-label-color")`);
+
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);
   check("invalid data throws a clear error", /invalid graph/i.test(bad), bad);

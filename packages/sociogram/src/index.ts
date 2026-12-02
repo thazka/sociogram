@@ -12,6 +12,7 @@ export type {
 export type { LayoutSettings, SimulationState } from "./simulation.js";
 export type { CameraChange, CameraMoveOptions, FitViewOptions, ZoomToNodeOptions } from "./camera.js";
 export type { ScreenshotOptions } from "./screenshot.js";
+export type { LabelAnnotation, LabelOptions } from "./labels.js";
 export type { ClickSelection, SelectOp, SelectionTool } from "./pointer.js";
 // Building blocks for wrappers of other frameworks (Svelte, Solid, ...).
 export { mountSociogram } from "./mount.js";

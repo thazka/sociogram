@@ -1,0 +1,65 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sociogram labels probe</title>
+<style>html,body{margin:0;background:#000}#c{width:800px;height:600px;display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+// Frame pacing at 100,000 nodes while the camera moves every frame, with and
+// without labels. A still graph is not measured here: it recomputes nothing.
+const n = 100000;
+const SECONDS = 4;
+window.__log = {};
+let last = performance.now();
+let gaps = [];
+let measuring = false;
+let wheel = null;
+const tick = (now) => {
+  if (measuring) gaps.push(now - last);
+  last = now;
+  if (wheel) wheel();
+  requestAnimationFrame(tick);
+};
+requestAnimationFrame(tick);
+try {
+  const { SociogramView } = await import("/packages/sociogram/dist/view.js");
+  const canvas = document.getElementById("c");
+  const view = await SociogramView.create(canvas, {});
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const positions = new Float32Array(n * 2);
+  for (let i = 0; i < positions.length; i++) positions[i] = (rnd() - 0.5) * 2000;
+  const labels = Array.from({ length: n }, (_, i) => "node " + i);
+  view.setData({ nodeCount: n, edges: [], positions, labels, labelWeights: Float32Array.from({ length: n }, rnd) });
+  view.setLabels({ show: false });
+  await view.whenIdle();
+  await new Promise((r) => setTimeout(r, 1500));
+  // Zoom in and out around the middle on every frame: the camera changes each time.
+  let phase = 0;
+  wheel = () => {
+    phase++;
+    const deltaY = Math.sin(phase / 30) * 8;
+    canvas.dispatchEvent(new WheelEvent("wheel", { deltaY, clientX: 400, clientY: 300, cancelable: true }));
+  };
+  const sample = async (label) => {
+    await new Promise((r) => setTimeout(r, 500));
+    gaps = []; measuring = true;
+    await new Promise((r) => setTimeout(r, SECONDS * 1000));
+    measuring = false;
+    const sorted = [...gaps].sort((a, b) => a - b);
+    window.__log[label] = {
+      fps: Math.round(gaps.length / SECONDS),
+      p95GapMs: Math.round(sorted[Math.floor(sorted.length * 0.95)] ?? 0),
+      maxGapMs: Math.round(sorted[sorted.length - 1] ?? 0),
+      labelsShown: Array.from(canvas.nextElementSibling?.children ?? []).filter((c) => c.style.display !== "none").length,
+    };
+  };
+  await sample("cameraMovingNoLabels");
+  view.setLabels({ show: true, maxLabels: 100 });
+  await sample("cameraMoving100Labels");
+  view.setLabels({ maxLabels: 300, dynamic: 100 });
+  await sample("cameraMoving300Plus100Dynamic");
+  window.__ready = true;
+} catch (e) {
+  window.__error = String(e && e.stack || e);
+}
+</script>

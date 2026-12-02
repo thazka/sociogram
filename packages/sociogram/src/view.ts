@@ -5,14 +5,15 @@ import type { DomOverlay } from "./overlay.js";
 import { startFrameLoop } from "./frame-loop.js";
 import { OP_CODE } from "./pointer-engine.js";
 import { wirePointer } from "./pointer-wiring.js";
-import { clampSide, observeCanvasSize } from "./resize.js";
-import { CameraMethods } from "./camera.js";
+import { observeCanvasSize } from "./resize.js";
+import { LabelMethods } from "./label-methods.js";
+import { checkLabels, checkWeights } from "./labels.js";
 import { waitForIdle } from "./idle.js";
 import { wheelHandler } from "./wheel.js";
 import { capturePng, screenshotScale } from "./screenshot.js";
 import type { ScreenshotOptions } from "./screenshot.js";
 import { buildTick, SimulationNotifier } from "./simulation-events.js";
-import { applyCreateOptions } from "./create-options.js";
+import { createEngine } from "./create-options.js";
 import { applyLinkFade } from "./link-fade.js";
 import { mergeSettings, settingsFromArray, settingsToArray, stateFromCode } from "./simulation.js";
 import type { LayoutSettings, SimulationEventName, SimulationState } from "./simulation.js";
@@ -58,7 +59,7 @@ function loadWasm(url: string | URL | undefined): Promise<unknown> {
 
 export { WasmLoadError, WebGpuUnsupportedError };
 
-export class SociogramView extends CameraMethods {
+export class SociogramView extends LabelMethods {
   readonly #canvas: HTMLCanvasElement;
   readonly #maxPixelRatio: number;
   readonly #listeners: Listeners = {
@@ -111,27 +112,10 @@ export class SociogramView extends CameraMethods {
       throw new WebGpuUnsupportedError("WebGPU is not available in this browser");
     }
     await loadWasm(options.wasmUrl);
-    // Size the drawing buffer before the surface is created, so the first
-    // frame is already at device resolution.
-    const ratio = Math.min(options.maxPixelRatio ?? Infinity, window.devicePixelRatio || 1);
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = clampSide(rect.width * ratio);
-    canvas.height = clampSide(rect.height * ratio);
-
-    let engine: Sociogram;
-    try {
-      engine = await Sociogram.create(canvas);
-    } catch (e) {
-      throw new WebGpuUnsupportedError(e instanceof Error ? e.message : String(e));
-    }
-    try {
-      applyCreateOptions(engine, options);
-    } catch (e) {
-      engine.free();
-      throw e;
-    }
+    const engine = await createEngine(canvas, options);
     const view = new SociogramView(canvas, engine, options.maxPixelRatio ?? Infinity, options);
     view.#attach();
+    if (options.labels !== undefined) view.setLabels(options.labels);
     return view;
   }
 
@@ -144,7 +128,12 @@ export class SociogramView extends CameraMethods {
     const engine = this.#live();
     const edges = data.edges instanceof Uint32Array ? data.edges : Uint32Array.from(data.edges);
     const hadSelection = engine.selection_active();
+    // Checked first, so a bad label list leaves the previous graph in place.
+    const labels = data.labels === undefined ? undefined : checkLabels(data.labels, data.nodeCount);
+    const weights = data.labelWeights === undefined ? undefined : checkWeights(data.labelWeights, data.nodeCount);
     engine.set_data(data.nodeCount, edges, data.positions, data.sizes, data.colors);
+    if (weights !== undefined) engine.set_label_weights(weights);
+    this.labelsData(labels);
     if (hadSelection) this.#emitSelection(); // new data starts without a selection
     this.#setHover(-1); // the hovered index belonged to the old graph
     this.#syncSimulation();
@@ -306,8 +295,11 @@ export class SociogramView extends CameraMethods {
    */
   async screenshot(options?: ScreenshotOptions): Promise<Blob> {
     const engine = this.#live();
-    engine.request_capture(screenshotScale(options, this.#canvas.width, this.#canvas.height));
-    return capturePng(() => this.#engine, CAPTURE_TIMEOUT_MS);
+    const scale = screenshotScale(options, this.#canvas.width, this.#canvas.height);
+    const labels = options?.labels !== false && this.labelsActive;
+    if (labels) this.refreshLabels(engine);
+    engine.request_capture(scale);
+    return capturePng(() => this.#engine, CAPTURE_TIMEOUT_MS, labels ? (ctx) => this.drawLabels(ctx, scale) : undefined);
   }
 
   /** Stop rendering and release the GPU. Safe to call more than once. */
@@ -320,6 +312,7 @@ export class SociogramView extends CameraMethods {
     this.#stopLoop = undefined;
     this.#machine?.cancel();
     this.#overlay?.hide();
+    this.destroyLabels();
     for (const undo of this.#cleanup.splice(0)) undo();
     for (const set of Object.values(this.#listeners)) (set as Set<unknown>).clear();
     engine.destroy();
@@ -345,6 +338,11 @@ export class SociogramView extends CameraMethods {
     else if (name === "pause") this.#emit("simulationPause");
     else if (name === "resume") this.#emit("simulationResume");
     else this.#emit("simulationEnd");
+  }
+
+  protected labelCanvas(): HTMLCanvasElement {
+    this.#live();
+    return this.#canvas;
   }
 
   protected cameraEngine(): Sociogram {
@@ -375,6 +373,7 @@ export class SociogramView extends CameraMethods {
   #emitSelection(): void {
     const engine = this.#engine;
     if (engine === undefined) return;
+    this.labelsInvalidate();
     this.#emit("selectionChange", {
       nodes: Uint32Array.from(engine.selected_nodes()),
       linkCount: engine.selected_link_count(),
@@ -411,7 +410,10 @@ export class SociogramView extends CameraMethods {
       canvas,
       this.#maxPixelRatio,
       () => this.#engine !== undefined,
-      (width, height) => this.#engine?.resize(width, height),
+      (width, height) => {
+        this.#engine?.resize(width, height);
+        this.labelsInvalidate();
+      },
       (undo) => this.#cleanup.push(undo),
     );
 
@@ -458,7 +460,9 @@ export class SociogramView extends CameraMethods {
         this.#syncSimulation();
         this.#emitCamera();
       },
-      afterSnapshot: (engine) => {
+      snapshotEvery: () => this.snapshotEvery,
+      afterSnapshot: (engine, updated) => {
+        this.updateLabels(engine, updated);
         if (this.#hoverDirty && this.#pointer !== undefined && !machine.busy) {
           this.#hoverDirty = false;
           this.#setHover(engine.pick(this.#pointer.x, this.#pointer.y));
@@ -471,6 +475,7 @@ export class SociogramView extends CameraMethods {
   #setHover(index: number): void {
     if (index === this.#hovered) return;
     this.#hovered = index;
+    this.labelsHover(index);
     this.#canvas.style.cursor = index >= 0 ? "pointer" : "";
     this.#emit("nodeHover", index >= 0 ? index : null);
   }

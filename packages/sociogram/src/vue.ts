@@ -93,6 +93,7 @@ export const Sociogram = defineComponent({
       if (given?.dimUnselected !== undefined) options.dimUnselected = given.dimUnselected;
       if (given?.simulationEnabled !== undefined) options.simulationEnabled = given.simulationEnabled;
       if (given?.layout !== undefined) options.layout = given.layout;
+      if (given?.labels !== undefined) options.labels = given.labels;
       mounted = mountSociogram(element, {
         options,
         initial: {

@@ -32,6 +32,7 @@ A real one: 100,000 nodes and 305,000 links grouped into communities, drawn at 4
 - Pan, zoom to the cursor, hover and click on nodes, auto-fit camera.
 - Sharp on high-DPI screens (the drawing buffer follows `devicePixelRatio`).
 - `screenshot()` renders the current view offscreen and returns a PNG, optionally larger (`{ scale: 2 }`).
+- Node labels and free text annotations, chosen by weight and kept from overlapping, styled with CSS variables, and drawn into screenshots.
 - Animated camera: fit all nodes, some nodes or some points, zoom to a node, with the pan and zoom you do yourself always taking over.
 - Drag nodes, pin nodes, and select nodes and links by click, rectangle or lasso; everything outside the selection is dimmed.
 - Large graphs stay fast: long links fade out by on-screen length, and the detail adapts to the frame rate.
@@ -142,6 +143,42 @@ const png = await view.screenshot({ scale: 2 });       // twice as many pixels, 
 - **Screenshots.** `scale` is a positive number; the picture may not exceed 8192 pixels on either side (`RangeError`). Node sizes, link widths and link fade grow with the picture, so a larger screenshot is a sharper copy of the same view, not a wider one. The default scale is 1.
 - **Wrappers.** `fitView(options)` and `screenshot(options)` on the handle pass the options on; for the rest use `handle.view`. `cameraChange` is available on the view only.
 - Limit: the animation target comes from a position snapshot that can lag the GPU by a few frames while the layout runs.
+
+## Labels
+
+```ts
+view.setData({
+  nodeCount: 3,
+  edges: [0, 1, 1, 2],
+  labels: ["Ada", "Grace", "Alan"],        // one text per node
+  labelWeights: [3, 9, 5],                  // optional: higher is labelled first
+});
+view.setLabels({ maxLabels: 50, dynamic: 20, ids: [0], unselectedOpacity: 0.2 });
+view.setAnnotations([{ x: 0, y: 0, text: "Start here" }]);   // a text at a world position
+view.setFocusedNode(2);                     // always labelled (zoomToNode sets it too)
+const png = await view.screenshot({ scale: 2, labels: true }); // labels are drawn into the picture
+```
+
+```css
+.graph { /* all optional, set on the canvas or any parent */
+  --sociogram-label-color: #e6ebf5;
+  --sociogram-label-font: 12px system-ui, sans-serif;   /* shorthand: size and family */
+  --sociogram-label-background: transparent;
+  --sociogram-label-padding: 1px 4px;
+  --sociogram-label-radius: 3px;
+  --sociogram-label-shadow: 0 0 3px rgba(0, 0, 0, 0.85);
+  --sociogram-label-offset: 6px;                        /* gap between a node and its label */
+}
+```
+
+- **Which nodes get a label.** In this order: the hovered node, the focused node, the nodes in `ids` (all while they are on screen), then the `maxLabels` heaviest nodes on screen (default 100), then up to `dynamic` more spread evenly over the screen (the heaviest node of each cell of a grid). Weight is `labelWeights`, else `sizes` if you gave them, else the number of links.
+- **Overlap.** A label that would cover one with a higher priority is hidden, so a crowded area shows its heaviest labels instead of a mess. Zoom in to see more.
+- **Selection.** While a selection is active, selected nodes are labelled first (at most `maxSelected`, default 100, switch `showSelected`), and the other labels are shown dimmed at `unselectedOpacity` (default 0.2) unless `showUnselected` is `false`.
+- **Options.** `show`, `maxLabels`, `dynamic`, `ids`, `showHovered`, `showFocused`, `showSelected`, `maxSelected`, `showUnselected`, `unselectedOpacity`. `setLabels` changes only what you pass; `getLabelOptions()` reads them all. They can also be given as `labels` in the create options (or `options.labels` in the wrappers). A bad value or unknown key throws a `RangeError` and changes nothing. Unknown indices in `ids` are ignored.
+- **Data.** `labels` needs one string per node and `labelWeights` one finite number per node, or `setData` throws a `RangeError` and keeps the previous graph. The `labels` array is not copied: do not change it after passing it. New data drops the focused node and the weights.
+- **Screenshots.** The labels that are on screen are drawn into the picture with the page's font and colours, scaled with `scale`. Pass `labels: false` to leave them out. The text shadow and the border radius are not drawn, only the text and a solid background.
+- **Cost.** Labels are plain DOM elements without pointer events, created only once you use labels, and recomputed only when the camera, the selection, the hovered node, the size or the node positions change. A still graph costs nothing. Measured at 100,000 nodes with the camera moving every frame (headless Chrome, integrated GPU): 100 labels 122 to 140 frames per second against 139 to 144 without labels; 300 labels plus 100 dynamic 79 to 104. While labels are on, node positions are read from the GPU every 2 frames instead of 6, so labels can trail nodes by a frame or two while the layout is hot.
+- Not included yet: cluster labels (they need clusters), rich text, and label click events.
 
 ## Use it in your framework
 
@@ -267,7 +304,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in the benchmark harness and is not yet explained.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: labels, clusters, link arrows and curves, node shapes and images, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
+- Not implemented yet: cluster labels, clusters, link arrows and curves, node shapes and images, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
 
 ## Contributing
 

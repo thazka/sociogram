@@ -105,6 +105,7 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
     if (given?.dimUnselected !== undefined) options.dimUnselected = given.dimUnselected;
     if (given?.simulationEnabled !== undefined) options.simulationEnabled = given.simulationEnabled;
     if (given?.layout !== undefined) options.layout = given.layout;
+    if (given?.labels !== undefined) options.labels = given.labels;
     const mounted = mountSociogram(host, {
       options,
       initial: {

@@ -5,16 +5,16 @@
 
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
-/** While drawing, a position snapshot is requested every this many frames. */
-const SNAPSHOT_EVERY = 6;
 
 export interface FrameLoopHost {
   /** The engine, or `undefined` once the view is destroyed. */
   engine(): Sociogram | undefined;
   /** After the engine's frame: deliver simulation events. May destroy the view. */
   afterFrame(): void;
-  /** After the snapshot step: update the hovered node. */
-  afterSnapshot(engine: Sociogram): void;
+  /** While drawing, a position snapshot is requested every this many frames. */
+  snapshotEvery(): number;
+  /** After the snapshot step: update the hovered node. `updated`: new positions arrived. */
+  afterSnapshot(engine: Sociogram, updated: boolean): void;
   /** The loop stopped because of an error. */
   failed(error: Error): void;
 }
@@ -46,12 +46,12 @@ export function startFrameLoop(host: FrameLoopHost): () => void {
       // While drawing, a snapshot every few frames; once the picture is still,
       // one more after the last change (a copy already in flight may predate it,
       // so keep asking until one starts).
-      if (drew ? frames % SNAPSHOT_EVERY === 0 : snapshotDue) {
+      if (drew ? frames % host.snapshotEvery() === 0 : snapshotDue) {
         if (engine.request_snapshot() && !drew) snapshotDue = false;
       }
-      engine.poll_snapshot();
+      const updated = engine.poll_snapshot();
       if (drew) frames++;
-      host.afterSnapshot(engine);
+      host.afterSnapshot(engine, updated);
     } catch (e) {
       // A broken render loop must not keep spinning; tell the owner once.
       host.failed(e instanceof Error ? e : new Error(String(e)));

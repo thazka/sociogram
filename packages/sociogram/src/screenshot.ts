@@ -7,6 +7,8 @@ export interface ScreenshotOptions {
    * be wider or taller than {@link MAX_SCREENSHOT_SIDE} pixels.
    */
   scale?: number;
+  /** Draw the labels and annotations that are on screen into the picture. Default `true`. */
+  labels?: boolean;
 }
 
 /** Longest side of a screenshot, in pixels. The engine enforces the same limit. */
@@ -28,7 +30,11 @@ export function screenshotScale(options: ScreenshotOptions | undefined, width: n
  * Wait for the capture that was just requested and encode it as a PNG.
  * `engine` returns `undefined` once the view is destroyed.
  */
-export async function capturePng(engine: () => Sociogram | undefined, timeoutMs: number): Promise<Blob> {
+export async function capturePng(
+  engine: () => Sociogram | undefined,
+  timeoutMs: number,
+  decorate?: (ctx: CanvasRenderingContext2D) => void,
+): Promise<Blob> {
   const start = performance.now();
   for (;;) {
     const current = engine();
@@ -43,6 +49,7 @@ export async function capturePng(engine: () => Sociogram | undefined, timeoutMs:
       const pixels = new Uint8ClampedArray(capture.rgba);
       capture.free();
       ctx.putImageData(new ImageData(pixels, scratch.width, scratch.height), 0, 0);
+      decorate?.(ctx);
       return new Promise((resolve, reject) =>
         scratch.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encoding failed"))), "image/png"),
       );

@@ -13,6 +13,7 @@ use web_sys::HtmlCanvasElement;
 
 mod camera;
 mod capture;
+mod labels;
 mod simulation;
 
 fn js_error(e: impl Display) -> JsError {

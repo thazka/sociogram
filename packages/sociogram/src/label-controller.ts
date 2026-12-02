@@ -1,0 +1,229 @@
+// Decides which labels are on screen and where, and hands them to a surface
+// (the DOM layer in the browser, a fake in the tests). The engine ranks the
+// nodes; this adds text, measuring and the removal of labels that overlap.
+
+import type { LabelAnnotation, LabelOptions, ResolvedLabelOptions } from "./labels.js";
+import { DEFAULT_LABEL_OPTIONS, resolveLabelOptions } from "./labels.js";
+import type { Sociogram } from "./wasm/sociogram_web.js";
+
+/** How labels look, in CSS pixels, read from the page's CSS. */
+export interface LabelStyle {
+  /** Font style and weight, for example `"italic 600"`, without size and family. */
+  prefix: string;
+  family: string;
+  size: number;
+  color: string;
+  background: string;
+  padX: number;
+  padY: number;
+  /** Space between a node and its label. */
+  offset: number;
+  lineHeight: number;
+}
+
+/** A label ready to draw: a box in CSS pixels from the top-left of the canvas. */
+export interface PlacedLabel {
+  text: string;
+  left: number;
+  top: number;
+  width: number;
+  height: number;
+  dimmed: boolean;
+}
+
+export interface LabelSurface {
+  style(): LabelStyle;
+  /** Width of the text in CSS pixels. */
+  measure(text: string, style: LabelStyle): number;
+  place(items: readonly PlacedLabel[], style: LabelStyle, dimmedOpacity: number): void;
+  destroy(): void;
+}
+
+/** The part of the engine the controller uses. */
+export type LabelEngine = Pick<Sociogram, "camera" | "label_picks" | "world_to_screen">;
+
+const STYLE_MAX_AGE_MS = 500;
+const GAP = 2;
+
+function overlaps(a: PlacedLabel, b: PlacedLabel): boolean {
+  return a.left < b.left + b.width + GAP && b.left < a.left + a.width + GAP && a.top < b.top + b.height + GAP && b.top < a.top + a.height + GAP;
+}
+
+export class LabelController {
+  readonly #surface: LabelSurface;
+  readonly #now: () => number;
+  #options: ResolvedLabelOptions = DEFAULT_LABEL_OPTIONS;
+  #texts: readonly string[] | undefined;
+  #annotations: readonly LabelAnnotation[] = [];
+  #hovered = -1;
+  #focused = -1;
+  #dirty = true;
+  #camera = "";
+  #style: LabelStyle | undefined;
+  #styleAt = -Infinity;
+  #placed: PlacedLabel[] = [];
+
+  constructor(surface: LabelSurface, now: () => number = () => performance.now()) {
+    this.#surface = surface;
+    this.#now = now;
+  }
+
+  get options(): ResolvedLabelOptions {
+    return this.#options;
+  }
+
+  /** Something is to be drawn. */
+  get active(): boolean {
+    return this.#options.show && (this.#texts !== undefined || this.#annotations.length > 0);
+  }
+
+  /** Throws `RangeError` and changes nothing for a bad value or unknown key. */
+  setOptions(patch: LabelOptions | undefined): void {
+    this.#options = resolveLabelOptions(this.#options, patch);
+    this.invalidate();
+  }
+
+  setTexts(texts: readonly string[] | undefined): void {
+    this.#texts = texts;
+    this.invalidate();
+  }
+
+  setAnnotations(list: readonly LabelAnnotation[]): void {
+    this.#annotations = list;
+    this.invalidate();
+  }
+
+  setHovered(index: number): void {
+    if (index !== this.#hovered) {
+      this.#hovered = index;
+      if (this.#options.showHovered) this.invalidate();
+    }
+  }
+
+  setFocused(index: number): void {
+    if (index !== this.#focused) {
+      this.#focused = index;
+      if (this.#options.showFocused) this.invalidate();
+    }
+  }
+
+  /** The next `update` recomputes the labels. */
+  invalidate(): void {
+    this.#dirty = true;
+  }
+
+  /** Read the style from the page again at the next use, not up to half a second later. */
+  restyle(): void {
+    this.#styleAt = -Infinity;
+    this.invalidate();
+  }
+
+  /** The labels as last placed. */
+  placed(): readonly PlacedLabel[] {
+    return this.#placed;
+  }
+
+  /** The style the labels were placed with. */
+  currentStyle(): LabelStyle {
+    return this.#resolveStyle();
+  }
+
+  /**
+   * Recompute and place the labels when something changed: the options, the
+   * hovered or focused node, the selection, the size, the camera, or the node
+   * positions (`snapshotUpdated`). `ratio` is drawing-buffer pixels per CSS pixel.
+   */
+  update(engine: LabelEngine, ratio: number, snapshotUpdated: boolean): void {
+    if (!this.active) {
+      if (this.#placed.length > 0) {
+        this.#placed = [];
+        this.#surface.place([], this.#resolveStyle(), 1);
+      }
+      this.#camera = "";
+      return;
+    }
+    const cam = engine.camera();
+    const key = `${cam[0] ?? 0},${cam[1] ?? 0},${cam[2] ?? 0},${ratio}`;
+    if (!this.#dirty && !snapshotUpdated && key === this.#camera) return;
+    this.#dirty = false;
+    this.#camera = key;
+    const style = this.#resolveStyle();
+    const accepted: PlacedLabel[] = [];
+    const add = (text: string, x: number, y: number, dimmed: boolean, centred: boolean): void => {
+      if (text === "") return;
+      const width = this.#surface.measure(text, style) + 2 * style.padX;
+      const height = style.lineHeight + 2 * style.padY;
+      const label: PlacedLabel = {
+        text,
+        left: x / ratio - width / 2,
+        top: centred ? y / ratio - height / 2 : y / ratio + style.offset,
+        width,
+        height,
+        dimmed,
+      };
+      if (!accepted.some((other) => overlaps(label, other))) accepted.push(label);
+    };
+
+    for (const a of this.#annotations) {
+      const p = engine.world_to_screen(a.x, a.y);
+      add(a.text, p[0] as number, p[1] as number, false, true);
+    }
+    const texts = this.#texts;
+    if (texts !== undefined) {
+      const o = this.#options;
+      const forced: number[] = [];
+      if (o.showHovered && this.#hovered >= 0) forced.push(this.#hovered);
+      if (o.showFocused && this.#focused >= 0) forced.push(this.#focused);
+      const picks = engine.label_picks(
+        Uint32Array.from([...forced, ...o.ids]),
+        o.maxLabels,
+        o.dynamic,
+        o.showSelected ? o.maxSelected : 0,
+        o.showUnselected,
+      );
+      for (let i = 0; i + 3 < picks.length; i += 4) {
+        const text = texts[picks[i] as number];
+        if (text !== undefined) add(text, picks[i + 1] as number, picks[i + 2] as number, picks[i + 3] === 1, false);
+      }
+    }
+    this.#placed = accepted;
+    this.#surface.place(accepted, style, this.#options.unselectedOpacity);
+  }
+
+  /**
+   * Draw the labels as last placed onto a 2D canvas that shows the same view
+   * `factor` times larger than CSS pixels (drawing-buffer ratio times the
+   * screenshot scale).
+   */
+  drawOnto(ctx: CanvasRenderingContext2D, factor: number): void {
+    const style = this.#resolveStyle();
+    const solid = style.background !== "rgba(0, 0, 0, 0)" && style.background !== "transparent";
+    ctx.font = `${style.prefix} ${style.size * factor}px ${style.family}`;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    for (const label of this.#placed) {
+      ctx.globalAlpha = label.dimmed ? this.#options.unselectedOpacity : 1;
+      if (solid) {
+        ctx.fillStyle = style.background;
+        ctx.fillRect(label.left * factor, label.top * factor, label.width * factor, label.height * factor);
+      }
+      ctx.fillStyle = style.color;
+      ctx.fillText(label.text, (label.left + style.padX) * factor, (label.top + label.height / 2) * factor);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  destroy(): void {
+    this.#placed = [];
+    this.#surface.destroy();
+  }
+
+  #resolveStyle(): LabelStyle {
+    const now = this.#now();
+    if (this.#style === undefined || now - this.#styleAt > STYLE_MAX_AGE_MS) {
+      this.#style = this.#surface.style();
+      this.#styleAt = now;
+    }
+    return this.#style;
+  }
+}

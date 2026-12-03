@@ -34,6 +34,7 @@ A real one: 100,000 nodes and 305,000 links grouped into communities, drawn at 4
 - `screenshot()` renders the current view offscreen and returns a PNG, optionally larger (`{ scale: 2 }`).
 - Colours and sizes of nodes and links chosen by a strategy: by category, gradient, value map, degree, direction of links, or your own function; parallel links can be summed, averaged or counted.
 - Link styles: solid, dashed or dotted, arrows, curves, a colour gradient from node to node, and global opacity and width.
+- Node shapes, including person, organization and media badges, and pictures on nodes (photos and logos).
 - Node labels and free text annotations, chosen by weight and kept from overlapping, styled with CSS variables, and drawn into screenshots.
 - Animated camera: fit all nodes, some nodes or some points, zoom to a node, with the pan and zoom you do yourself always taking over.
 - Drag nodes, pin nodes, and select nodes and links by click, rectangle or lasso; everything outside the selection is dimmed.
@@ -178,7 +179,7 @@ The same objects can come with the data (`setData({ nodeCount, edges, nodeColors
 - **New data** starts from its own colours and sizes again; the strategies are not kept.
 - **Size and picking.** Hover and click radius follow the largest node, so bigger nodes stay easy to hit.
 - **Cost.** The numeric work runs in the engine, once per call, and the frame cost does not change. At 100,000 nodes and 300,000 links in headless Chrome (integrated GPU, median of 3 calls, one run): a node setter takes 4 to 5 ms and a link setter 20 to 42 ms; with the CPU slowed 4 times (a rough stand-in for a weak laptop) 22 to 34 ms and 142 to 226 ms. A `fn` over 100,000 nodes takes 9 ms (71 ms slowed). The page is blocked for that long.
-- Not included yet: legends, node shapes and images.
+- Not included yet: legends.
 
 ## Link styles
 
@@ -209,6 +210,33 @@ Like colours, strokes and arrows can come with the data (`linkStyles`, `linkArro
 - **Cost.** Links with nothing special (straight, solid, no arrow, default look) use the same simple shader as before. Measured with 100,000 nodes and all 300,000 links drawn (link fade off) on an integrated Intel GPU in headless Chrome, where the picture is already limited by pixel fill at about 5 frames per second: median frame time 201 ms before this feature and 202 ms after (6 interleaved runs each; frames per second 4.7 to 5.2 before, 4.3 to 5.5 after, with the same spread). In the same scene, medians of 3 runs: dashed about 5.8, arrows 5.0, curved with automatic segments 4.5, curved with 19 segments 4.2. A scene limited by vertex work instead of pixels may pay more for curves.
 - Not included yet: hovering, focusing and click events on links, and arrow shapes or colours.
 
+## Node shapes and pictures
+
+```ts
+view.setNodeShapes({ values: kinds });                 // "account", "person", "organization", "media", "square", ...
+view.setNodeShapes({ values: scores, fn: (v) => (v > 10 ? "star" : "circle") });
+view.setNodeImages({ values: avatarUrls });            // one URL per node, or nothing
+view.setNodeImages({ values: avatarUrls, size: 12, ring: 0.2, badge: false });
+await view.whenImagesLoaded();
+view.on("imageError", ({ url, error }) => {});
+view.setNodeImages(undefined);                          // no pictures
+view.setNodeShapes(undefined);                          // circles again
+```
+
+Both can come with the data (`nodeShapes`, `nodeImages`), which is how the React, Vue and Web Component wrappers use them (`data` prop).
+
+| Shape | Number | |
+| --- | --- | --- |
+| `circle`, `square`, `triangle`, `diamond`, `pentagon`, `hexagon`, `star`, `cross`, `none` | 0 to 8 | `account` is another name for `circle` |
+| `person`, `organization`, `media` | 9 to 11 | a circle in the node colour with a white icon (dark on very light colours) |
+
+- **Shapes.** Values may be names or numbers. Any other text gets a drawable shape (`circle` to `cross`) in turn, in order of first appearance. Missing or invalid values get `default` (circle). Icons appear once a node is at least 14 pixels across; smaller typed nodes are plain circles. Hover and click use a circle of the node size.
+- **Pictures.** Cut round, with a ring in the node colour (`ring`, 0 to 0.9, default 0.16) so group colours stay visible. `fit: "auto"` (default) crops pictures of accounts and persons (`cover`) and shows logos of organizations and media whole on white (`contain`). Large pictures of person, organization and media nodes carry a small type icon in the corner (`badge`). `hideShape: false` keeps the shape visible around the picture. `size` or `sizes` set picture radii in pixels at zoom 1, like node sizes; by default a picture is as large as its node. Below 14 pixels across the node is drawn without its picture.
+- **Loading.** The browser fetches 8 pictures at a time, without cookies or referrer. One that fails (missing, or from another origin without CORS headers) leaves the node as it is and raises `imageError`. Equal URLs are fetched once; at most 4,096 different pictures are shown (an atlas of up to 64 MB of GPU memory, sized to what is needed). New data cancels downloads still running. Pictures are stored at 64 x 64 pixels and have no mipmaps, so they look soft when very large and can shimmer when small.
+- **Your data decides what is contacted.** Image URLs in the data make the browser request those addresses. Social media avatar URLs often expire or refuse cross-origin use; serve them through your own server.
+- **Cost.** A graph of plain circles uses the same shader as before: at 100,000 nodes the median of 8 alternating runs was 57.0 frames per second both before and after this feature. Other shapes cost more per pixel. Measured with 100,000 nodes on an integrated Intel GPU in headless Chrome: eight mixed shapes 25 to 28 fps against 56 to 57 for circles of the same size; with larger nodes, circles 21 to 23 fps, typed icons about 6.7 and 500 different pictures about 6.7 (loading them took 0.4 seconds). Graphs of a few thousand nodes are far from these limits.
+- Bad options throw a `RangeError` and change nothing.
+
 ## Labels
 
 ```ts
@@ -232,7 +260,7 @@ const png = await view.screenshot({ scale: 2, labels: true }); // labels are dra
   --sociogram-label-padding: 1px 4px;
   --sociogram-label-radius: 3px;
   --sociogram-label-shadow: 0 0 3px rgba(0, 0, 0, 0.85);
-  --sociogram-label-offset: 6px;                        /* gap between a node and its label */
+  --sociogram-label-offset: 2px;                        /* gap between a node and its label */
 }
 ```
 
@@ -369,7 +397,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in the benchmark harness and is not yet explained.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: cluster labels, clusters, link hover and click events, node shapes and images, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
+- Not implemented yet: cluster labels, clusters, link hover and click events, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
 
 ## Contributing
 

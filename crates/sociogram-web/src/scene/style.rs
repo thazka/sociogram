@@ -39,6 +39,14 @@ impl StyleState {
         }
     }
 
+    pub(super) fn size_of(&self, node: usize) -> f32 {
+        self.node_sizes.get(node).copied().unwrap_or(0.0)
+    }
+
+    pub(super) fn largest_node(&self) -> f32 {
+        self.node_sizes.iter().copied().fold(0.0, f32::max)
+    }
+
     /// `patterns` has one entry per link, or none for all solid.
     pub(super) fn set_patterns(&mut self, patterns: &[u8]) {
         set_or_clear(&mut self.link_patterns, patterns);
@@ -108,8 +116,7 @@ impl Scene {
     fn upload_nodes(&mut self, device: &wgpu::Device) {
         let nodes = node_instances(&self.style.node_sizes, &self.style.node_colors);
         self.renderer.set_nodes(device, &nodes);
-        // Picking looks this far around the pointer for large nodes.
-        self.max_size = self.style.node_sizes.iter().copied().fold(0.0, f32::max);
+        self.update_pick_extent();
     }
 
     pub(super) fn upload_links(&mut self, device: &wgpu::Device) {

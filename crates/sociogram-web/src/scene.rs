@@ -11,6 +11,7 @@ mod capture;
 mod interaction;
 mod labels;
 mod link_look;
+mod node_look;
 mod simulation;
 mod style;
 
@@ -130,6 +131,8 @@ pub struct Scene {
     label_weights: Vec<f32>,
     /// The current colours and sizes of nodes and links.
     style: style::StyleState,
+    /// Shapes and images of nodes.
+    node_look: node_look::NodeLookState,
     /// The look shared by all links.
     link_look: sociogram_core::links::LinkLook,
     /// A camera animation in progress.
@@ -183,6 +186,7 @@ impl Scene {
             label_weights: Vec::new(),
             style: Default::default(),
             link_look: Default::default(),
+            node_look: Default::default(),
             camera_move: None,
             layout_busy: Arc::new(AtomicBool::new(false)),
             idle_done: Arc::new(AtomicBool::new(false)),
@@ -218,6 +222,7 @@ impl Scene {
             self.reset_simulation(false, has_positions);
             self.label_weights = Vec::new();
             self.style = Default::default();
+            self.reset_node_look(device);
             self.renderer.set_nodes(device, &[]);
             self.renderer.set_links(device, &[]);
             self.reset_snapshot(Vec::new(), 0.0);
@@ -251,6 +256,7 @@ impl Scene {
         self.interaction.edge_instance = sociogram_gpu::edge_instance_map(&graph);
         self.graph = Some(graph);
         self.layout = Some(layout);
+        self.reset_node_look(device);
         Ok(())
     }
 
@@ -345,6 +351,7 @@ impl Scene {
 
     /// Run layout steps and draw one frame into `view`.
     pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView) {
+        self.flush_node_look(device);
         self.apply_link_fade(self.camera.viewport[0].max(self.camera.viewport[1]), 1.0);
         self.renderer.set_camera(queue, &self.camera);
         self.advance_layout(device, queue);

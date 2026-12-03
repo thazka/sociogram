@@ -4,9 +4,13 @@ use sociogram_core::Camera;
 use wgpu::util::DeviceExt;
 
 mod bindings;
+mod node_style;
 use bindings::{
-    flag_buffer, look_words, node_buffer, selection_bind, vertex_bgl_entry, vertex_entry,
+    flag_buffer, look_words, node_buffer, selection_bind, style_layout, vertex_bgl_entry,
+    StyleSources,
 };
+pub use node_style::{ImageLook, NodeExtra};
+use node_style::{Needs, NodeStyle};
 
 /// Alpha multiplier for nodes outside the selection while a selection is active.
 pub const DIM_NODE_ALPHA: f32 = 0.25;
@@ -19,6 +23,11 @@ pub const DIM_LINK_ALPHA: f32 = 0.1;
 /// the GPU.
 pub struct Renderer {
     node_pipeline: wgpu::RenderPipeline,
+    /// For graphs with shapes other than circles.
+    shape_node_pipeline: wgpu::RenderPipeline,
+    /// For graphs with loaded pictures.
+    picture_node_pipeline: wgpu::RenderPipeline,
+    node_style: NodeStyle,
     link_pipeline: wgpu::RenderPipeline,
     /// For links without any style, see `plain_links`.
     plain_link_pipeline: wgpu::RenderPipeline,
@@ -69,16 +78,7 @@ impl Renderer {
                 read_only: true,
             })],
         });
-        let selection_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sociogram selection layout"),
-            entries: &[
-                vertex_entry(0, wgpu::BufferBindingType::Storage { read_only: true }),
-                vertex_entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
-                vertex_entry(2, wgpu::BufferBindingType::Uniform),
-                vertex_entry(3, wgpu::BufferBindingType::Uniform),
-                vertex_entry(4, wgpu::BufferBindingType::Storage { read_only: true }),
-            ],
-        });
+        let selection_layout = style_layout(device);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sociogram pipeline layout"),
             bind_group_layouts: &[
@@ -130,6 +130,18 @@ impl Renderer {
             std::mem::size_of::<NodeInstance>(),
             &node_attrs,
         );
+        let shape_node_pipeline = make(
+            "vs_node_styled",
+            "fs_node_shape",
+            std::mem::size_of::<NodeInstance>(),
+            &node_attrs,
+        );
+        let picture_node_pipeline = make(
+            "vs_node_styled",
+            "fs_node_styled",
+            std::mem::size_of::<NodeInstance>(),
+            &node_attrs,
+        );
         let link_pipeline = make(
             "vs_link",
             "fs_link",
@@ -173,18 +185,25 @@ impl Renderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
         let node_data = node_buffer(device, &[]);
+        let node_style = NodeStyle::new(device);
         let selection_bind = selection_bind(
             device,
             &selection_layout,
-            &node_flags,
-            &link_flags,
-            &dim_buffer,
-            &look_buffer,
-            &node_data,
+            &StyleSources {
+                node_flags: &node_flags,
+                link_flags: &link_flags,
+                dim: &dim_buffer,
+                look: &look_buffer,
+                node_data: &node_data,
+                style: &node_style,
+            },
         );
 
         Renderer {
             node_pipeline,
+            shape_node_pipeline,
+            picture_node_pipeline,
+            node_style,
             link_pipeline,
             plain_link_pipeline,
             camera_buffer,
@@ -220,6 +239,7 @@ impl Renderer {
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&uniform));
         let look = look_words(&self.look, self.link_segments());
         queue.write_buffer(&self.look_buffer, 0, bytemuck::cast_slice(&look));
+        self.node_style.write_uniform(queue);
         self.write_dim(queue);
     }
 
@@ -259,12 +279,37 @@ impl Renderer {
         self.selection_bind = selection_bind(
             device,
             &self.selection_layout,
-            &self.node_flags,
-            &self.link_flags,
-            &self.dim_buffer,
-            &self.look_buffer,
-            &self.node_data,
+            &StyleSources {
+                node_flags: &self.node_flags,
+                link_flags: &self.link_flags,
+                dim: &self.dim_buffer,
+                look: &self.look_buffer,
+                node_data: &self.node_data,
+                style: &self.node_style,
+            },
         );
+    }
+
+    /// Shape and image of every node; the plain circle shader is used while no
+    /// node needs anything else.
+    pub fn set_node_extras(&mut self, device: &wgpu::Device, extras: &[NodeExtra]) {
+        self.node_style.set_extras(device, extras);
+        self.rebuild_selection_bind(device);
+    }
+
+    /// A new empty image atlas with room for `images` pictures.
+    pub fn new_image_atlas(&mut self, device: &wgpu::Device, images: usize) {
+        self.node_style.new_atlas(device, images);
+        self.rebuild_selection_bind(device);
+    }
+
+    /// Put a square RGBA picture (`IMAGE_CELL` pixels a side) into an atlas slot.
+    pub fn write_image(&self, queue: &wgpu::Queue, slot: usize, rgba: &[u8]) {
+        self.node_style.write_image(queue, slot, rgba);
+    }
+
+    pub fn set_image_look(&mut self, look: ImageLook) {
+        self.node_style.set_look(look);
     }
 
     /// Dim everything outside the selection. `node_flags` has one 0/1 word per
@@ -422,7 +467,11 @@ impl Renderer {
             pass.draw(0..vertices, 0..*count);
         }
         if let Some((buffer, count)) = &self.nodes {
-            pass.set_pipeline(&self.node_pipeline);
+            pass.set_pipeline(match self.node_style.needs {
+                Needs::Circles => &self.node_pipeline,
+                Needs::Shapes => &self.shape_node_pipeline,
+                Needs::Pictures => &self.picture_node_pipeline,
+            });
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(0..6, 0..*count);
         }

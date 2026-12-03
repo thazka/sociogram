@@ -94,6 +94,8 @@ export interface SociogramEvents {
    * once with the starting position. Nothing is computed while nobody listens.
    */
   cameraChange: (e: CameraChange) => void;
+  /** A node picture could not be loaded (the node keeps its shape). */
+  imageError: (e: { url: string; error: Error }) => void;
   /** Fired once if the render loop stopped because of an error. */
   error: (error: Error) => void;
 }

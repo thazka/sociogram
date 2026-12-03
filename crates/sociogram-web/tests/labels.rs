@@ -85,8 +85,10 @@ fn positions_are_screen_pixels_and_follow_the_camera() {
     let mut s = scene(&ctx, star(None));
     let before = s.label_picks(&[], 5, 0, 0, true).unwrap();
     let node0 = before.iter().find(|p| p.index == 0).unwrap();
+    // The bottom of the node: its centre plus its drawn radius (default size 5).
     let expect = s.camera().world_to_screen([-40.0, 0.0]);
-    assert_eq!((node0.x, node0.y), (expect[0], expect[1]));
+    let radius = (5.0 * s.camera().zoom.sqrt()).max(1.0);
+    assert_eq!((node0.x, node0.y), (expect[0], expect[1] + radius));
     s.pan_by_pixels(500.0, 0.0);
     assert!(
         s.label_picks(&[], 5, 0, 0, true).unwrap().is_empty(),

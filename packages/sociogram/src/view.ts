@@ -75,6 +75,7 @@ export class SociogramView extends StyleMethods {
     simulationEnd: new Set(),
     simulationTick: new Set(),
     cameraChange: new Set(),
+    imageError: new Set(),
     error: new Set(),
   };
   readonly #simulation = new SimulationNotifier({
@@ -315,6 +316,7 @@ export class SociogramView extends StyleMethods {
     this.#machine?.cancel();
     this.#overlay?.hide();
     this.destroyLabels();
+    this.destroyImages();
     for (const undo of this.#cleanup.splice(0)) undo();
     for (const set of Object.values(this.#listeners)) (set as Set<unknown>).clear();
     engine.destroy();
@@ -340,6 +342,14 @@ export class SociogramView extends StyleMethods {
     else if (name === "pause") this.#emit("simulationPause");
     else if (name === "resume") this.#emit("simulationResume");
     else this.#emit("simulationEnd");
+  }
+
+  protected styleEngine(): Sociogram | undefined {
+    return this.#engine;
+  }
+
+  protected imageFailed(url: string, error: Error): void {
+    this.#emit("imageError", { url, error });
   }
 
   protected labelCanvas(): HTMLCanvasElement {

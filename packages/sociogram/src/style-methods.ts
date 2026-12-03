@@ -3,6 +3,10 @@
 // turns what the host gives into the numbers it takes.
 
 import { LabelMethods } from "./label-methods.js";
+import { browserRasterize, loadImages, planNodeImages } from "./node-images.js";
+import type { ImageLoad, ImagePlan, NodeImageSpec } from "./node-images.js";
+import { planNodeShapes } from "./node-shapes.js";
+import type { NodeShapeSpec } from "./node-shapes.js";
 import { linkOptionsFromArray, linkOptionsToArray, mergeLinkOptions } from "./link-options.js";
 import type { LinkOptions, ResolvedLinkOptions } from "./link-options.js";
 import { planLinkArrows, planLinkColors, planLinkStyles, planLinkWidths, planNodeColors, planNodeSizes } from "./style-spec.js";
@@ -10,6 +14,59 @@ import type { LinkArrowSpec, LinkColorSpec, LinkStyleSpec, LinkWidthSpec, NodeCo
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
 export abstract class StyleMethods extends LabelMethods {
+  #shapes: Uint8Array | undefined;
+  #images: NodeImageSpec | undefined;
+  #loading: ImageLoad | undefined;
+
+  /** The engine, or `undefined` once the view is destroyed. */
+  protected abstract styleEngine(): Sociogram | undefined;
+  /** A picture could not be loaded. */
+  protected abstract imageFailed(url: string, error: Error): void;
+
+  /** Shape per node (see {@link NodeShapeSpec}); `undefined` makes every node a circle. */
+  setNodeShapes(spec: NodeShapeSpec | undefined): void {
+    const engine = this.cameraEngine();
+    const shapes = spec === undefined ? undefined : planNodeShapes(spec, engine.node_count());
+    engine.set_node_shapes(shapes ?? new Uint8Array(0));
+    this.#shapes = shapes;
+    // Whether a picture is cropped or contained depends on the node types.
+    if (this.#images !== undefined && (this.#images.fit ?? "auto") === "auto") this.setNodeImages(this.#images);
+  }
+
+  /** Pictures on nodes (see {@link NodeImageSpec}); `undefined` removes them. */
+  setNodeImages(spec: NodeImageSpec | undefined): void {
+    const engine = this.cameraEngine();
+    const plan = spec === undefined ? undefined : planNodeImages(spec, engine.node_count(), this.#shapes);
+    this.#startImages(engine, spec, plan);
+  }
+
+  /** Resolve when every picture asked for so far has arrived or failed. */
+  async whenImagesLoaded(): Promise<void> {
+    await this.#loading?.done;
+  }
+
+  /** Stop all downloads; the view is going away. */
+  protected destroyImages(): void {
+    this.#loading?.cancel();
+    this.#loading = undefined;
+  }
+
+  #startImages(engine: Sociogram, spec: NodeImageSpec | undefined, plan: ImagePlan | undefined): void {
+    const generation =
+      plan === undefined
+        ? engine.set_node_images(new Int32Array(0), new Float32Array(0), 0, 0.16, true, true)
+        : engine.set_node_images(plan.slots, plan.radii, plan.items.length, plan.ring, plan.badge, plan.hideShape);
+    this.destroyImages();
+    this.#images = spec;
+    if (plan === undefined) return;
+    if (plan.skipped > 0) console.warn(`sociogram: ${plan.skipped} nodes have no picture, too many different ones`);
+    this.#loading = loadImages(
+      plan.items,
+      browserRasterize,
+      (slot, pixels) => void this.styleEngine()?.add_image(generation, slot, pixels),
+      (url, error) => this.imageFailed(url, error),
+    );
+  }
   /**
    * Colour the nodes by a strategy (see {@link NodeColorSpec}); `undefined` goes
    * back to the colours of the data. Throws `RangeError`, changing nothing, for
@@ -81,7 +138,15 @@ export abstract class StyleMethods extends LabelMethods {
     const widths = specs.linkWidths === undefined ? undefined : planLinkWidths(specs.linkWidths, links);
     const strokes = specs.linkStyles === undefined ? undefined : planLinkStyles(specs.linkStyles, links);
     const arrows = specs.linkArrows === undefined ? undefined : planLinkArrows(specs.linkArrows, links);
+    const shapes = specs.nodeShapes === undefined ? undefined : planNodeShapes(specs.nodeShapes, nodeCount);
+    const images = specs.nodeImages === undefined ? undefined : planNodeImages(specs.nodeImages, nodeCount, shapes);
     return (engine) => {
+      // New data: shapes and pictures of the old graph are gone.
+      this.destroyImages();
+      this.#images = undefined;
+      this.#shapes = shapes;
+      if (shapes) engine.set_node_shapes(shapes);
+      if (images) this.#startImages(engine, specs.nodeImages, images);
       if (strokes) engine.set_link_patterns(strokes);
       if (arrows) engine.set_link_arrows(arrows);
       if (colors) engine.style_node_colors(colors.mode, colors.values, colors.direct, colors.palette, colors.unknown, colors.default);

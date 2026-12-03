@@ -37,7 +37,7 @@ export class DomLabelSurface implements LabelSurface {
 
   style(): LabelStyle {
     const probe = this.#layer.ownerDocument.createElement("div");
-    probe.style.cssText = `${BASE}${LOOK}visibility:hidden;margin-top:var(--sociogram-label-offset,6px);`;
+    probe.style.cssText = `${BASE}${LOOK}visibility:hidden;margin-top:var(--sociogram-label-offset,2px);`;
     probe.textContent = "M";
     this.#layer.appendChild(probe);
     const css = getComputedStyle(probe);

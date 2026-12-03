@@ -15,6 +15,7 @@ mod camera;
 mod capture;
 mod labels;
 mod links;
+mod node_look;
 mod simulation;
 mod style;
 

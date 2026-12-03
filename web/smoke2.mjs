@@ -7,8 +7,20 @@ import { chromePath } from "./chrome.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".map": "application/json" };
+// A green picture, with a CORS header only on request: for the image checks.
+const greenPng = (() => {
+  const png = new PNG({ width: 16, height: 16 });
+  for (let i = 0; i < png.data.length; i += 4) png.data.set([0, 255, 0, 255], i);
+  return PNG.sync.write(png);
+})();
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
+  if (url.pathname === "/green.png") {
+    const headers = { "content-type": "image/png", "cache-control": "no-store" };
+    if (url.searchParams.has("cors")) headers["access-control-allow-origin"] = "*";
+    res.writeHead(200, headers).end(greenPng);
+    return;
+  }
   const file = path.join(root, url.pathname === "/" ? "web/demo.html" : url.pathname);
   if (!file.startsWith(root) || !fs.existsSync(file)) { res.writeHead(404).end(); return; }
   res.writeHead(200, { "content-type": types[path.extname(file)] ?? "application/octet-stream" });
@@ -719,6 +731,123 @@ try {
   check("restoring the look gives back the picture", look.back);
   check("bad link input throws RangeError and changes nothing", look.bad.every((o) => o === "ok") && look.same, JSON.stringify(look.bad));
   check("link styles come with the data", look.carried > 40 && look.carried < 140, String(look.carried));
+
+  // ---- node shapes and images
+  await page.evaluate(`(async () => {
+    const v = window.__view;
+    v.setLinkOptions({ curved: false });
+    v.setData({ nodeCount: 4, edges: [], positions: new Float32Array([-105, 0, -35, 0, 35, 0, 105, 0]), sizes: new Float32Array(4).fill(20),
+      colors: new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]) });
+    v.fitView({ duration: 0 });
+    v.setZoom(1, { duration: 0 });
+    await new Promise((r) => setTimeout(r, 500));
+    window.__circles = await window.__t.shot();
+    // A pixel at an offset in drawing-buffer pixels (y up) from node i.
+    window.__node = (s, i, dx, dy) => {
+      const scale = window.__t.ratio() * v.getZoom();
+      return window.__t.px(s, -105 + 70 * i + dx / scale, dy / scale);
+    };
+    window.__png = (colour) => { const c = document.createElement("canvas"); c.width = c.height = 32; const g = c.getContext("2d"); g.fillStyle = colour; g.fillRect(0, 0, 32, 32); return c.toDataURL(); };
+  })()`);
+  const shapes = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    v.setNodeShapes({ values: ["square", "account", "person", "none"] });
+    const s = await t.shot();
+    const bg = [s.d[0], s.d[1], s.d[2]].join();
+    const out = {
+      squareCorner: window.__node(s, 0, 20, 20),
+      accountCorner: window.__node(s, 1, 21, 21).join() === bg,
+      icon: window.__node(s, 2, 0, 8),
+      personRim: window.__node(s, 2, -25, 0),
+      none: window.__node(s, 3, 0, 0).join() === bg,
+    };
+    v.setNodeShapes(undefined);
+    out.back = t.same(await t.shot(), window.__circles);
+    return out;
+  })()`);
+  check("shapes come from their names", eq(shapes.squareCorner, [255, 0, 0]) && shapes.accountCorner && shapes.none, JSON.stringify(shapes));
+  check("a person node is a circle in its colour with a white icon", eq(shapes.icon, [255, 255, 255]) && eq(shapes.personRim, [255, 0, 0]), JSON.stringify([shapes.icon, shapes.personRim]));
+  check("circles again give back the picture", shapes.back);
+
+  const pictures = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const out = { errors: [] };
+    const off = v.on("imageError", (e) => out.errors.push(e.url));
+    v.setNodeShapes({ values: ["account", "person", "organization", "media"] });
+    const svg = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="40" height="10"><rect width="40" height="10" fill="#0000ff"/></svg>');
+    v.setNodeImages({ values: [window.__png("#00ff00"), "/web/does-not-exist.png", svg, null] });
+    await v.whenImagesLoaded();
+    await new Promise((r) => setTimeout(r, 300));
+    const s = await t.shot();
+    out.photo = window.__node(s, 0, 0, 0);
+    out.ring = window.__node(s, 0, -26, 0);
+    out.failed = window.__node(s, 1, 0, 8);
+    out.logo = window.__node(s, 2, 0, 0);
+    out.logoBackground = window.__node(s, 2, 0, 16);
+    out.untouched = window.__node(s, 3, -25, 0);
+    v.setNodeImages(undefined);
+    v.setNodeShapes(undefined);
+    out.back = t.same(await t.shot(), window.__circles);
+    off();
+    return out;
+  })()`);
+  check("a photo is drawn inside a ring of the node colour", eq(pictures.photo, [0, 255, 0]) && eq(pictures.ring, [255, 0, 0]), JSON.stringify([pictures.photo, pictures.ring]));
+  check("a picture that fails keeps the node's icon and raises imageError", eq(pictures.failed, [255, 255, 255]) && pictures.errors.length === 1 && pictures.errors[0].includes("does-not-exist"), JSON.stringify([pictures.failed, pictures.errors]));
+  check("an SVG logo is contained whole on white", eq(pictures.logo, [0, 0, 255]) && eq(pictures.logoBackground, [255, 255, 255]), JSON.stringify([pictures.logo, pictures.logoBackground]));
+  check("removing images gives back the picture", pictures.back);
+
+  const late = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    let errors = 0;
+    const off = v.on("imageError", () => errors++);
+    v.setNodeImages({ values: [window.__png("#00ff00"), window.__png("#0000ff"), "/web/does-not-exist-2.png", null] });
+    // New data while the pictures are still on their way.
+    v.setData({ nodeCount: 1, edges: [], positions: new Float32Array([-150, 0]), sizes: new Float32Array([20]), colors: new Float32Array([1, 0, 0, 1]),
+      nodeShapes: { default: "square" } });
+    v.fitView({ duration: 0 });
+    v.setZoom(1, { duration: 0 });
+    await new Promise((r) => setTimeout(r, 600));
+    const s = await t.shot();
+    const scale = t.ratio() * v.getZoom();
+    const out = { centre: t.px(s, -150, 0), corner: t.px(s, -150 + 20 / scale, 20 / scale), errors };
+    v.setData({ nodeCount: 1, edges: [], positions: new Float32Array([-150, 0]), sizes: new Float32Array([20]), colors: new Float32Array([1, 0, 0, 1]),
+      nodeImages: { values: [window.__png("#00ff00")] } });
+    v.fitView({ duration: 0 });
+    v.setZoom(1, { duration: 0 });
+    await v.whenImagesLoaded();
+    await new Promise((r) => setTimeout(r, 400));
+    out.carried = t.px(await t.shot(), -150, 0);
+    let bad = [];
+    for (const f of [() => v.setNodeShapes({ default: "wavy" }), () => v.setNodeShapes({ values: ["square", "square"] }), () => v.setNodeImages({}), () => v.setNodeImages({ values: ["a"], ring: 2 }),
+      () => v.setData({ nodeCount: 1, edges: [], nodeImages: { values: [] } })]) {
+      try { f(); bad.push("no error"); } catch (e) { bad.push(e instanceof RangeError ? "ok" : String(e)); }
+    }
+    out.bad = bad;
+    off();
+    return out;
+  })()`);
+  check("pictures of replaced data never show up", eq(late.centre, [255, 0, 0]) && eq(late.corner, [255, 0, 0]) && late.errors === 0, JSON.stringify(late));
+  check("shapes and images come with the data", eq(late.carried, [0, 255, 0]), JSON.stringify(late.carried));
+  check("bad shape and image input throws RangeError", late.bad.every((o) => o === "ok"), JSON.stringify(late.bad));
+
+  // pictures from another origin need CORS ("localhost" is another origin than 127.0.0.1)
+  const other = base.replace("127.0.0.1", "localhost");
+  const cors = await page.evaluate(`(async () => {
+    const v = window.__view;
+    const failed = [];
+    const off = v.on("imageError", (e) => failed.push(e.url));
+    v.setData({ nodeCount: 3, edges: [], positions: new Float32Array([-70, 0, 0, 0, 70, 0]), sizes: new Float32Array(3).fill(20), colors: new Float32Array([1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1]) });
+    v.fitView({ duration: 0 });
+    v.setZoom(1, { duration: 0 });
+    v.setNodeImages({ values: ["/green.png", "${other}/green.png?cors", "${other}/green.png"] });
+    await v.whenImagesLoaded();
+    await new Promise((r) => setTimeout(r, 400));
+    const s = await window.__t.shot();
+    off();
+    return { same: window.__t.px(s, -70, 0), allowed: window.__t.px(s, 0, 0), refused: window.__t.px(s, 70, 0), failed };
+  })()`);
+  check("a picture from the same origin or with CORS is drawn", eq(cors.same, [0, 255, 0]) && eq(cors.allowed, [0, 255, 0]), JSON.stringify([cors.same, cors.allowed]));
+  check("a picture from another origin without CORS is refused, the node stays", eq(cors.refused, [255, 0, 0]) && cors.failed.length === 1, JSON.stringify([cors.refused, cors.failed.length]));
 
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);

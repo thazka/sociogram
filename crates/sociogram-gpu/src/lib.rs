@@ -10,4 +10,4 @@ pub use instances::{
     NodeInstance,
 };
 pub use layout::{GpuLayout, MAX_GPU_NODES};
-pub use renderer::{Renderer, DIM_LINK_ALPHA, DIM_NODE_ALPHA};
+pub use renderer::{ImageLook, NodeExtra, Renderer, DIM_LINK_ALPHA, DIM_NODE_ALPHA};

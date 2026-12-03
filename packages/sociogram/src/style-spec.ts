@@ -5,6 +5,8 @@
 // the engine. Bad input throws `RangeError` before the engine is touched.
 
 import { parseColor } from "./color.js";
+import type { NodeImageSpec } from "./node-images.js";
+import type { NodeShapeSpec } from "./node-shapes.js";
 import type { Color } from "./color.js";
 
 export type NodeColorStrategy = "single" | "categorical" | "continuous" | "map" | "degree" | "preciseDegree" | "linkDirection" | "direct";
@@ -89,6 +91,8 @@ export interface StyleSpecs {
   linkWidths?: LinkWidthSpec;
   linkStyles?: LinkStyleSpec;
   linkArrows?: LinkArrowSpec;
+  nodeShapes?: NodeShapeSpec;
+  nodeImages?: NodeImageSpec;
 }
 
 /** Strategy codes shared with the engine (`sociogram_core::style`). */

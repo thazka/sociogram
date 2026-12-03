@@ -94,6 +94,7 @@ impl Scene {
             mapped_at_creation: false,
         });
 
+        self.flush_node_look(device);
         let mut camera = self.camera;
         camera.viewport = [width as f32, height as f32];
         camera.zoom *= scale;

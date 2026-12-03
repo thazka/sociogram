@@ -39,8 +39,9 @@ impl Scene {
         Ok(())
     }
 
-    /// The labels to draw now, in priority order, with positions in
-    /// drawing-buffer pixels. Uses the latest position snapshot.
+    /// The labels to draw now, in priority order. The position is the bottom of
+    /// the node, in drawing-buffer pixels, so a label put there does not cover
+    /// it. Uses the latest position snapshot.
     pub fn label_picks(
         &self,
         forced: &[u32],
@@ -67,12 +68,16 @@ impl Scene {
             selected_max,
             show_unselected,
         };
-        Ok(choose_labels(
+        let mut picks = choose_labels(
             &self.snapshot,
             &self.label_weights,
             flags,
             &self.camera,
             &request,
-        ))
+        );
+        for pick in &mut picks {
+            pick.y += self.screen_radius(pick.index as usize);
+        }
+        Ok(picks)
     }
 }

@@ -8,6 +8,7 @@ pub mod links;
 pub mod pick;
 pub mod rng;
 pub mod selection;
+pub mod shapes;
 pub mod style;
 
 pub use camera::Camera;

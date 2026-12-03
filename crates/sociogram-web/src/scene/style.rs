@@ -1,0 +1,236 @@
+//! Colours and sizes chosen at run time (`setNodeColors` and friends). The
+//! numeric work is in `sociogram_core::style`; this keeps the current style
+//! of the graph, validates what the host sent and rewrites the instance
+//! buffers. Positions, layout and selection are not touched.
+
+use super::interaction::invalid;
+use super::{Scene, SceneError};
+use sociogram_core::style::{
+    self, Color, LinkColorMode, LinkWidthMode, NodeColorMode, SizeMode, StyleError,
+    DEFAULT_SIZE_RANGE, DEFAULT_WIDTH_RANGE, FALLBACK_NODE_COLOR, FALLBACK_NODE_SIZE,
+    UNKNOWN_COLOR,
+};
+use sociogram_core::Graph;
+use sociogram_gpu::{link_instances, node_instances};
+
+/// What every node and link looks like now. Each part can be replaced and
+/// restored on its own.
+#[derive(Default)]
+pub(super) struct StyleState {
+    node_sizes: Vec<f32>,
+    node_colors: Vec<Color>,
+    link_colors: Vec<Color>,
+    link_widths: Vec<f32>,
+}
+
+impl StyleState {
+    /// The look the data and the scene options ask for.
+    pub(super) fn from_graph(graph: &Graph, link_color: Color, link_width: f32) -> Self {
+        StyleState {
+            node_sizes: graph.sizes().to_vec(),
+            node_colors: graph.colors().to_vec(),
+            link_colors: vec![link_color; graph.edge_count()],
+            link_widths: vec![link_width; graph.edge_count()],
+        }
+    }
+}
+
+impl From<StyleError> for SceneError {
+    fn from(e: StyleError) -> Self {
+        invalid(e.to_string())
+    }
+}
+
+/// Four numbers per colour; an empty list is allowed (no colours).
+fn colors_from(flat: &[f32], what: &str) -> Result<Vec<Color>, SceneError> {
+    if !flat.len().is_multiple_of(4) {
+        return Err(invalid(format!(
+            "{what} must be RGBA, four numbers per colour"
+        )));
+    }
+    Ok(flat.as_chunks::<4>().0.to_vec())
+}
+
+/// A single optional colour: empty means "not given".
+fn one_color(flat: &[f32], what: &str, fallback: Color) -> Result<Color, SceneError> {
+    match flat.len() {
+        0 => Ok(fallback),
+        4 => Ok([flat[0], flat[1], flat[2], flat[3]]),
+        _ => Err(invalid(format!("{what} must be one RGBA colour"))),
+    }
+}
+
+fn range_or(min: f32, max: f32, fallback: [f32; 2]) -> [f32; 2] {
+    if min.is_nan() && max.is_nan() {
+        fallback
+    } else {
+        [min, max]
+    }
+}
+
+impl Scene {
+    pub fn edge_count(&self) -> usize {
+        self.graph.as_ref().map_or(0, |g| g.edge_count())
+    }
+
+    fn upload_nodes(&mut self, device: &wgpu::Device) {
+        let nodes = node_instances(&self.style.node_sizes, &self.style.node_colors);
+        self.renderer.set_nodes(device, &nodes);
+        // Picking looks this far around the pointer for large nodes.
+        self.max_size = self.style.node_sizes.iter().copied().fold(0.0, f32::max);
+    }
+
+    fn upload_links(&mut self, device: &wgpu::Device) {
+        if let Some(graph) = &self.graph {
+            let links = link_instances(graph, &self.style.link_colors, &self.style.link_widths);
+            self.renderer.set_links(device, &links);
+        }
+    }
+
+    /// Sizes of the nodes by a strategy; see `sociogram_core::style::node_sizes`.
+    /// `default` is `None` for the engine's own default.
+    pub fn style_node_sizes(
+        &mut self,
+        device: &wgpu::Device,
+        mode: u8,
+        values: &[f32],
+        range: [f32; 2],
+        default: Option<f32>,
+    ) -> Result<(), SceneError> {
+        let mode = SizeMode::from_code(mode).ok_or_else(|| invalid("unknown size strategy"))?;
+        let Some(graph) = &self.graph else {
+            return Ok(());
+        };
+        let range = range_or(range[0], range[1], DEFAULT_SIZE_RANGE);
+        let sizes = style::node_sizes(
+            graph,
+            mode,
+            values,
+            range,
+            default.unwrap_or(FALLBACK_NODE_SIZE),
+        )?;
+        self.style.node_sizes = sizes;
+        self.upload_nodes(device);
+        Ok(())
+    }
+
+    /// Colours of the nodes by a strategy; see `sociogram_core::style::node_colors`.
+    /// `unknown` and `default` hold one RGBA colour or nothing.
+    #[allow(clippy::too_many_arguments)]
+    pub fn style_node_colors(
+        &mut self,
+        device: &wgpu::Device,
+        mode: u8,
+        values: &[f32],
+        direct: &[f32],
+        palette: &[f32],
+        unknown: &[f32],
+        default: &[f32],
+    ) -> Result<(), SceneError> {
+        let mode =
+            NodeColorMode::from_code(mode).ok_or_else(|| invalid("unknown colour strategy"))?;
+        let Some(graph) = &self.graph else {
+            return Ok(());
+        };
+        let colors = style::node_colors(
+            graph,
+            mode,
+            values,
+            &colors_from(direct, "direct colours")?,
+            &colors_from(palette, "palette")?,
+            one_color(unknown, "unknown colour", UNKNOWN_COLOR)?,
+            one_color(default, "default colour", FALLBACK_NODE_COLOR)?,
+        )?;
+        self.style.node_colors = colors;
+        self.upload_nodes(device);
+        Ok(())
+    }
+
+    /// Colours of the links (one per edge) by a strategy.
+    #[allow(clippy::too_many_arguments)]
+    pub fn style_link_colors(
+        &mut self,
+        device: &wgpu::Device,
+        mode: u8,
+        values: &[f32],
+        direct: &[f32],
+        palette: &[f32],
+        unknown: &[f32],
+        default: &[f32],
+    ) -> Result<(), SceneError> {
+        let mode =
+            LinkColorMode::from_code(mode).ok_or_else(|| invalid("unknown colour strategy"))?;
+        let Some(graph) = &self.graph else {
+            return Ok(());
+        };
+        let colors = style::link_colors(
+            graph,
+            mode,
+            values,
+            &colors_from(direct, "direct colours")?,
+            &colors_from(palette, "palette")?,
+            one_color(unknown, "unknown colour", UNKNOWN_COLOR)?,
+            one_color(default, "default colour", self.options.link_color)?,
+        )?;
+        self.style.link_colors = colors;
+        self.upload_links(device);
+        Ok(())
+    }
+
+    /// Widths of the links (one per edge) by a strategy.
+    pub fn style_link_widths(
+        &mut self,
+        device: &wgpu::Device,
+        mode: u8,
+        values: &[f32],
+        range: [f32; 2],
+        default: Option<f32>,
+    ) -> Result<(), SceneError> {
+        let mode =
+            LinkWidthMode::from_code(mode).ok_or_else(|| invalid("unknown width strategy"))?;
+        let Some(graph) = &self.graph else {
+            return Ok(());
+        };
+        let range = range_or(range[0], range[1], DEFAULT_WIDTH_RANGE);
+        let widths = style::link_widths(
+            graph,
+            mode,
+            values,
+            range,
+            default.unwrap_or(self.options.link_width),
+        )?;
+        self.style.link_widths = widths;
+        self.upload_links(device);
+        Ok(())
+    }
+
+    /// Back to the sizes the data gave.
+    pub fn reset_node_sizes(&mut self, device: &wgpu::Device) {
+        if let Some(graph) = &self.graph {
+            self.style.node_sizes = graph.sizes().to_vec();
+            self.upload_nodes(device);
+        }
+    }
+
+    /// Back to the colours the data gave.
+    pub fn reset_node_colors(&mut self, device: &wgpu::Device) {
+        if let Some(graph) = &self.graph {
+            self.style.node_colors = graph.colors().to_vec();
+            self.upload_nodes(device);
+        }
+    }
+
+    /// Back to the link colour of the scene options.
+    pub fn reset_link_colors(&mut self, device: &wgpu::Device) {
+        let color = self.options.link_color;
+        self.style.link_colors.fill(color);
+        self.upload_links(device);
+    }
+
+    /// Back to the link width of the scene options.
+    pub fn reset_link_widths(&mut self, device: &wgpu::Device) {
+        let width = self.options.link_width;
+        self.style.link_widths.fill(width);
+        self.upload_links(device);
+    }
+}

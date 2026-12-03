@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sociogram style probe</title>
+<style>html,body{margin:0;background:#000}#c{width:800px;height:600px;display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+// Time of each colour and size setter at 100,000 nodes and 300,000 links. The
+// call is synchronous, so its duration is how long the page is blocked.
+const n = 100000;
+const e = 300000;
+window.__log = {};
+try {
+  const { SociogramView } = await import("/packages/sociogram/dist/view.js");
+  const view = await SociogramView.create(document.getElementById("c"), {});
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const edges = new Uint32Array(e * 2);
+  for (let i = 0; i < e; i++) {
+    edges[2 * i] = Math.floor(rnd() * n);
+    // Some parallel links, so the grouping has work to do.
+    edges[2 * i + 1] = i % 10 === 0 && i > 0 ? edges[2 * (i - 1) + 1] : Math.floor(rnd() * n);
+  }
+  view.setSimulationEnabled(false);
+  const positions = new Float32Array(n * 2);
+  for (let i = 0; i < positions.length; i++) positions[i] = (rnd() - 0.5) * 2000;
+  view.setData({ nodeCount: n, edges, positions });
+  await view.whenIdle();
+  const numbers = Array.from({ length: n }, () => rnd() * 100);
+  const words = Array.from({ length: n }, () => "group " + Math.floor(rnd() * 20));
+  const linkNumbers = Array.from({ length: e }, () => rnd() * 10);
+  const cases = {
+    nodeColors_categorical_text: () => view.setNodeColors({ strategy: "categorical", values: words }),
+    nodeColors_continuous_numbers: () => view.setNodeColors({ values: numbers }),
+    nodeColors_degree: () => view.setNodeColors({ strategy: "degree" }),
+    nodeColors_map: () => view.setNodeColors({ strategy: "map", values: words, map: { "group 1": "#ff0000", "group 2": "#00ff00" } }),
+    nodeColors_function: () => view.setNodeColors({ values: numbers, fn: (v) => (v > 50 ? "#ff0000" : "#0000ff") }),
+    nodeSizes_degree: () => view.setNodeSizes({ strategy: "degree" }),
+    nodeSizes_auto: () => view.setNodeSizes({ values: numbers }),
+    linkColors_count: () => view.setLinkColors({ strategy: "count" }),
+    linkColors_sum: () => view.setLinkColors({ strategy: "sum", values: linkNumbers }),
+    linkWidths_count: () => view.setLinkWidths({ strategy: "count" }),
+    linkWidths_sum: () => view.setLinkWidths({ strategy: "sum", values: linkNumbers }),
+  };
+  window.__run = async () => {
+    const out = {};
+    for (const [name, run] of Object.entries(cases)) {
+      run(); // warm up: first calls compile and allocate
+      const times = [];
+      for (let i = 0; i < 3; i++) {
+        const t = performance.now();
+        run();
+        times.push(performance.now() - t);
+        await view.whenIdle();
+      }
+      times.sort((a, b) => a - b);
+      out[name] = Math.round(times[1]);
+    }
+    return out;
+  };
+  window.__ready = true;
+} catch (err) {
+  window.__error = String((err && err.stack) || err);
+}
+</script>

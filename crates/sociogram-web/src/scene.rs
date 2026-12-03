@@ -11,6 +11,7 @@ mod capture;
 mod interaction;
 mod labels;
 mod simulation;
+mod style;
 
 use camera_move::CameraMove;
 pub use interaction::{SelectHit, SelectionSummary, MAX_INDEX_LIST, MAX_POLYGON_VERTICES};
@@ -126,6 +127,8 @@ pub struct Scene {
     auto_fit: bool,
     /// One number per node that ranks it for labelling.
     label_weights: Vec<f32>,
+    /// The current colours and sizes of nodes and links.
+    style: style::StyleState,
     /// A camera animation in progress.
     camera_move: Option<CameraMove>,
     /// True while a batch of layout steps is still executing on the GPU.
@@ -175,6 +178,7 @@ impl Scene {
             readback: None,
             auto_fit: true,
             label_weights: Vec::new(),
+            style: Default::default(),
             camera_move: None,
             layout_busy: Arc::new(AtomicBool::new(false)),
             idle_done: Arc::new(AtomicBool::new(false)),
@@ -209,6 +213,7 @@ impl Scene {
             self.reset_interaction(0, 0);
             self.reset_simulation(false, has_positions);
             self.label_weights = Vec::new();
+            self.style = Default::default();
             self.renderer.set_nodes(device, &[]);
             self.renderer.set_links(device, &[]);
             self.reset_snapshot(Vec::new(), 0.0);
@@ -237,6 +242,8 @@ impl Scene {
         self.reset_interaction(graph.node_count(), graph.edge_count());
         self.reset_simulation(graph.edge_count() > 0, has_positions);
         self.label_weights = labels::default_weights(&graph, sizes_given);
+        self.style =
+            style::StyleState::from_graph(&graph, self.options.link_color, self.options.link_width);
         self.interaction.edge_instance = sociogram_gpu::edge_instance_map(&graph);
         self.graph = Some(graph);
         self.layout = Some(layout);

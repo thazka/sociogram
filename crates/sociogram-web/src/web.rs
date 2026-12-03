@@ -15,6 +15,7 @@ mod camera;
 mod capture;
 mod labels;
 mod simulation;
+mod style;
 
 fn js_error(e: impl Display) -> JsError {
     JsError::new(&e.to_string())

@@ -7,6 +7,7 @@ pub mod layout;
 pub mod pick;
 pub mod rng;
 pub mod selection;
+pub mod style;
 
 pub use camera::Camera;
 pub use error::GraphError;

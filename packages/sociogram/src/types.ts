@@ -4,10 +4,11 @@
 
 import type { CameraChange } from "./camera.js";
 import type { LabelOptions } from "./labels.js";
+import type { StyleSpecs } from "./style-spec.js";
 import type { ClickSelection } from "./pointer.js";
 import type { LayoutSettings } from "./simulation.js";
 
-export interface GraphData {
+export interface GraphData extends StyleSpecs {
   nodeCount: number;
   /** Flat `[source, target, source, target, ...]`. */
   edges: ArrayLike<number> | Uint32Array;

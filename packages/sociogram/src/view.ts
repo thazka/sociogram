@@ -6,7 +6,7 @@ import { startFrameLoop } from "./frame-loop.js";
 import { OP_CODE } from "./pointer-engine.js";
 import { wirePointer } from "./pointer-wiring.js";
 import { observeCanvasSize } from "./resize.js";
-import { LabelMethods } from "./label-methods.js";
+import { StyleMethods } from "./style-methods.js";
 import { checkLabels, checkWeights } from "./labels.js";
 import { waitForIdle } from "./idle.js";
 import { wheelHandler } from "./wheel.js";
@@ -59,7 +59,7 @@ function loadWasm(url: string | URL | undefined): Promise<unknown> {
 
 export { WasmLoadError, WebGpuUnsupportedError };
 
-export class SociogramView extends LabelMethods {
+export class SociogramView extends StyleMethods {
   readonly #canvas: HTMLCanvasElement;
   readonly #maxPixelRatio: number;
   readonly #listeners: Listeners = {
@@ -131,7 +131,9 @@ export class SociogramView extends LabelMethods {
     // Checked first, so a bad label list leaves the previous graph in place.
     const labels = data.labels === undefined ? undefined : checkLabels(data.labels, data.nodeCount);
     const weights = data.labelWeights === undefined ? undefined : checkWeights(data.labelWeights, data.nodeCount);
+    const applyStyles = this.planStyles(data, data.nodeCount, Math.floor(edges.length / 2));
     engine.set_data(data.nodeCount, edges, data.positions, data.sizes, data.colors);
+    applyStyles(engine);
     if (weights !== undefined) engine.set_label_weights(weights);
     this.labelsData(labels);
     if (hadSelection) this.#emitSelection(); // new data starts without a selection

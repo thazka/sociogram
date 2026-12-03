@@ -23,29 +23,42 @@ pub struct LinkInstance {
     pub width: f32,
 }
 
+/// One instance per node from its size and colour (equal lengths).
+pub fn node_instances(sizes: &[f32], colors: &[[f32; 4]]) -> Vec<NodeInstance> {
+    sizes
+        .iter()
+        .zip(colors)
+        .map(|(&size, &color)| NodeInstance { size, color })
+        .collect()
+}
+
+/// One instance per edge that is not a self-loop, in edge order. `colors` and
+/// `widths` hold one entry per edge of the graph (self-loops included).
+pub fn link_instances(graph: &Graph, colors: &[[f32; 4]], widths: &[f32]) -> Vec<LinkInstance> {
+    graph
+        .edges()
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e[0] != e[1])
+        .map(|(i, &[src, dst])| LinkInstance {
+            src,
+            dst,
+            color: colors[i],
+            width: widths[i],
+        })
+        .collect()
+}
+
 pub fn instances_from_graph(
     graph: &Graph,
     link_color: [f32; 4],
     link_width: f32,
 ) -> (Vec<NodeInstance>, Vec<LinkInstance>) {
-    let nodes = (0..graph.node_count())
-        .map(|i| NodeInstance {
-            size: graph.sizes()[i],
-            color: graph.colors()[i],
-        })
-        .collect();
-    let links = graph
-        .edges()
-        .iter()
-        .filter(|e| e[0] != e[1])
-        .map(|&[src, dst]| LinkInstance {
-            src,
-            dst,
-            color: link_color,
-            width: link_width,
-        })
-        .collect();
-    (nodes, links)
+    let edges = graph.edge_count();
+    (
+        node_instances(graph.sizes(), graph.colors()),
+        link_instances(graph, &vec![link_color; edges], &vec![link_width; edges]),
+    )
 }
 
 /// For each edge of the graph, the index of its link instance, or `u32::MAX`

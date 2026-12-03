@@ -485,6 +485,150 @@ try {
   check("show: false removes the labels", (items ?? []).length === 0, String((items ?? []).length));
   await page.evaluate(`window.__view.setLabels({ show: true }); document.querySelector("canvas").parentElement.style.removeProperty("--sociogram-label-color")`);
 
+  // ---- colours and sizes: strategies, the engine and the picture agree
+  await page.evaluate(`(async () => {
+    const v = window.__view;
+    v.setSimulationEnabled(false);
+    v.setLabels({ show: false });
+    // A hub (node 1) with four neighbours; links 0 and 1 are parallel.
+    const positions = new Float32Array([0, 0, 100, 0, 200, 0, 100, 100, 100, -100]);
+    v.setData({ nodeCount: 5, edges: [1, 0, 0, 1, 1, 2, 1, 3, 1, 4], positions, sizes: new Float32Array(5).fill(6) });
+    v.fitView({ duration: 0, padding: 0.2 });
+    await new Promise((r) => setTimeout(r, 500));
+    window.__t = {
+      ratio: () => document.querySelector("canvas").width / document.querySelector("canvas").getBoundingClientRect().width,
+      shot: async () => {
+        const bmp = await createImageBitmap(await v.screenshot({ labels: false }));
+        const c = new OffscreenCanvas(bmp.width, bmp.height);
+        const g = c.getContext("2d");
+        g.drawImage(bmp, 0, 0);
+        return { w: bmp.width, h: bmp.height, d: g.getImageData(0, 0, bmp.width, bmp.height).data };
+      },
+      px: (s, wx, wy) => {
+        const p = v.worldToScreen(wx, wy);
+        const x = Math.round(p.x * window.__t.ratio()), y = Math.round(p.y * window.__t.ratio());
+        const i = (y * s.w + x) * 4;
+        return [s.d[i], s.d[i + 1], s.d[i + 2]];
+      },
+      lit: (s) => { let n = 0; for (let i = 0; i < s.d.length; i += 4) if (s.d[i] !== s.d[0] || s.d[i + 1] !== s.d[1] || s.d[i + 2] !== s.d[2]) n++; return n; },
+      same: (a, b) => a.d.length === b.d.length && a.d.every((x, i) => x === b.d[i]),
+    };
+    window.__base = await window.__t.shot();
+    return true;
+  })()`);
+
+  const colours = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const out = {};
+    v.setNodeColors({ strategy: "map", values: ["a", "b", "c", "a", "zzz"], map: { a: "#ff0000", b: "#00ff00", c: [0, 0, 1] }, unknown: "#808080" });
+    let s = await t.shot();
+    out.map = [t.px(s, 0, 0), t.px(s, 100, 0), t.px(s, 200, 0), t.px(s, 100, 100), t.px(s, 100, -100)];
+    v.setNodeColors({ strategy: "categorical", values: ["x", "y", "x", "z", "x"], palette: ["#ff0000", "#00ff00"] });
+    s = await t.shot();
+    out.cat = [t.px(s, 0, 0), t.px(s, 100, 0), t.px(s, 200, 0), t.px(s, 100, 100)];
+    v.setNodeColors({ strategy: "degree", palette: ["#000000", "#ffffff"] });
+    s = await t.shot();
+    out.degree = [t.px(s, 100, 0), t.px(s, 200, 0), t.px(s, 0, 0)];
+    v.setNodeColors({ strategy: "linkDirection", palette: ["#ff0000", "#00ff00", "#0000ff"] });
+    s = await t.shot();
+    out.direction = [t.px(s, 100, 0), t.px(s, 0, 0), t.px(s, 200, 0)];
+    v.setNodeColors({ values: [1, 2, 3, 4, 5], palette: ["#000000", "#ffffff"] });
+    s = await t.shot();
+    out.continuous = [t.px(s, 0, 0), t.px(s, 100, -100)];
+    v.setNodeColors({ fn: (value, i) => (i % 2 === 0 ? "#00ff00" : undefined), unknown: "#ff00ff" });
+    s = await t.shot();
+    out.fn = [t.px(s, 0, 0), t.px(s, 100, 0)];
+    v.setNodeColors(undefined);
+    out.back = t.same(await t.shot(), window.__base);
+    return out;
+  })()`);
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  check("the map strategy colours nodes by value, unknown ones grey", eq(colours.map, [[255, 0, 0], [0, 255, 0], [0, 0, 255], [255, 0, 0], [128, 128, 128]]), JSON.stringify(colours.map));
+  check("categories share a colour and a short palette cycles", eq(colours.cat, [[255, 0, 0], [0, 255, 0], [255, 0, 0], [255, 0, 0]]), JSON.stringify(colours.cat));
+  check("the degree strategy paints the hub with the last palette colour", eq(colours.degree[0], [255, 255, 255]) && colours.degree[1][0] < 20, JSON.stringify(colours.degree));
+  check("the link direction strategy colours source, both and target", eq(colours.direction[0], [0, 255, 0]), JSON.stringify(colours.direction));
+  check("the continuous strategy runs along the palette", colours.continuous[0][0] < 10 && colours.continuous[1][0] > 245, JSON.stringify(colours.continuous));
+  check("a colour function and the unknown colour work together", eq(colours.fn, [[0, 255, 0], [255, 0, 255]]), JSON.stringify(colours.fn));
+  check("setNodeColors(undefined) gives back the picture of the data", colours.back);
+
+  const sizes = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const out = { base: t.lit(window.__base) };
+    v.setNodeSizes({ strategy: "degree", range: [3, 14] });
+    let s = await t.shot();
+    out.degree = t.lit(s);
+    v.setNodeSizes({ values: [1, 1, 1, 1, 1000], range: [2, 20] });
+    s = await t.shot();
+    out.auto = t.lit(s);
+    v.setNodeSizes({ fn: (value, i) => (i === 1 ? 25 : 2) });
+    s = await t.shot();
+    out.fn = t.lit(s);
+    v.setNodeSizes(undefined);
+    out.back = t.same(await t.shot(), window.__base);
+    return out;
+  })()`);
+  check("sizes by degree change the picture", sizes.degree !== sizes.base && Math.abs(sizes.degree - sizes.base) > 30, `${sizes.base} -> ${sizes.degree}`);
+  check("a size function makes the hub bigger", sizes.fn > sizes.base * 0.5 && sizes.fn !== sizes.base, `${sizes.base} -> ${sizes.fn}`);
+  check("setNodeSizes(undefined) gives back the picture of the data", sizes.back);
+
+  const linkStyle = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const out = {};
+    // Links 0 and 1 are parallel: by count they are wider than the single ones.
+    v.setLinkWidths({ strategy: "count", range: [1, 9] });
+    let s = await t.shot();
+    const thickAbove = (wx, wy) => { let n = 0; const p = v.worldToScreen(wx, wy); const r = t.ratio(); const x = Math.round(p.x * r), y = Math.round(p.y * r);
+      for (let dy = -12; dy <= 12; dy++) { const i = ((y + dy) * s.w + x) * 4; if (s.d[i] !== s.d[0] || s.d[i + 1] !== s.d[1] || s.d[i + 2] !== s.d[2]) n++; } return n; };
+    out.parallel = thickAbove(50, 0);
+    out.single = thickAbove(150, 0);
+    v.setLinkColors({ strategy: "direct", values: ["#ff0000", "#ff0000", "#00ff00", "#0000ff", "#0000ff"] });
+    v.setLinkWidths({ strategy: "single", default: 6 });
+    s = await t.shot();
+    out.green = t.px(s, 150, 0);
+    out.blue = t.px(s, 100, 50);
+    v.setLinkColors(undefined);
+    v.setLinkWidths(undefined);
+    out.back = t.same(await t.shot(), window.__base);
+    return out;
+  })()`);
+  check("parallel links are drawn wider by the count strategy", linkStyle.parallel > linkStyle.single + 3, `${linkStyle.parallel} px against ${linkStyle.single} px`);
+  check("direct link colours follow their links", eq(linkStyle.green, [0, 255, 0]) && eq(linkStyle.blue, [0, 0, 255]), JSON.stringify([linkStyle.green, linkStyle.blue]));
+  check("resetting links gives back the picture of the data", linkStyle.back);
+
+  const carried = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const out = {};
+    v.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([0, 0, 100, 0]), nodeColors: { strategy: "single", default: "#00ff00" }, nodeSizes: { strategy: "single", default: 9 }, linkWidths: { strategy: "single", default: 4 } });
+    v.fitView({ duration: 0 });
+    await new Promise((r) => setTimeout(r, 300));
+    const s = await t.shot();
+    out.colour = t.px(s, 0, 0);
+    let rejected = "no error";
+    const before = t.lit(s);
+    try { v.setData({ nodeCount: 3, edges: [], nodeColors: { strategy: "categorical" } }); } catch (e) { rejected = e instanceof RangeError ? "RangeError" : String(e); }
+    out.rejected = rejected;
+    out.kept = t.lit(await t.shot()) === before;
+    v.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([0, 0, 100, 0]) });
+    v.fitView({ duration: 0 });
+    await new Promise((r) => setTimeout(r, 300));
+    out.fresh = t.px(await t.shot(), 0, 0);
+    return out;
+  })()`);
+  check("styles in the data are applied with it", eq(carried.colour, [0, 255, 0]), JSON.stringify(carried.colour));
+  check("a bad style in the data is a RangeError and keeps the previous graph", carried.rejected === "RangeError" && carried.kept, carried.rejected);
+  check("new data without styles starts from its own colours", !eq(carried.fresh, [0, 255, 0]), JSON.stringify(carried.fresh));
+
+  const badStyle = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const before = await t.shot();
+    const calls = [() => v.setNodeColors({ strategy: "rainbow" }), () => v.setNodeColors({ strategy: "categorical" }), () => v.setNodeColors({ values: [1], strategy: "continuous" }),
+      () => v.setNodeColors({ strategy: "degree", palette: ["nope(1)"] }), () => v.setNodeSizes({ strategy: "degree", range: [5, 1] }), () => v.setNodeSizes({ strategy: "single", default: -3 }),
+      () => v.setLinkColors({ strategy: "sum" }), () => v.setLinkWidths({ strategy: "sum", values: [1, 2, 3] }), () => v.setLinkWidths({ unknownKey: 1 }), () => v.setNodeColors(null)];
+    const out = calls.map((f) => { try { f(); return "no error"; } catch (e) { return e instanceof RangeError ? "ok" : String(e); } });
+    return { out, same: t.same(await t.shot(), before) };
+  })()`);
+  check("bad colour and size input throws RangeError and changes nothing", badStyle.out.every((o) => o === "ok") && badStyle.same, JSON.stringify(badStyle.out));
+
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);
   check("invalid data throws a clear error", /invalid graph/i.test(bad), bad);

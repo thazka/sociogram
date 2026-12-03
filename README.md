@@ -32,6 +32,7 @@ A real one: 100,000 nodes and 305,000 links grouped into communities, drawn at 4
 - Pan, zoom to the cursor, hover and click on nodes, auto-fit camera.
 - Sharp on high-DPI screens (the drawing buffer follows `devicePixelRatio`).
 - `screenshot()` renders the current view offscreen and returns a PNG, optionally larger (`{ scale: 2 }`).
+- Colours and sizes of nodes and links chosen by a strategy: by category, gradient, value map, degree, direction of links, or your own function; parallel links can be summed, averaged or counted.
 - Node labels and free text annotations, chosen by weight and kept from overlapping, styled with CSS variables, and drawn into screenshots.
 - Animated camera: fit all nodes, some nodes or some points, zoom to a node, with the pan and zoom you do yourself always taking over.
 - Drag nodes, pin nodes, and select nodes and links by click, rectangle or lasso; everything outside the selection is dimmed.
@@ -143,6 +144,40 @@ const png = await view.screenshot({ scale: 2 });       // twice as many pixels, 
 - **Screenshots.** `scale` is a positive number; the picture may not exceed 8192 pixels on either side (`RangeError`). Node sizes, link widths and link fade grow with the picture, so a larger screenshot is a sharper copy of the same view, not a wider one. The default scale is 1.
 - **Wrappers.** `fitView(options)` and `screenshot(options)` on the handle pass the options on; for the rest use `handle.view`. `cameraChange` is available on the view only.
 - Limit: the animation target comes from a position snapshot that can lag the GPU by a few frames while the layout runs.
+
+## Colours and sizes
+
+```ts
+view.setNodeColors({ strategy: "categorical", values: topics, palette: ["#5b8def", "#f5a524", "#3ccf91"] });
+view.setNodeColors({ values: scores });                       // numbers: a gradient (strategy chosen for you)
+view.setNodeColors({ strategy: "map", values: status, map: { active: "#4caf50", closed: "#f44336" }, unknown: "#888" });
+view.setNodeColors({ strategy: "degree", palette: ["#ffffff", "#3f51b5"] });
+view.setNodeColors({ values: scores, fn: (v) => (v > 10 ? "tomato" : undefined) });
+view.setNodeSizes({ strategy: "auto", values: importance, range: [2, 15] });   // pixels
+view.setNodeSizes({ strategy: "degree" });
+view.setLinkColors({ strategy: "count", palette: ["#2b55a8", "#ff9583"] });    // parallel links
+view.setLinkWidths({ strategy: "sum", values: weights, range: [1, 8] });
+view.setNodeColors(undefined);                                // back to the colours of the data
+```
+
+The same objects can come with the data (`setData({ nodeCount, edges, nodeColors: { ... }, linkWidths: { ... } })`), which is the way to use them from the React, Vue and Web Component wrappers: put them in the `data` prop.
+
+| | Strategies |
+| --- | --- |
+| `setNodeColors` | `single`, `categorical`, `continuous`, `map`, `degree`, `preciseDegree`, `linkDirection`, `direct` |
+| `setNodeSizes` | `single`, `auto`, `degree`, `preciseDegree`, `direct` |
+| `setLinkColors` | `single`, `sum`, `average`, `count`, `categorical`, `direct` |
+| `setLinkWidths` | `single`, `sum`, `average`, `count`, `direct` |
+
+- **Values.** There are no data tables here, so a "column" is an array: one entry per node for node strategies, one per link (in the order of `edges`) for link strategies. `values` may hold numbers, text, booleans or `null`.
+- **Without `strategy`.** Colours of nodes: `fn` gives `direct`, a `map` gives `map`, numbers give `continuous`, text gives `categorical`, links give `degree`, else `single`. Sizes of nodes: `fn` gives `direct`, numbers give `auto`, links give `degree`, else `single`. Colours and widths of links: `fn` gives `direct`, numbers give `sum`, text (colours only) gives `categorical`, links give `count`, else `single`.
+- **What they do.** `categorical` gives each distinct value a colour of the palette (it cycles when the palette is shorter; numbers are split into equal-width buckets, one per colour). `continuous` blends along the palette (text is ranked in sorted order). `map` looks values up in your object. `degree` uses the number of links of a node, cut at the 5th and 95th percentile so a hub does not flatten everyone else; `preciseDegree` does not cut. `linkDirection` needs 3 colours: only a source, both, only a target. `auto` size scales numbers on a symmetric log into `range` (default 2 to 12 pixels). `sum`, `average` and `count` combine all links between the same two nodes, in either direction, and every one of them gets the result (link `range` default 1 to 6 pixels). `direct` takes colours or pixel sizes from `values` or `fn`.
+- **Colours.** CSS strings (`#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `hsl()`, and names like `tomato` in a browser) or `[r, g, b, a]` from 0 to 1. A value that is not a colour (or a size that is not a number of at least 0) gets the `unknown` colour (`default` size or width). Palettes and the default colours are this library's own.
+- **Errors.** An unknown strategy or option, `values` of the wrong length, a missing `values`, a bad colour in a palette or map, a `range` that is not `[min, max]` with `0 <= min <= max`: `RangeError`, and nothing changes. With data, a bad style leaves the previous graph in place.
+- **New data** starts from its own colours and sizes again; the strategies are not kept.
+- **Size and picking.** Hover and click radius follow the largest node, so bigger nodes stay easy to hit.
+- **Cost.** The numeric work runs in the engine, once per call, and the frame cost does not change. At 100,000 nodes and 300,000 links in headless Chrome (integrated GPU, median of 3 calls, one run): a node setter takes 4 to 5 ms and a link setter 20 to 42 ms; with the CPU slowed 4 times (a rough stand-in for a weak laptop) 22 to 34 ms and 142 to 226 ms. A `fn` over 100,000 nodes takes 9 ms (71 ms slowed). The page is blocked for that long.
+- Not included yet: legends, arrows, curves and dashes (next), node shapes and images.
 
 ## Labels
 

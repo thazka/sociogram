@@ -2,7 +2,7 @@
 //! Pointer positions are canvas (drawing-buffer) pixels, as for `Scene::pick`.
 
 use super::{Scene, SceneError, PICK_RADIUS_PX};
-use sociogram_core::{nearest_edge, nodes_in_polygon, nodes_in_rect, SelectOp, Selection};
+use sociogram_core::{nodes_in_polygon, nodes_in_rect, SelectOp, Selection};
 use sociogram_gpu::{DIM_LINK_ALPHA, DIM_NODE_ALPHA};
 
 /// Longest index list accepted by `select_nodes` and `set_pinned` (4 times the
@@ -277,10 +277,9 @@ impl Scene {
         if !(x.is_finite() && y.is_finite()) {
             return None;
         }
-        let graph = self.graph.as_ref()?;
         let world = self.camera.screen_to_world([x, y]);
         let radius = PICK_RADIUS_PX / self.camera.zoom;
-        nearest_edge(&self.snapshot, graph.edges(), world, radius)
+        self.link_near(world, radius)
     }
 
     /// Select what is under the pointer: a node (with its neighbours when

@@ -3,6 +3,7 @@
 
 import { WebGpuUnsupportedError } from "./errors.js";
 import { DEFAULT_LABEL_OPTIONS, resolveLabelOptions } from "./labels.js";
+import { linkOptionsFromArray, linkOptionsToArray, mergeLinkOptions } from "./link-options.js";
 import { clampSide } from "./resize.js";
 import { mergeSettings, settingsFromArray, settingsToArray } from "./simulation.js";
 import type { SociogramOptions } from "./types.js";
@@ -17,6 +18,9 @@ function applyCreateOptions(engine: Sociogram, options: SociogramOptions): void 
   if (options.layout !== undefined) {
     const merged = mergeSettings(settingsFromArray(engine.layout_settings()), options.layout);
     engine.set_layout_settings(settingsToArray(merged));
+  }
+  if (options.links !== undefined) {
+    engine.set_link_look(linkOptionsToArray(mergeLinkOptions(linkOptionsFromArray(engine.link_look()), options.links)));
   }
   resolveLabelOptions(DEFAULT_LABEL_OPTIONS, options.labels); // fail now, not after the view exists
 }

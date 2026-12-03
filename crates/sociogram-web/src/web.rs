@@ -14,6 +14,7 @@ use web_sys::HtmlCanvasElement;
 mod camera;
 mod capture;
 mod labels;
+mod links;
 mod simulation;
 mod style;
 

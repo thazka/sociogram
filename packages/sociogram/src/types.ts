@@ -4,6 +4,7 @@
 
 import type { CameraChange } from "./camera.js";
 import type { LabelOptions } from "./labels.js";
+import type { LinkOptions } from "./link-options.js";
 import type { StyleSpecs } from "./style-spec.js";
 import type { ClickSelection } from "./pointer.js";
 import type { LayoutSettings } from "./simulation.js";
@@ -53,6 +54,8 @@ export interface SociogramOptions {
   layout?: Partial<LayoutSettings>;
   /** Label options applied when the view is created. */
   labels?: LabelOptions;
+  /** The look shared by all links, applied when the view is created. */
+  links?: LinkOptions;
 }
 
 /** A node drag started, moved or ended. `x` and `y` are world coordinates. */

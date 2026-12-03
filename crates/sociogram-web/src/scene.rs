@@ -10,6 +10,7 @@ mod camera_move;
 mod capture;
 mod interaction;
 mod labels;
+mod link_look;
 mod simulation;
 mod style;
 
@@ -129,6 +130,8 @@ pub struct Scene {
     label_weights: Vec<f32>,
     /// The current colours and sizes of nodes and links.
     style: style::StyleState,
+    /// The look shared by all links.
+    link_look: sociogram_core::links::LinkLook,
     /// A camera animation in progress.
     camera_move: Option<CameraMove>,
     /// True while a batch of layout steps is still executing on the GPU.
@@ -179,6 +182,7 @@ impl Scene {
             auto_fit: true,
             label_weights: Vec::new(),
             style: Default::default(),
+            link_look: Default::default(),
             camera_move: None,
             layout_busy: Arc::new(AtomicBool::new(false)),
             idle_done: Arc::new(AtomicBool::new(false)),

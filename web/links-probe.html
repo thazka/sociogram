@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sociogram links probe</title>
+<style>html,body{margin:0;background:#000}#c{width:800px;height:600px;display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+// Frame pacing at 100,000 nodes and 300,000 links, all of them drawn (link fade
+// off), with a tiny back and forth zoom around one fixed view, so every frame is redrawn but
+// every phase draws the same picture. Cases a
+// build does not support are skipped, so an older build gives the baseline.
+const n = 100000;
+const e = 300000;
+const SECONDS = 6;
+window.__log = {};
+let last = performance.now();
+let gaps = [];
+let measuring = false;
+let wheel = null;
+const tick = (now) => {
+  if (measuring) gaps.push(now - last);
+  last = now;
+  if (wheel) wheel();
+  requestAnimationFrame(tick);
+};
+requestAnimationFrame(tick);
+try {
+  const { SociogramView } = await import("/packages/sociogram/dist/view.js");
+  const canvas = document.getElementById("c");
+  const view = await SociogramView.create(canvas, {});
+  let seed = 1;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const positions = new Float32Array(n * 2);
+  for (let i = 0; i < positions.length; i++) positions[i] = (rnd() - 0.5) * 2000;
+  const edges = new Uint32Array(e * 2);
+  for (let i = 0; i < e; i++) {
+    const a = Math.floor(rnd() * n);
+    edges[2 * i] = a;
+    edges[2 * i + 1] = (a + 1 + Math.floor(rnd() * 200)) % n;
+  }
+  view.setSimulationEnabled(false);
+  view.setData({ nodeCount: n, edges, positions });
+  view.setLinkFade("off");
+  await view.whenIdle(120000);
+  let phase = 0;
+  wheel = () => {
+    phase++;
+    canvas.dispatchEvent(new WheelEvent("wheel", { deltaY: phase % 2 === 0 ? 0.5 : -0.5, clientX: 400, clientY: 300, cancelable: true }));
+  };
+  const sample = async (label) => {
+    view.fitView({ duration: 0 });
+    await new Promise((r) => setTimeout(r, 1500));
+    gaps = []; measuring = true;
+    await new Promise((r) => setTimeout(r, SECONDS * 1000));
+    measuring = false;
+    const sorted = [...gaps].sort((a, b) => a - b);
+    window.__log[label] = {
+      fps: Math.round((gaps.length / SECONDS) * 10) / 10,
+      medianGapMs: Math.round(sorted[Math.floor(sorted.length / 2)] ?? 0),
+      p95GapMs: Math.round(sorted[Math.floor(sorted.length * 0.95)] ?? 0),
+    };
+  };
+  await sample("straight");
+  if (typeof view.setLinkStyles === "function" && !location.search.includes("only=straight")) {
+    view.setLinkStyles({ default: "dashed" });
+    await sample("dashed");
+    view.setLinkStyles(undefined);
+    view.setLinkArrows({ default: true });
+    await sample("arrows");
+    view.setLinkArrows(undefined);
+    view.setLinkOptions({ curved: true });
+    await sample("curvedAuto");
+    view.setLinkOptions({ curveSegments: 19 });
+    await sample("curved19Segments");
+    view.setLinkOptions({ curved: false, curveSegments: "auto" });
+    await sample("straightAgain");
+  }
+  window.__ready = true;
+} catch (err) {
+  window.__error = String((err && err.stack) || err);
+}
+</script>

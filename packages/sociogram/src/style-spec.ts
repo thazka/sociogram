@@ -61,12 +61,34 @@ export interface LinkWidthSpec {
   default?: number;
 }
 
+/** The stroke of a link; the numbers 0, 1 and 2 mean the same. */
+export type LinkStyle = "solid" | "dashed" | "dotted" | 0 | 1 | 2;
+
+export interface LinkStyleSpec {
+  /** One entry per link. */
+  values?: ArrayLike<unknown>;
+  /** Stroke from a value. Return nothing for the default. */
+  fn?: (value: unknown, index: number) => LinkStyle | null | undefined;
+  /** For links without a valid stroke. Default `"solid"`. */
+  default?: LinkStyle;
+}
+
+export interface LinkArrowSpec {
+  /** One boolean (or 0 / 1) per link. */
+  values?: ArrayLike<unknown>;
+  fn?: (value: unknown, index: number) => boolean | null | undefined;
+  /** For links without a valid value, and for all links when there are no values. Default `false`. */
+  default?: boolean;
+}
+
 /** The styles a `GraphData` may carry; applied right after the data is set. */
 export interface StyleSpecs {
   nodeColors?: NodeColorSpec;
   nodeSizes?: NodeSizeSpec;
   linkColors?: LinkColorSpec;
   linkWidths?: LinkWidthSpec;
+  linkStyles?: LinkStyleSpec;
+  linkArrows?: LinkArrowSpec;
 }
 
 /** Strategy codes shared with the engine (`sociogram_core::style`). */
@@ -359,4 +381,37 @@ export function planLinkWidths(spec: LinkWidthSpec, ctx: StyleContext): SizeCall
       return call(LINK_WIDTH.direct, sizesOf(ctx.count, (i) => (fn === undefined ? v?.[i] : fn(v?.[i], i))));
     }
   }
+}
+
+const STROKES: ReadonlyMap<unknown, number> = new Map<unknown, number>([
+  ["solid", 0], [0, 0], ["0", 0],
+  ["dashed", 1], [1, 1], ["1", 1],
+  ["dotted", 2], [2, 2], ["2", 2],
+]);
+
+/** One code per link from values, a function or the default (values that fit nothing use the default). */
+function perLink(
+  spec: { values?: ArrayLike<unknown>; fn?: (value: unknown, index: number) => unknown; default?: unknown },
+  count: number,
+  code: (v: unknown) => number | undefined,
+  fallback: number,
+): Uint8Array {
+  checkKeys(spec, ["values", "fn", "default"]);
+  const given = spec.default === undefined ? fallback : code(spec.default);
+  if (given === undefined) throw new RangeError(`default is not valid: ${String(spec.default)}`);
+  if (spec.values !== undefined) checkLength(spec.values, count);
+  const out = new Uint8Array(count);
+  for (let i = 0; i < count; i++) {
+    const value = spec.fn === undefined ? spec.values?.[i] : spec.fn(spec.values?.[i], i);
+    out[i] = code(value) ?? given;
+  }
+  return out;
+}
+
+export function planLinkStyles(spec: LinkStyleSpec, ctx: StyleContext): Uint8Array {
+  return perLink(spec, ctx.count, (v) => STROKES.get(v), 0);
+}
+
+export function planLinkArrows(spec: LinkArrowSpec, ctx: StyleContext): Uint8Array {
+  return perLink(spec, ctx.count, (v) => (v === true || v === 1 ? 1 : v === false || v === 0 ? 0 : undefined), 0);
 }

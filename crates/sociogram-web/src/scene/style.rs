@@ -5,6 +5,7 @@
 
 use super::interaction::invalid;
 use super::{Scene, SceneError};
+use sociogram_core::links::ARROW_BIT;
 use sociogram_core::style::{
     self, Color, LinkColorMode, LinkWidthMode, NodeColorMode, SizeMode, StyleError,
     DEFAULT_SIZE_RANGE, DEFAULT_WIDTH_RANGE, FALLBACK_NODE_COLOR, FALLBACK_NODE_SIZE,
@@ -21,6 +22,8 @@ pub(super) struct StyleState {
     node_colors: Vec<Color>,
     link_colors: Vec<Color>,
     link_widths: Vec<f32>,
+    link_patterns: Vec<u8>,
+    link_arrows: Vec<u8>,
 }
 
 impl StyleState {
@@ -31,7 +34,36 @@ impl StyleState {
             node_colors: graph.colors().to_vec(),
             link_colors: vec![link_color; graph.edge_count()],
             link_widths: vec![link_width; graph.edge_count()],
+            link_patterns: vec![0; graph.edge_count()],
+            link_arrows: vec![0; graph.edge_count()],
         }
+    }
+
+    /// `patterns` has one entry per link, or none for all solid.
+    pub(super) fn set_patterns(&mut self, patterns: &[u8]) {
+        set_or_clear(&mut self.link_patterns, patterns);
+    }
+
+    /// `arrows` has one entry per link, or none for no arrows.
+    pub(super) fn set_arrows(&mut self, arrows: &[u8]) {
+        set_or_clear(&mut self.link_arrows, arrows);
+    }
+
+    /// The style word of every link, as the shader reads it.
+    fn link_styles(&self) -> Vec<u32> {
+        self.link_patterns
+            .iter()
+            .zip(&self.link_arrows)
+            .map(|(&p, &a)| u32::from(p) | if a != 0 { ARROW_BIT } else { 0 })
+            .collect()
+    }
+}
+
+fn set_or_clear(target: &mut [u8], values: &[u8]) {
+    if values.is_empty() {
+        target.fill(0);
+    } else {
+        target.copy_from_slice(values);
     }
 }
 
@@ -80,9 +112,14 @@ impl Scene {
         self.max_size = self.style.node_sizes.iter().copied().fold(0.0, f32::max);
     }
 
-    fn upload_links(&mut self, device: &wgpu::Device) {
+    pub(super) fn upload_links(&mut self, device: &wgpu::Device) {
         if let Some(graph) = &self.graph {
-            let links = link_instances(graph, &self.style.link_colors, &self.style.link_widths);
+            let links = link_instances(
+                graph,
+                &self.style.link_colors,
+                &self.style.link_widths,
+                &self.style.link_styles(),
+            );
             self.renderer.set_links(device, &links);
         }
     }

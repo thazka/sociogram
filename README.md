@@ -33,6 +33,7 @@ A real one: 100,000 nodes and 305,000 links grouped into communities, drawn at 4
 - Sharp on high-DPI screens (the drawing buffer follows `devicePixelRatio`).
 - `screenshot()` renders the current view offscreen and returns a PNG, optionally larger (`{ scale: 2 }`).
 - Colours and sizes of nodes and links chosen by a strategy: by category, gradient, value map, degree, direction of links, or your own function; parallel links can be summed, averaged or counted.
+- Link styles: solid, dashed or dotted, arrows, curves, a colour gradient from node to node, and global opacity and width.
 - Node labels and free text annotations, chosen by weight and kept from overlapping, styled with CSS variables, and drawn into screenshots.
 - Animated camera: fit all nodes, some nodes or some points, zoom to a node, with the pan and zoom you do yourself always taking over.
 - Drag nodes, pin nodes, and select nodes and links by click, rectangle or lasso; everything outside the selection is dimmed.
@@ -177,7 +178,36 @@ The same objects can come with the data (`setData({ nodeCount, edges, nodeColors
 - **New data** starts from its own colours and sizes again; the strategies are not kept.
 - **Size and picking.** Hover and click radius follow the largest node, so bigger nodes stay easy to hit.
 - **Cost.** The numeric work runs in the engine, once per call, and the frame cost does not change. At 100,000 nodes and 300,000 links in headless Chrome (integrated GPU, median of 3 calls, one run): a node setter takes 4 to 5 ms and a link setter 20 to 42 ms; with the CPU slowed 4 times (a rough stand-in for a weak laptop) 22 to 34 ms and 142 to 226 ms. A `fn` over 100,000 nodes takes 9 ms (71 ms slowed). The page is blocked for that long.
-- Not included yet: legends, arrows, curves and dashes (next), node shapes and images.
+- Not included yet: legends, node shapes and images.
+
+## Link styles
+
+```ts
+view.setLinkStyles({ values: kinds, fn: (k) => (k === "weak" ? "dashed" : "solid") });
+view.setLinkStyles({ default: "dotted" });                 // every link
+view.setLinkArrows({ values: directed });                  // one boolean per link
+view.setLinkOptions({ curved: true, gradient: true });
+view.setLinkOptions({ opacity: 0.6, widthScale: 2 });
+view.setLinkStyles(undefined);                             // all solid again
+```
+
+Like colours, strokes and arrows can come with the data (`linkStyles`, `linkArrows`) and are given one entry per link in the order of `edges`. The look shared by all links can also be set at start (`links` in the create options).
+
+| Link option | Default | |
+| --- | --- | --- |
+| `curved` | `false` | a rational quadratic curve; a link back the other way bends to the other side |
+| `curveSegments` | `"auto"` | 2 to 64; automatic is 19 up to 20,000 links, then 14, 10 and 6 above 100,000 |
+| `curveWeight`, `curveDistance` | 0.8, 0.5 | shape of the curve; distance of the control point in link lengths |
+| `arrowScale` | 1 | arrows sit in the middle of the link and grow with its width |
+| `opacity`, `widthScale` | 1, 1 | applied on top of each link's own colour and width |
+| `scaleWithZoom` | `false` | widths follow the square root of the zoom (like node sizes) and dashes are measured in world units |
+| `dashLength`, `dashGap` | 8, 4 | pixels; dots are as long as the link is wide |
+| `gradient` | `false` | colour from the source node to the target node |
+
+- Strokes are `"solid"`, `"dashed"`, `"dotted"` (or 0, 1, 2); anything else gets the `default`. A bad value, unknown option, or list of the wrong length throws a `RangeError` and changes nothing. New data clears strokes and arrows; the shared look stays.
+- Clicking a link follows the curve you see. Dashes on curves are only about evenly spaced.
+- **Cost.** Links with nothing special (straight, solid, no arrow, default look) use the same simple shader as before. Measured with 100,000 nodes and all 300,000 links drawn (link fade off) on an integrated Intel GPU in headless Chrome, where the picture is already limited by pixel fill at about 5 frames per second: median frame time 201 ms before this feature and 202 ms after (6 interleaved runs each; frames per second 4.7 to 5.2 before, 4.3 to 5.5 after, with the same spread). In the same scene, medians of 3 runs: dashed about 5.8, arrows 5.0, curved with automatic segments 4.5, curved with 19 segments 4.2. A scene limited by vertex work instead of pixels may pay more for curves.
+- Not included yet: hovering, focusing and click events on links, and arrow shapes or colours.
 
 ## Labels
 
@@ -339,7 +369,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in the benchmark harness and is not yet explained.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: cluster labels, clusters, link arrows and curves, node shapes and images, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
+- Not implemented yet: cluster labels, clusters, link hover and click events, node shapes and images, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
 
 ## Contributing
 

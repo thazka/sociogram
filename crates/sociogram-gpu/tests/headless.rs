@@ -20,6 +20,7 @@ fn green_link() -> LinkInstance {
         dst: 2,
         color: [0.0, 1.0, 0.0, 1.0],
         width: 4.0,
+        style: 0,
     }
 }
 

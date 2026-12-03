@@ -14,8 +14,12 @@ export type { CameraChange, CameraMoveOptions, FitViewOptions, ZoomToNodeOptions
 export type { ScreenshotOptions } from "./screenshot.js";
 export type { LabelAnnotation, LabelOptions } from "./labels.js";
 export type { Color } from "./color.js";
+export type { LinkOptions, ResolvedLinkOptions } from "./link-options.js";
 export type {
+  LinkArrowSpec,
   LinkColorSpec,
+  LinkStyle,
+  LinkStyleSpec,
   LinkColorStrategy,
   LinkWidthSpec,
   LinkWidthStrategy,

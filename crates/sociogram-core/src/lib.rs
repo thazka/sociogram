@@ -4,6 +4,7 @@ pub mod graph;
 pub mod grid_layout;
 pub mod labels;
 pub mod layout;
+pub mod links;
 pub mod pick;
 pub mod rng;
 pub mod selection;

@@ -629,6 +629,97 @@ try {
   })()`);
   check("bad colour and size input throws RangeError and changes nothing", badStyle.out.every((o) => o === "ok") && badStyle.same, JSON.stringify(badStyle.out));
 
+  // ---- link styles: dashes, arrows, curves (and clicking them), gradient, global look
+  await page.evaluate(`(async () => {
+    const v = window.__view;
+    v.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([0, 0, 200, 0]), sizes: new Float32Array([1, 1]),
+      colors: new Float32Array([1, 0, 0, 1, 0, 0, 1, 1]), linkWidths: { strategy: "single", default: 4 }, linkColors: { strategy: "single", default: "#00ff00" } });
+    v.fitView({ duration: 0, padding: 0.2 });
+    await new Promise((r) => setTimeout(r, 500));
+    window.__base = await window.__t.shot();
+    window.__t.covered = (s) => {
+      const bg = [s.d[0], s.d[1], s.d[2]];
+      let n = 0;
+      for (let x = 20; x <= 180; x++) if (window.__t.px(s, x, 0).some((c, k) => c !== bg[k])) n++;
+      return n;
+    };
+  })()`);
+  const strokes = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const out = { solid: t.covered(window.__base) };
+    v.setLinkStyles({ default: "dashed" });
+    out.dashed = t.covered(await t.shot());
+    v.setLinkStyles({ values: ["dotted"] });
+    out.dotted = t.covered(await t.shot());
+    v.setLinkStyles(undefined);
+    v.setLinkArrows({ default: true });
+    let s = await t.shot();
+    const bg = [s.d[0], s.d[1], s.d[2]];
+    const off = 4 / t.ratio() / v.getZoom(); // 4 drawing-buffer pixels above the line
+    out.arrowMid = t.px(s, 99, off).some((c, k) => c !== bg[k]);
+    out.arrowEnd = t.px(s, 40, off).some((c, k) => c !== bg[k]);
+    v.setLinkArrows(undefined);
+    out.back = t.same(await t.shot(), window.__base);
+    return out;
+  })()`);
+  check("dashed and dotted links have gaps", strokes.dashed < strokes.solid && strokes.dotted < strokes.solid && strokes.solid > 150, JSON.stringify(strokes));
+  check("an arrow sits in the middle of the link", strokes.arrowMid && !strokes.arrowEnd, JSON.stringify({ mid: strokes.arrowMid, end: strokes.arrowEnd }));
+  check("removing styles and arrows gives back the picture", strokes.back);
+
+  const curved = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    v.setLinkOptions({ curved: true, curveWeight: 1, curveDistance: 0.25 });
+    const s = await t.shot();
+    const bg = [s.d[0], s.d[1], s.d[2]];
+    const drawn = (x, y) => t.px(s, x, y).some((c, k) => c !== bg[k]);
+    window.__sel = null;
+    window.__selOff = v.on("selectionChange", (e) => { window.__sel = { nodes: e.nodes.length, links: e.linkCount }; });
+    const r = document.querySelector("canvas").getBoundingClientRect();
+    const p = v.worldToScreen(100, 25);
+    return { top: drawn(100, 25), chord: drawn(100, 0), options: v.getLinkOptions(), x: r.left + p.x, y: r.top + p.y };
+  })()`);
+  check("a curved link leaves the straight line", curved.top && !curved.chord, JSON.stringify({ top: curved.top, chord: curved.chord }));
+  check("getLinkOptions reports what was set", curved.options.curved === true && curved.options.curveWeight === 1 && curved.options.curveSegments === "auto" && curved.options.dashLength === 8, JSON.stringify(curved.options));
+  await page.mouse.click(curved.x, curved.y);
+  await sleep(300);
+  const clicked = await page.evaluate("window.__sel");
+  check("clicking on the curve selects the link", clicked !== null && clicked.links === 1 && clicked.nodes === 2, JSON.stringify(clicked));
+  await page.evaluate("window.__selOff(); window.__view.clearSelection(); window.__view.setLinkOptions({ curved: false })");
+
+  const look = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const out = {};
+    v.setLinkOptions({ gradient: true });
+    const s = await t.shot();
+    out.left = t.px(s, 25, 0);
+    out.right = t.px(s, 175, 0);
+    v.setLinkOptions({ gradient: false, widthScale: 3 });
+    out.wide = t.lit(await t.shot()) / t.lit(window.__base);
+    v.setLinkOptions({ widthScale: 1, opacity: 0.4 });
+    out.faded = t.px(await t.shot(), 100, 0)[1];
+    v.setLinkOptions({ opacity: 1 });
+    out.back = t.same(await t.shot(), window.__base);
+    let bad = [];
+    for (const f of [() => v.setLinkOptions({ opacity: 2 }), () => v.setLinkOptions({ curveSegments: 1 }), () => v.setLinkOptions({ nope: 1 }),
+      () => v.setLinkStyles({ values: ["solid", "solid"] }), () => v.setLinkArrows({ default: "yes" }),
+      () => v.setData({ nodeCount: 2, edges: [0, 1], linkStyles: { values: [] } })]) {
+      try { f(); bad.push("no error"); } catch (e) { bad.push(e instanceof RangeError ? "ok" : String(e)); }
+    }
+    out.bad = bad;
+    out.same = t.same(await t.shot(), window.__base);
+    v.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([0, 0, 200, 0]), sizes: new Float32Array([1, 1]),
+      linkWidths: { strategy: "single", default: 4 }, linkColors: { strategy: "single", default: "#00ff00" }, linkStyles: { default: "dashed" } });
+    v.fitView({ duration: 0, padding: 0.2 });
+    await new Promise((r) => setTimeout(r, 300));
+    out.carried = t.covered(await t.shot());
+    return out;
+  })()`);
+  check("a gradient runs from the source colour to the target colour", look.left[0] > 180 && look.left[2] < 90 && look.right[2] > 180 && look.right[0] < 90, JSON.stringify([look.left, look.right]));
+  check("width scale and opacity change the links", look.wide > 1.5 && look.faded < 200, JSON.stringify({ wide: look.wide, faded: look.faded }));
+  check("restoring the look gives back the picture", look.back);
+  check("bad link input throws RangeError and changes nothing", look.bad.every((o) => o === "ok") && look.same, JSON.stringify(look.bad));
+  check("link styles come with the data", look.carried > 40 && look.carried < 140, String(look.carried));
+
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);
   check("invalid data throws a clear error", /invalid graph/i.test(bad), bad);

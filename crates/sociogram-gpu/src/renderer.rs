@@ -1,6 +1,12 @@
 use crate::instances::{LinkInstance, NodeInstance};
+use sociogram_core::links::{LinkLook, ARROW_BIT};
 use sociogram_core::Camera;
 use wgpu::util::DeviceExt;
+
+mod bindings;
+use bindings::{
+    flag_buffer, look_words, node_buffer, selection_bind, vertex_bgl_entry, vertex_entry,
+};
 
 /// Alpha multiplier for nodes outside the selection while a selection is active.
 pub const DIM_NODE_ALPHA: f32 = 0.25;
@@ -14,12 +20,22 @@ pub const DIM_LINK_ALPHA: f32 = 0.1;
 pub struct Renderer {
     node_pipeline: wgpu::RenderPipeline,
     link_pipeline: wgpu::RenderPipeline,
+    /// For links without any style, see `plain_links`.
+    plain_link_pipeline: wgpu::RenderPipeline,
     camera_buffer: wgpu::Buffer,
     camera_bind: wgpu::BindGroup,
     positions_layout: wgpu::BindGroupLayout,
     positions_bind: Option<wgpu::BindGroup>,
     nodes: Option<(wgpu::Buffer, u32)>,
     links: Option<(wgpu::Buffer, u32)>,
+    /// Whether any link wants an arrow (arrows cost three more vertices per link).
+    has_arrows: bool,
+    /// Whether any link has a stroke pattern or an arrow.
+    has_styles: bool,
+    look: LinkLook,
+    look_buffer: wgpu::Buffer,
+    /// The node instances, also read by the link shader for gradients.
+    node_data: wgpu::Buffer,
     /// Screen-length range (pixels) over which links fade out; `[0, 0]` = off.
     link_fade: [f32; 2],
     /// Size of one logical pixel in drawing-buffer pixels: 1 on screen, more
@@ -34,70 +50,6 @@ pub struct Renderer {
     dim_alpha: [f32; 2],
     /// True while a selection is active (dimming applies).
     dim_active: bool,
-}
-
-fn vertex_bgl_entry(ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding: 0,
-        visibility: wgpu::ShaderStages::VERTEX,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
-}
-
-fn vertex_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
-    wgpu::BindGroupLayoutEntry {
-        binding,
-        visibility: wgpu::ShaderStages::VERTEX,
-        ty: wgpu::BindingType::Buffer {
-            ty,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    }
-}
-
-fn flag_buffer(device: &wgpu::Device, flags: &[u32]) -> wgpu::Buffer {
-    // Zero-sized buffers cannot be bound, so pad empty data to one word.
-    let one = [0u32];
-    let data: &[u32] = if flags.is_empty() { &one } else { flags };
-    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("sociogram selection flags"),
-        contents: bytemuck::cast_slice(data),
-        usage: wgpu::BufferUsages::STORAGE,
-    })
-}
-
-fn selection_bind(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    node_flags: &wgpu::Buffer,
-    link_flags: &wgpu::Buffer,
-    dim: &wgpu::Buffer,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("sociogram selection bind"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: node_flags.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: link_flags.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: dim.as_entire_binding(),
-            },
-        ],
-    })
 }
 
 impl Renderer {
@@ -123,6 +75,8 @@ impl Renderer {
                 vertex_entry(0, wgpu::BufferBindingType::Storage { read_only: true }),
                 vertex_entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
                 vertex_entry(2, wgpu::BufferBindingType::Uniform),
+                vertex_entry(3, wgpu::BufferBindingType::Uniform),
+                vertex_entry(4, wgpu::BufferBindingType::Storage { read_only: true }),
             ],
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -136,8 +90,9 @@ impl Renderer {
         });
 
         let node_attrs = wgpu::vertex_attr_array![0 => Float32, 1 => Float32x4];
-        let link_attrs =
-            wgpu::vertex_attr_array![0 => Uint32, 1 => Uint32, 2 => Float32x4, 3 => Float32];
+        let link_attrs = wgpu::vertex_attr_array![
+            0 => Uint32, 1 => Uint32, 2 => Float32x4, 3 => Float32, 4 => Uint32
+        ];
         let make = |vs: &str, fs: &str, stride: usize, attrs: &[wgpu::VertexAttribute]| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(vs),
@@ -182,6 +137,13 @@ impl Renderer {
             &link_attrs,
         );
 
+        let plain_link_pipeline = make(
+            "vs_link_plain",
+            "fs_link_plain",
+            std::mem::size_of::<LinkInstance>(),
+            &link_attrs,
+        );
+
         let camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("sociogram camera"),
             size: 32,
@@ -204,23 +166,38 @@ impl Renderer {
             contents: bytemuck::cast_slice(&[0.0f32, DIM_NODE_ALPHA, DIM_LINK_ALPHA, 0.0]),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
+        let look = LinkLook::default();
+        let look_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("sociogram link look"),
+            contents: bytemuck::cast_slice(&look_words(&look, 1)),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+        });
+        let node_data = node_buffer(device, &[]);
         let selection_bind = selection_bind(
             device,
             &selection_layout,
             &node_flags,
             &link_flags,
             &dim_buffer,
+            &look_buffer,
+            &node_data,
         );
 
         Renderer {
             node_pipeline,
             link_pipeline,
+            plain_link_pipeline,
             camera_buffer,
             camera_bind,
             positions_layout,
             positions_bind: None,
             nodes: None,
             links: None,
+            has_arrows: false,
+            has_styles: false,
+            look,
+            look_buffer,
+            node_data,
             link_fade: [0.0, 0.0],
             pixel_scale: 1.0,
             selection_layout,
@@ -241,7 +218,31 @@ impl Renderer {
         uniform[6] = self.link_fade[0];
         uniform[7] = self.link_fade[1];
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&uniform));
+        let look = look_words(&self.look, self.link_segments());
+        queue.write_buffer(&self.look_buffer, 0, bytemuck::cast_slice(&look));
         self.write_dim(queue);
+    }
+
+    /// The look shared by all links (the caller validates it). Takes effect with
+    /// the next `set_camera`.
+    pub fn set_link_look(&mut self, look: LinkLook) {
+        self.look = look;
+    }
+
+    /// Nothing about the links needs the styled shader.
+    fn plain_links(&self) -> bool {
+        let look = &self.look;
+        !self.has_styles
+            && !look.curved
+            && !look.gradient
+            && !look.scale_with_zoom
+            && look.opacity == 1.0
+            && look.width_scale == 1.0
+    }
+
+    fn link_segments(&self) -> u32 {
+        self.look
+            .segments(self.links.as_ref().map_or(0, |(_, n)| *n as usize))
     }
 
     fn write_dim(&self, queue: &wgpu::Queue) {
@@ -261,6 +262,8 @@ impl Renderer {
             &self.node_flags,
             &self.link_flags,
             &self.dim_buffer,
+            &self.look_buffer,
+            &self.node_data,
         );
     }
 
@@ -355,10 +358,14 @@ impl Renderer {
     }
 
     pub fn set_nodes(&mut self, device: &wgpu::Device, nodes: &[NodeInstance]) {
-        self.nodes = Self::upload(device, bytemuck::cast_slice(nodes), nodes.len());
+        self.node_data = node_buffer(device, bytemuck::cast_slice(nodes));
+        self.nodes = (!nodes.is_empty()).then(|| (self.node_data.clone(), nodes.len() as u32));
+        self.rebuild_selection_bind(device);
     }
 
     pub fn set_links(&mut self, device: &wgpu::Device, links: &[LinkInstance]) {
+        self.has_arrows = links.iter().any(|l| l.style & ARROW_BIT != 0);
+        self.has_styles = links.iter().any(|l| l.style != 0);
         self.links = Self::upload(device, bytemuck::cast_slice(links), links.len());
     }
 
@@ -405,9 +412,14 @@ impl Renderer {
         pass.set_bind_group(1, positions, &[]);
         pass.set_bind_group(2, &self.selection_bind, &[]);
         if let Some((buffer, count)) = &self.links {
-            pass.set_pipeline(&self.link_pipeline);
+            let vertices = 6 * self.link_segments() + if self.has_arrows { 3 } else { 0 };
+            pass.set_pipeline(if self.plain_links() {
+                &self.plain_link_pipeline
+            } else {
+                &self.link_pipeline
+            });
             pass.set_vertex_buffer(0, buffer.slice(..));
-            pass.draw(0..6, 0..*count);
+            pass.draw(0..vertices, 0..*count);
         }
         if let Some((buffer, count)) = &self.nodes {
             pass.set_pipeline(&self.node_pipeline);

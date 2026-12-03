@@ -21,6 +21,9 @@ pub struct LinkInstance {
     pub dst: u32,
     pub color: [f32; 4],
     pub width: f32,
+    /// Stroke pattern in the low two bits, `ARROW_BIT` for an arrow; see
+    /// `sociogram_core::links`.
+    pub style: u32,
 }
 
 /// One instance per node from its size and colour (equal lengths).
@@ -32,9 +35,15 @@ pub fn node_instances(sizes: &[f32], colors: &[[f32; 4]]) -> Vec<NodeInstance> {
         .collect()
 }
 
-/// One instance per edge that is not a self-loop, in edge order. `colors` and
-/// `widths` hold one entry per edge of the graph (self-loops included).
-pub fn link_instances(graph: &Graph, colors: &[[f32; 4]], widths: &[f32]) -> Vec<LinkInstance> {
+/// One instance per edge that is not a self-loop, in edge order. `colors`,
+/// `widths` and `styles` hold one entry per edge of the graph (self-loops
+/// included).
+pub fn link_instances(
+    graph: &Graph,
+    colors: &[[f32; 4]],
+    widths: &[f32],
+    styles: &[u32],
+) -> Vec<LinkInstance> {
     graph
         .edges()
         .iter()
@@ -45,6 +54,7 @@ pub fn link_instances(graph: &Graph, colors: &[[f32; 4]], widths: &[f32]) -> Vec
             dst,
             color: colors[i],
             width: widths[i],
+            style: styles[i],
         })
         .collect()
 }
@@ -57,7 +67,12 @@ pub fn instances_from_graph(
     let edges = graph.edge_count();
     (
         node_instances(graph.sizes(), graph.colors()),
-        link_instances(graph, &vec![link_color; edges], &vec![link_width; edges]),
+        link_instances(
+            graph,
+            &vec![link_color; edges],
+            &vec![link_width; edges],
+            &vec![0; edges],
+        ),
     )
 }
 
@@ -88,8 +103,8 @@ mod tests {
     fn instance_layouts_have_no_hidden_padding() {
         // vertex_attr_array! packs attributes back to back: 4 + 16.
         assert_eq!(std::mem::size_of::<NodeInstance>(), 20);
-        // 4 + 4 + 16 + 4.
-        assert_eq!(std::mem::size_of::<LinkInstance>(), 28);
+        // 4 + 4 + 16 + 4 + 4.
+        assert_eq!(std::mem::size_of::<LinkInstance>(), 32);
     }
 
     #[test]

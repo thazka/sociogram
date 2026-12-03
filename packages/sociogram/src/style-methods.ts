@@ -3,8 +3,10 @@
 // turns what the host gives into the numbers it takes.
 
 import { LabelMethods } from "./label-methods.js";
-import { planLinkColors, planLinkWidths, planNodeColors, planNodeSizes } from "./style-spec.js";
-import type { LinkColorSpec, LinkWidthSpec, NodeColorSpec, NodeSizeSpec, StyleSpecs } from "./style-spec.js";
+import { linkOptionsFromArray, linkOptionsToArray, mergeLinkOptions } from "./link-options.js";
+import type { LinkOptions, ResolvedLinkOptions } from "./link-options.js";
+import { planLinkArrows, planLinkColors, planLinkStyles, planLinkWidths, planNodeColors, planNodeSizes } from "./style-spec.js";
+import type { LinkArrowSpec, LinkColorSpec, LinkStyleSpec, LinkWidthSpec, NodeColorSpec, NodeSizeSpec, StyleSpecs } from "./style-spec.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
 export abstract class StyleMethods extends LabelMethods {
@@ -44,6 +46,28 @@ export abstract class StyleMethods extends LabelMethods {
     engine.style_link_widths(c.mode, c.values, c.min, c.max, c.default);
   }
 
+  /** Solid, dashed or dotted per link; `undefined` makes every link solid. */
+  setLinkStyles(spec: LinkStyleSpec | undefined): void {
+    const engine = this.cameraEngine();
+    engine.set_link_patterns(spec === undefined ? new Uint8Array(0) : planLinkStyles(spec, { count: engine.edge_count(), hasLinks: true }));
+  }
+
+  /** Arrows pointing at the target, per link; `undefined` removes them all. */
+  setLinkArrows(spec: LinkArrowSpec | undefined): void {
+    const engine = this.cameraEngine();
+    engine.set_link_arrows(spec === undefined ? new Uint8Array(0) : planLinkArrows(spec, { count: engine.edge_count(), hasLinks: true }));
+  }
+
+  /** Change some of the look shared by all links. Throws `RangeError`, changing nothing, on bad input. */
+  setLinkOptions(options: LinkOptions): void {
+    const engine = this.cameraEngine();
+    engine.set_link_look(linkOptionsToArray(mergeLinkOptions(linkOptionsFromArray(engine.link_look()), options)));
+  }
+
+  getLinkOptions(): ResolvedLinkOptions {
+    return linkOptionsFromArray(this.cameraEngine().link_look());
+  }
+
   /**
    * Check the styles that come with new data before it is set, and return what
    * applies them afterwards. `nodeCount` and `linkCount` are those of the new data.
@@ -55,7 +79,11 @@ export abstract class StyleMethods extends LabelMethods {
     const sizes = specs.nodeSizes === undefined ? undefined : planNodeSizes(specs.nodeSizes, nodes);
     const linkColors = specs.linkColors === undefined ? undefined : planLinkColors(specs.linkColors, links);
     const widths = specs.linkWidths === undefined ? undefined : planLinkWidths(specs.linkWidths, links);
+    const strokes = specs.linkStyles === undefined ? undefined : planLinkStyles(specs.linkStyles, links);
+    const arrows = specs.linkArrows === undefined ? undefined : planLinkArrows(specs.linkArrows, links);
     return (engine) => {
+      if (strokes) engine.set_link_patterns(strokes);
+      if (arrows) engine.set_link_arrows(arrows);
       if (colors) engine.style_node_colors(colors.mode, colors.values, colors.direct, colors.palette, colors.unknown, colors.default);
       if (sizes) engine.style_node_sizes(sizes.mode, sizes.values, sizes.min, sizes.max, sizes.default);
       if (linkColors) {

@@ -3,10 +3,34 @@
 
 use super::interaction::invalid;
 use super::{Scene, SceneError};
-use sociogram_core::links::{nearest_curved_link, Curve, LinkLook, PATTERN_DOTTED};
-use sociogram_core::nearest_edge;
+use sociogram_core::link_index::LinkIndex;
+use sociogram_core::links::{nearest_link, Curve, LinkLook, Slack, PATTERN_DOTTED};
+
+/// Below this many links a scan is quick enough and no grid is built.
+const INDEX_MIN_LINKS: usize = 5_000;
+
+/// What the search for the link under the pointer remembers between searches.
+#[derive(Default)]
+pub(super) struct PickState {
+    /// The host found scanning too slow and asked for grids.
+    use_index: bool,
+    /// The positions the last search used.
+    searched_version: u64,
+    /// A grid over the links, and the positions it was built from.
+    index: Option<(u64, LinkIndex)>,
+}
 
 impl Scene {
+    /// Let searches for the link under the pointer use grids. Building them
+    /// costs about as much as ten scans, so the host switches this on only
+    /// when it has seen that scanning is slow on this machine.
+    pub fn set_link_index(&mut self, enabled: bool) {
+        self.pick_state.use_index = enabled;
+        if !enabled {
+            self.pick_state.index = None;
+        }
+    }
+
     pub fn link_look(&self) -> LinkLook {
         self.link_look
     }
@@ -59,17 +83,49 @@ impl Scene {
 
     /// The link (index into the edges) near a world position, following the
     /// curve when links are curved.
-    pub(super) fn link_near(&self, world: [f32; 2], radius: f32) -> Option<usize> {
+    ///
+    /// Scans every link, unless the host asked for grids (see
+    /// [`Scene::set_link_index`]). With grids, the first search after the
+    /// positions changed still scans; a search on positions that did not change
+    /// since the last one builds the grids, and it and every later one look only
+    /// at the links near the pointer. While the layout moves the nodes the grids
+    /// would be rebuilt every time, so scanning is the cheaper way then.
+    pub(super) fn link_near(&mut self, world: [f32; 2], radius: f32) -> Option<usize> {
         let edges = self.graph.as_ref()?.edges();
         let look = self.link_look;
-        if !look.curved {
-            return nearest_edge(&self.snapshot, edges, world, radius);
-        }
-        let curve = Curve {
+        let curve = look.curved.then(|| Curve {
             distance: look.curve_distance,
             weight: look.curve_weight,
             segments: look.segments(self.link_count),
+        });
+        // A wide link is found from further away, measured from its edge.
+        let zoom = self.camera.zoom;
+        let grown = if look.scale_with_zoom {
+            zoom.sqrt()
+        } else {
+            1.0
         };
-        nearest_curved_link(&self.snapshot, edges, world, radius, curve)
+        let slack = Slack {
+            widths: self.style.link_widths(),
+            world_per_width: 0.5 * look.width_scale * grown / zoom,
+            max_width: self.style.max_link_width(),
+        };
+        let state = &mut self.pick_state;
+        let unchanged = state.searched_version == self.snapshot_version;
+        state.searched_version = self.snapshot_version;
+        if state.use_index && unchanged && edges.len() >= INDEX_MIN_LINKS {
+            let usable = matches!(
+                &state.index,
+                Some((version, index)) if *version == self.snapshot_version && index.is_for(curve)
+            );
+            if !usable {
+                state.index = LinkIndex::build(&self.snapshot, edges, curve)
+                    .map(|index| (self.snapshot_version, index));
+            }
+            if let Some((_, index)) = &state.index {
+                return index.nearest(&self.snapshot, edges, world, radius, Some(slack));
+            }
+        }
+        nearest_link(&self.snapshot, edges, world, radius, Some(slack), curve)
     }
 }

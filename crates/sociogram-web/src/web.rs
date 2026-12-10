@@ -14,6 +14,7 @@ use web_sys::HtmlCanvasElement;
 mod camera;
 mod capture;
 mod labels;
+mod link_hover;
 mod links;
 mod node_look;
 mod simulation;

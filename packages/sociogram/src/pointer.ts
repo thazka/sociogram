@@ -31,6 +31,8 @@ export interface PointerInput {
 export interface PointerEngine {
   /** Node index under the position, or -1. */
   pick(x: number, y: number): number;
+  /** Link index under the position, or -1. */
+  pickLink(x: number, y: number): number;
   /** Start dragging the node under the position: its index, or -1. */
   beginDrag(x: number, y: number): number;
   dragTo(x: number, y: number): void;
@@ -57,6 +59,8 @@ export interface PointerHooks {
   drag(index: number, x: number, y: number): void;
   dragEnd(index: number, x: number, y: number): void;
   click(index: number): void;
+  /** A click on a link that is not on a node. Coordinates are CSS pixels. */
+  linkClick(index: number, clientX: number, clientY: number): void;
   selectionChanged(): void;
 }
 
@@ -64,6 +68,8 @@ export interface PointerConfig {
   dragNodes: boolean;
   tool: SelectionTool;
   clickSelection: ClickSelection;
+  /** Someone listens to link clicks, so finding the link is worth it. */
+  linkClicks: boolean;
 }
 
 export interface PointerDeps {
@@ -218,6 +224,10 @@ export class PointerMachine {
     const { engine, hooks, config } = this.#d;
     const hit = engine.pick(e.x, e.y);
     if (hit >= 0) hooks.click(hit);
+    else if (config().linkClicks) {
+      const link = engine.pickLink(e.x, e.y);
+      if (link >= 0) hooks.linkClick(link, e.clientX, e.clientY);
+    }
     const mode = config().clickSelection;
     if (mode === "none") return;
     const op = opOf(e);

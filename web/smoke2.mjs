@@ -644,6 +644,7 @@ try {
   // ---- link styles: dashes, arrows, curves (and clicking them), gradient, global look
   await page.evaluate(`(async () => {
     const v = window.__view;
+    v.setLinkOptions({ hover: false }); // the mouse may be resting over the link
     v.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([0, 0, 200, 0]), sizes: new Float32Array([1, 1]),
       colors: new Float32Array([1, 0, 0, 1, 0, 0, 1, 1]), linkWidths: { strategy: "single", default: 4 }, linkColors: { strategy: "single", default: "#00ff00" } });
     v.fitView({ duration: 0, padding: 0.2 });
@@ -848,6 +849,122 @@ try {
   })()`);
   check("a picture from the same origin or with CORS is drawn", eq(cors.same, [0, 255, 0]) && eq(cors.allowed, [0, 255, 0]), JSON.stringify([cors.same, cors.allowed]));
   check("a picture from another origin without CORS is refused, the node stays", eq(cors.refused, [255, 0, 0]) && cors.failed.length === 1, JSON.stringify([cors.refused, cors.failed.length]));
+
+  // ---- links: hover, focus, click, right click, touch
+  await page.evaluate(`(async () => {
+    const v = window.__view;
+    v.setSelectionTool("none");
+    v.setLinkOptions({ curved: false, hover: true, hoverColor: null, hoverCursor: "auto" });
+    v.setData({ nodeCount: 4, edges: [0, 1, 2, 3], positions: new Float32Array([-60, 0, 60, 0, -60, -50, 60, -50]), sizes: new Float32Array(4).fill(3),
+      linkWidths: { strategy: "single", default: 4 }, linkColors: { strategy: "single", default: "#00ff00" } });
+    v.fitView({ duration: 0 });
+    v.setZoom(1, { duration: 0 });
+    window.__ev = [];
+    for (const name of ["linkHover", "linkClick", "linkContextMenu", "nodeHover", "nodeClick"]) v.on(name, (e) => window.__ev.push([name, e]));
+    window.__menu = [];
+    document.addEventListener("contextmenu", (e) => window.__menu.push(e.defaultPrevented));
+    window.__client = (wx, wy) => { const p = v.worldToScreen(wx, wy); const r = document.querySelector("canvas").getBoundingClientRect(); return { x: r.left + p.x, y: r.top + p.y }; };
+  })()`);
+  await page.mouse.move(3, 3); // away from every link
+  await sleep(500);
+  await page.evaluate(`(async () => { window.__base = await window.__t.shot(); })()`);
+  const at = (wx, wy) => page.evaluate(`window.__client(${wx}, ${wy})`);
+  const events = async (name) => page.evaluate(`window.__ev.filter((e) => e[0] === ${JSON.stringify(name)}).map((e) => e[1])`);
+  const reset = () => page.evaluate("window.__ev.length = 0; window.__menu.length = 0");
+  const rest = async (wx, wy) => { const p = await at(wx, wy); await page.mouse.move(p.x - 40, p.y - 40); await page.mouse.move(p.x, p.y, { steps: 4 }); await sleep(350); return p; };
+
+  await reset();
+  await rest(0, 0);
+  const hovered = await page.evaluate(`(async () => { const t = window.__t; const s = await t.shot(); const bg = [s.d[0], s.d[1], s.d[2]].join();
+    const above = (px) => t.px(s, 0, px / (t.ratio() * window.__view.getZoom())).join() !== bg; return { near: above(4), far: above(14) }; })()`);
+  check("a link under a resting mouse is reported and highlighted", eq(await events("linkHover"), [0]) && hovered.near && !hovered.far, JSON.stringify([await events("linkHover"), hovered]));
+  await reset();
+  const away = await at(0, -25);
+  await page.mouse.move(away.x, away.y, { steps: 4 });
+  await sleep(350);
+  const gone = await page.evaluate(`window.__t.shot().then((s) => window.__t.same(s, window.__base))`);
+  check("moving off the link reports null and removes the highlight", eq(await events("linkHover"), [null]) && gone, JSON.stringify(await events("linkHover")));
+
+  await reset();
+  await rest(0, -50);
+  check("the right link is found when there are several", eq(await events("linkHover"), [1]), JSON.stringify(await events("linkHover")));
+
+  await reset();
+  const click = await at(0, 0);
+  await page.mouse.click(click.x, click.y);
+  await sleep(200);
+  const clicks = await events("linkClick");
+  check("clicking a link reports it with its nodes and the pointer position", clicks.length === 1 && clicks[0].index === 0 && clicks[0].source === 0 && clicks[0].target === 1 && Math.abs(clicks[0].clientX - click.x) < 1 && Math.abs(clicks[0].clientY - click.y) < 1, JSON.stringify(clicks));
+
+  await reset();
+  await page.mouse.click(click.x, click.y, { button: "right" });
+  await sleep(200);
+  const menus = await events("linkContextMenu");
+  check("a right click on a link reports it and keeps the browser menu away", menus.length === 1 && menus[0].index === 0 && eq(await page.evaluate("window.__menu"), [true]), JSON.stringify([menus, await page.evaluate("window.__menu")]));
+
+  await rest(0, -50); // link 1 is hovered; the node at the end of link 0 must clear it, not hand the hover to link 0
+  await reset();
+  const nodeSpot = await at(-60, 0);
+  await page.mouse.move(nodeSpot.x - 30, nodeSpot.y);
+  await page.mouse.move(nodeSpot.x, nodeSpot.y, { steps: 4 });
+  await sleep(350);
+  await page.mouse.click(nodeSpot.x, nodeSpot.y);
+  await sleep(200);
+  await page.mouse.click(nodeSpot.x, nodeSpot.y, { button: "right" });
+  await sleep(200);
+  check("a node wins over the link it sits on (hover, click and right click)", eq(await events("linkHover"), [null]) && (await events("linkClick")).length === 0 && (await events("linkContextMenu")).length === 0 && (await events("nodeClick")).length >= 1, JSON.stringify(await page.evaluate("window.__ev")));
+
+  await reset();
+  const tap = await at(0, 0);
+  await page.touchscreen.tap(tap.x, tap.y);
+  await sleep(300);
+  const taps = await events("linkClick");
+  check("a tap on a touch screen reports a link click", taps.length === 1 && taps[0].index === 0, JSON.stringify(taps));
+
+  await page.evaluate("window.__view.clearSelection()");
+  await page.mouse.move(3, 3);
+  await sleep(400);
+  const focus = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const out = {};
+    // 4 drawing-buffer pixels above link 1 (at y = -50): outside its 4 px width, inside the focused width.
+    const wider = async () => { const s = await t.shot(); const bg = [s.d[0], s.d[1], s.d[2]].join(); return t.px(s, 0, -50 + 4 / (t.ratio() * v.getZoom())).join() !== bg; };
+    v.setFocusedLink(1);
+    out.focused = [v.getFocusedLink(), await wider()];
+    v.setFocusedLink(null);
+    out.cleared = [v.getFocusedLink(), t.same(await t.shot(), window.__base)];
+    out.bad = [];
+    for (const f of [() => v.setFocusedLink(2), () => v.setFocusedLink(-1), () => v.setFocusedLink(0.5), () => v.setLinkOptions({ hoverWidthIncrease: -1 }), () => v.setLinkOptions({ hoverColor: "nope(1)" }), () => v.setLinkOptions({ hover: 1 })]) {
+      try { f(); out.bad.push("no error"); } catch (e) { out.bad.push(e instanceof RangeError ? "ok" : String(e)); }
+    }
+    v.setFocusedLink(0);
+    v.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([-60, 0, 60, 0]) });
+    out.afterData = v.getFocusedLink();
+    return out;
+  })()`);
+  check("a focused link is drawn wider and focus can be cleared", focus.focused[0] === 1 && focus.focused[1] === true, JSON.stringify(focus.focused));
+  check("clearing the focus gives back the picture", focus.cleared[0] === null && focus.cleared[1], JSON.stringify(focus.cleared));
+  check("bad link options and indices throw RangeError", focus.bad.every((o) => o === "ok"), JSON.stringify(focus.bad));
+  check("new data clears the focus", focus.afterData === null, String(focus.afterData));
+
+  // a link hovered while the data is replaced, a cursor, and switching hover off
+  await page.evaluate(`window.__view.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([-60, 0, 60, 0]), linkWidths: { strategy: "single", default: 4 } }); window.__view.fitView({ duration: 0 }); window.__view.setZoom(1, { duration: 0 }); window.__view.setLinkOptions({ hoverCursor: "crosshair" })`);
+  await sleep(300);
+  await reset();
+  await rest(0, 0);
+  const cursorOn = await page.evaluate("document.querySelector('canvas').style.cursor");
+  const dropped = await page.evaluate(`(() => { window.__view.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([-60, 0, 60, 0]) }); return document.querySelector("canvas").style.cursor; })()`);
+  await sleep(300);
+  const hoverEvents = await events("linkHover");
+  // New data clears the hover at once; the pointer is still there, so the new link is found again.
+  check("hovering a link can change the cursor, and replacing the data clears it", cursorOn === "crosshair" && dropped === "" && eq(hoverEvents, [0, null, 0]), JSON.stringify([cursorOn, dropped, hoverEvents]));
+  await page.evaluate(`window.__view.setLinkOptions({ hover: false, hoverCursor: "auto" })`);
+  await reset();
+  await page.evaluate("window.__view.fitView({ duration: 0 }); window.__view.setZoom(1, { duration: 0 })");
+  await sleep(300);
+  await rest(0, 0);
+  check("with hover switched off no link is reported", (await events("linkHover")).length === 0, JSON.stringify(await events("linkHover")));
+  await page.evaluate(`window.__view.setLinkOptions({ hover: true })`);
 
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);

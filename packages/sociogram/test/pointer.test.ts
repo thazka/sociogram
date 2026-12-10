@@ -15,6 +15,7 @@ const at = (x: number, y: number, extra: Partial<PointerInput> = {}): PointerInp
 function setup(config: Partial<PointerConfig> = {}) {
   const engine = {
     pick: vi.fn(() => -1),
+    pickLink: vi.fn(() => -1),
     beginDrag: vi.fn(() => -1),
     dragTo: vi.fn(),
     endDrag: vi.fn(),
@@ -27,8 +28,8 @@ function setup(config: Partial<PointerConfig> = {}) {
     toWorld: vi.fn((x: number, y: number) => [x / 10, y / 10] as const),
   } satisfies PointerEngine;
   const overlay = { rectangle: vi.fn(), polygon: vi.fn(), hide: vi.fn() };
-  const hooks = { dragStart: vi.fn(), drag: vi.fn(), dragEnd: vi.fn(), click: vi.fn(), selectionChanged: vi.fn() };
-  const cfg: PointerConfig = { dragNodes: true, tool: "none", clickSelection: "node", ...config };
+  const hooks = { dragStart: vi.fn(), drag: vi.fn(), dragEnd: vi.fn(), click: vi.fn(), linkClick: vi.fn(), selectionChanged: vi.fn() };
+  const cfg: PointerConfig = { dragNodes: true, tool: "none", clickSelection: "node", linkClicks: false, ...config };
   const machine = new PointerMachine({ engine, overlay, hooks, config: () => cfg, scale: () => 2 });
   return { engine, overlay, hooks, machine, cfg };
 }
@@ -200,5 +201,57 @@ describe("PointerMachine", () => {
     machine.move(at(30, 30));
     expect(engine.beginDrag).toHaveBeenCalledTimes(1);
     expect(engine.beginDrag).toHaveBeenCalledWith(2, 2); // the first press, in canvas pixels
+  });
+
+  describe("clicks on links", () => {
+    it("reports a click on a link that is not on a node, with the pointer position", () => {
+      const { engine, hooks, machine } = setup({ linkClicks: true });
+      engine.pickLink.mockReturnValue(5);
+      machine.down(at(10, 20));
+      machine.up(at(10, 20));
+      expect(hooks.linkClick).toHaveBeenCalledWith(5, 10, 20);
+      expect(hooks.click).not.toHaveBeenCalled();
+    });
+
+    it("prefers a node and does not even look for a link then", () => {
+      const { engine, hooks, machine } = setup({ linkClicks: true });
+      engine.pick.mockReturnValue(3);
+      engine.pickLink.mockReturnValue(5);
+      machine.down(at(10, 20));
+      machine.up(at(10, 20));
+      expect(hooks.click).toHaveBeenCalledWith(3);
+      expect(engine.pickLink).not.toHaveBeenCalled();
+      expect(hooks.linkClick).not.toHaveBeenCalled();
+    });
+
+    it("does not look for a link when nobody listens", () => {
+      const { engine, hooks, machine } = setup({ linkClicks: false });
+      engine.pickLink.mockReturnValue(5);
+      machine.down(at(10, 20));
+      machine.up(at(10, 20));
+      expect(engine.pickLink).not.toHaveBeenCalled();
+      expect(hooks.linkClick).not.toHaveBeenCalled();
+    });
+
+    it("ignores empty space and drags", () => {
+      const { engine, hooks, machine } = setup({ linkClicks: true });
+      machine.down(at(10, 20));
+      machine.up(at(10, 20));
+      expect(hooks.linkClick).not.toHaveBeenCalled();
+      engine.pickLink.mockReturnValue(5);
+      machine.down(at(10, 20));
+      machine.move(at(60, 80));
+      machine.up(at(60, 80));
+      expect(hooks.linkClick).not.toHaveBeenCalled();
+    });
+
+    it("still selects the link as before", () => {
+      const { engine, hooks, machine } = setup({ linkClicks: true });
+      engine.pickLink.mockReturnValue(5);
+      engine.selectAt.mockReturnValue("link");
+      machine.down(at(10, 20));
+      machine.up(at(10, 20));
+      expect(hooks.selectionChanged).toHaveBeenCalled();
+    });
   });
 });

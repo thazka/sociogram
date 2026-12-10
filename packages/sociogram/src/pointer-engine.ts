@@ -9,6 +9,7 @@ const HITS = ["none", "node", "link"] as const;
 export function adaptEngine(engine: Sociogram): PointerEngine {
   return {
     pick: (x, y) => engine.pick(x, y),
+    pickLink: (x, y) => engine.pick_link(x, y),
     beginDrag: (x, y) => engine.begin_drag(x, y),
     dragTo: (x, y) => engine.drag_to(x, y),
     endDrag: () => engine.end_drag(),

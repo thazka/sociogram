@@ -10,6 +10,9 @@ pub const PATTERN_DASHED: u8 = 1;
 pub const PATTERN_DOTTED: u8 = 2;
 /// Bit of a link's style word that asks for an arrow (the low two bits hold the pattern).
 pub const ARROW_BIT: u32 = 4;
+/// Bit of a link's style word for a link that is never dimmed by a selection
+/// (a hovered or focused link drawn again on top).
+pub const NO_DIM_BIT: u32 = 8;
 
 pub const MIN_CURVE_SEGMENTS: u32 = 2;
 pub const MAX_CURVE_SEGMENTS: u32 = 64;
@@ -147,8 +150,99 @@ fn distance2_to_segment(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     d[0] * d[0] + d[1] * d[1]
 }
 
-/// Index (into `edges`) of the curved link closest to `p` within `max_dist`.
-/// Self-loops are not drawn and never found.
+/// How much wider than a hairline each link is when picking.
+#[derive(Debug, Clone, Copy)]
+pub struct Slack<'a> {
+    /// The width of every link as the host gave it (one per edge).
+    pub widths: &'a [f32],
+    /// World units of half the drawn link for each unit of `widths`: half of
+    /// the width scale, and the zoom the widths are drawn at.
+    pub world_per_width: f32,
+    /// The largest of `widths`, so a search can bound how far to look.
+    pub max_width: f32,
+}
+
+/// How far `p` is from the edge of the drawn link `k`, or `None` when the link
+/// cannot be found: a self-loop, a missing position, or one whose box is further
+/// than `max_gap` plus its half width. Shared by the scan and the index, so both
+/// give the same answer.
+pub(crate) fn link_gap(
+    positions: &[[f32; 2]],
+    edges: &[[u32; 2]],
+    k: usize,
+    p: [f32; 2],
+    max_gap: f32,
+    slack: Option<Slack<'_>>,
+    curve: Option<Curve>,
+) -> Option<f32> {
+    let &[s, t] = edges.get(k)?;
+    if s == t {
+        return None;
+    }
+    let (&a, &b) = (positions.get(s as usize)?, positions.get(t as usize)?);
+    let half = slack.map_or(0.0, |sl| {
+        sl.widths.get(k).copied().unwrap_or(0.0) * sl.world_per_width
+    });
+    let reach = max_gap + half;
+    let control = curve.map(|c| control_point(a, b, c.distance));
+    // The link stays inside the box of its points: skip the rest.
+    let outside = (0..2).any(|i| {
+        let mut lo = a[i].min(b[i]);
+        let mut hi = a[i].max(b[i]);
+        if let Some(c) = control {
+            lo = lo.min(c[i]);
+            hi = hi.max(c[i]);
+        }
+        p[i] < lo - reach || p[i] > hi + reach
+    });
+    if outside {
+        return None;
+    }
+    let distance2 = match (curve, control) {
+        (Some(c), Some(control)) => {
+            let segments = c.segments.max(1);
+            let mut from = a;
+            let mut nearest = f32::INFINITY;
+            for step in 1..=segments {
+                let to = curve_point(a, control, b, c.weight, step as f32 / segments as f32);
+                nearest = nearest.min(distance2_to_segment(p, from, to));
+                from = to;
+            }
+            nearest
+        }
+        _ => distance2_to_segment(p, a, b),
+    };
+    Some(distance2.sqrt() - half)
+}
+
+/// Index (into `edges`) of the link closest to `p`, measured from the edge of
+/// the drawn link: a wide link is found from further away than a thin one, up
+/// to `max_dist` from its edge. Follows the curve when there is one. Self-loops
+/// are not drawn and never found. When two links are equally close the later
+/// one wins. Looks at every link and does not allocate; see `LinkIndex` for a
+/// search that does not.
+pub fn nearest_link(
+    positions: &[[f32; 2]],
+    edges: &[[u32; 2]],
+    p: [f32; 2],
+    max_dist: f32,
+    slack: Option<Slack<'_>>,
+    curve: Option<Curve>,
+) -> Option<usize> {
+    let mut best = None;
+    let mut best_gap = max_dist;
+    for k in 0..edges.len() {
+        if let Some(gap) = link_gap(positions, edges, k, p, best_gap, slack, curve) {
+            if gap <= best_gap {
+                best_gap = gap;
+                best = Some(k);
+            }
+        }
+    }
+    best
+}
+
+/// [`nearest_link`] for curved links without any width allowance.
 pub fn nearest_curved_link(
     positions: &[[f32; 2]],
     edges: &[[u32; 2]],
@@ -156,36 +250,7 @@ pub fn nearest_curved_link(
     max_dist: f32,
     curve: Curve,
 ) -> Option<usize> {
-    let mut best = None;
-    let mut best_d2 = max_dist * max_dist;
-    let segments = curve.segments.max(1);
-    for (k, &[s, t]) in edges.iter().enumerate() {
-        if s == t {
-            continue;
-        }
-        let (Some(&a), Some(&b)) = (positions.get(s as usize), positions.get(t as usize)) else {
-            continue;
-        };
-        let c = control_point(a, b, curve.distance);
-        // The curve stays inside the triangle of its three points: skip the rest.
-        let outside = (0..2).any(|i| {
-            p[i] < a[i].min(b[i]).min(c[i]) - max_dist || p[i] > a[i].max(b[i]).max(c[i]) + max_dist
-        });
-        if outside {
-            continue;
-        }
-        let mut from = a;
-        for step in 1..=segments {
-            let to = curve_point(a, c, b, curve.weight, step as f32 / segments as f32);
-            let d2 = distance2_to_segment(p, from, to);
-            if d2 <= best_d2 {
-                best_d2 = d2;
-                best = Some(k);
-            }
-            from = to;
-        }
-    }
-    best
+    nearest_link(positions, edges, p, max_dist, None, Some(curve))
 }
 
 #[cfg(test)]
@@ -295,6 +360,89 @@ mod tests {
         );
         assert_eq!(
             nearest_curved_link(&positions, &[[0, 0]], [0.0, 0.0], 3.0, curve),
+            None
+        );
+    }
+
+    #[test]
+    fn a_wide_link_is_found_from_further_away_than_a_thin_one() {
+        let positions = [[0.0, 0.0], [100.0, 0.0], [0.0, 40.0], [100.0, 40.0]];
+        let edges = [[0, 1], [2, 3]];
+        // Both links are 20 away from the point in the middle of them (y = 20).
+        let p = [50.0, 20.0];
+        assert_eq!(nearest_link(&positions, &edges, p, 6.0, None, None), None);
+        let widths = [30.0, 2.0];
+        let slack = Slack {
+            widths: &widths,
+            world_per_width: 0.5,
+            max_width: widths.iter().copied().fold(0.0, f32::max),
+        };
+        // The 30 wide one reaches 15 out: 20 - 15 = 5 from its edge, within 6.
+        assert_eq!(
+            nearest_link(&positions, &edges, p, 6.0, Some(slack), None),
+            Some(0)
+        );
+        // Closer to the thin one, the gap to its own edge decides.
+        let near_thin = [50.0, 38.0];
+        assert_eq!(
+            nearest_link(&positions, &edges, near_thin, 6.0, Some(slack), None),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_smaller_gap_wins_not_the_smaller_distance() {
+        let positions = [[0.0, 0.0], [100.0, 0.0], [0.0, 10.0], [100.0, 10.0]];
+        let edges = [[0, 1], [2, 3]];
+        let widths = [0.0, 20.0];
+        let slack = Slack {
+            widths: &widths,
+            world_per_width: 0.5,
+            max_width: widths.iter().copied().fold(0.0, f32::max),
+        };
+        // At y = 4: 4 from the thin link, 6 from the wide link's centre but already
+        // inside its edge (6 - 10 < 0), so the wide one is the closer by its edge.
+        assert_eq!(
+            nearest_link(&positions, &edges, [50.0, 4.0], 6.0, Some(slack), None),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_width_allowance_follows_the_curve_too() {
+        let positions = [[0.0, 0.0], [100.0, 0.0]];
+        let curve = Curve {
+            distance: 0.5,
+            weight: 1.0,
+            segments: 19,
+        };
+        let widths = [10.0];
+        let slack = Slack {
+            widths: &widths,
+            world_per_width: 0.5,
+            max_width: widths.iter().copied().fold(0.0, f32::max),
+        };
+        // 7 above the top of the curve (y = 25): 7 - 5 = 2 from its edge.
+        assert_eq!(
+            nearest_link(
+                &positions,
+                &[[0, 1]],
+                [50.0, 32.0],
+                3.0,
+                Some(slack),
+                Some(curve)
+            ),
+            Some(0)
+        );
+        assert_eq!(
+            nearest_link(
+                &positions,
+                &[[0, 1]],
+                [50.0, 0.0],
+                3.0,
+                Some(slack),
+                Some(curve)
+            ),
             None
         );
     }

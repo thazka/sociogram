@@ -8,7 +8,7 @@ import type { ImageLoad, ImagePlan, NodeImageSpec } from "./node-images.js";
 import { planNodeShapes } from "./node-shapes.js";
 import type { NodeShapeSpec } from "./node-shapes.js";
 import { linkOptionsFromArray, linkOptionsToArray, mergeLinkOptions } from "./link-options.js";
-import type { LinkOptions, ResolvedLinkOptions } from "./link-options.js";
+import type { LinkLookOptions, ResolvedLinkLook } from "./link-options.js";
 import { planLinkArrows, planLinkColors, planLinkStyles, planLinkWidths, planNodeColors, planNodeSizes } from "./style-spec.js";
 import type { LinkArrowSpec, LinkColorSpec, LinkStyleSpec, LinkWidthSpec, NodeColorSpec, NodeSizeSpec, StyleSpecs } from "./style-spec.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
@@ -116,12 +116,12 @@ export abstract class StyleMethods extends LabelMethods {
   }
 
   /** Change some of the look shared by all links. Throws `RangeError`, changing nothing, on bad input. */
-  setLinkOptions(options: LinkOptions): void {
+  setLinkOptions(options: LinkLookOptions): void {
     const engine = this.cameraEngine();
     engine.set_link_look(linkOptionsToArray(mergeLinkOptions(linkOptionsFromArray(engine.link_look()), options)));
   }
 
-  getLinkOptions(): ResolvedLinkOptions {
+  getLinkOptions(): ResolvedLinkLook {
     return linkOptionsFromArray(this.cameraEngine().link_look());
   }
 

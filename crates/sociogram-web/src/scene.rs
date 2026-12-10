@@ -10,6 +10,7 @@ mod camera_move;
 mod capture;
 mod interaction;
 mod labels;
+mod link_hover;
 mod link_look;
 mod node_look;
 mod simulation;
@@ -131,6 +132,11 @@ pub struct Scene {
     label_weights: Vec<f32>,
     /// The current colours and sizes of nodes and links.
     style: style::StyleState,
+    /// Version of the node positions in `snapshot`: it changes with them.
+    snapshot_version: u64,
+    pick_state: link_look::PickState,
+    /// The hovered and the focused link.
+    emphasis: link_hover::EmphasisState,
     /// Shapes and images of nodes.
     node_look: node_look::NodeLookState,
     /// The look shared by all links.
@@ -186,6 +192,9 @@ impl Scene {
             label_weights: Vec::new(),
             style: Default::default(),
             link_look: Default::default(),
+            snapshot_version: 0,
+            pick_state: Default::default(),
+            emphasis: Default::default(),
             node_look: Default::default(),
             camera_move: None,
             layout_busy: Arc::new(AtomicBool::new(false)),
@@ -223,6 +232,7 @@ impl Scene {
             self.label_weights = Vec::new();
             self.style = Default::default();
             self.reset_node_look(device);
+            self.reset_link_emphasis(device);
             self.renderer.set_nodes(device, &[]);
             self.renderer.set_links(device, &[]);
             self.reset_snapshot(Vec::new(), 0.0);
@@ -257,6 +267,7 @@ impl Scene {
         self.graph = Some(graph);
         self.layout = Some(layout);
         self.reset_node_look(device);
+        self.reset_link_emphasis(device);
         Ok(())
     }
 
@@ -264,6 +275,8 @@ impl Scene {
         self.max_size = max_size;
         self.pick = PickIndex::build(&positions, 16.0);
         self.snapshot = positions;
+        self.snapshot_version += 1;
+        self.pick_state = Default::default();
         self.readback = None;
         self.auto_fit = true;
         self.camera_move = None;
@@ -416,6 +429,7 @@ impl Scene {
             readback.buffer.unmap();
             self.pick = PickIndex::build(&positions, 16.0);
             self.snapshot = positions;
+            self.snapshot_version += 1;
             if self.auto_fit {
                 self.fit_to_snapshot();
             }

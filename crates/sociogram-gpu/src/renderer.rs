@@ -41,6 +41,9 @@ pub struct Renderer {
     has_arrows: bool,
     /// Whether any link has a stroke pattern or an arrow.
     has_styles: bool,
+    /// Hovered and focused links, drawn once more on top of the others.
+    emphasis: Option<(wgpu::Buffer, u32)>,
+    emphasis_arrows: bool,
     look: LinkLook,
     look_buffer: wgpu::Buffer,
     /// The node instances, also read by the link shader for gradients.
@@ -214,6 +217,8 @@ impl Renderer {
             links: None,
             has_arrows: false,
             has_styles: false,
+            emphasis: None,
+            emphasis_arrows: false,
             look,
             look_buffer,
             node_data,
@@ -408,6 +413,12 @@ impl Renderer {
         self.rebuild_selection_bind(device);
     }
 
+    /// Links drawn again on top of all others: the hovered and the focused one.
+    pub fn set_link_emphasis(&mut self, device: &wgpu::Device, links: &[LinkInstance]) {
+        self.emphasis_arrows = links.iter().any(|l| l.style & ARROW_BIT != 0);
+        self.emphasis = Self::upload(device, bytemuck::cast_slice(links), links.len());
+    }
+
     pub fn set_links(&mut self, device: &wgpu::Device, links: &[LinkInstance]) {
         self.has_arrows = links.iter().any(|l| l.style & ARROW_BIT != 0);
         self.has_styles = links.iter().any(|l| l.style != 0);
@@ -463,6 +474,12 @@ impl Renderer {
             } else {
                 &self.link_pipeline
             });
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..vertices, 0..*count);
+        }
+        if let Some((buffer, count)) = &self.emphasis {
+            let vertices = 6 * self.link_segments() + if self.emphasis_arrows { 3 } else { 0 };
+            pass.set_pipeline(&self.link_pipeline);
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(0..vertices, 0..*count);
         }

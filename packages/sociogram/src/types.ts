@@ -72,6 +72,16 @@ export interface SelectionChange {
   linkCount: number;
 }
 
+/** A link clicked or right-clicked. `source` and `target` are the nodes it joins. */
+export interface LinkEvent {
+  index: number;
+  source: number;
+  target: number;
+  /** Where the pointer was, in CSS pixels of the page. */
+  clientX: number;
+  clientY: number;
+}
+
 export interface SociogramEvents {
   /** Fired when the node under the pointer changes (`null` = none). */
   nodeHover: (index: number | null) => void;
@@ -94,6 +104,12 @@ export interface SociogramEvents {
    * once with the starting position. Nothing is computed while nobody listens.
    */
   cameraChange: (e: CameraChange) => void;
+  /** The link under the pointer changed (`null` = none). Fires after the pointer rests for a moment. */
+  linkHover: (index: number | null) => void;
+  /** A click on a link (not on a node). */
+  linkClick: (e: LinkEvent) => void;
+  /** A right click on a link (not on a node). The browser menu is suppressed while someone listens. */
+  linkContextMenu: (e: LinkEvent) => void;
   /** A node picture could not be loaded (the node keeps its shape). */
   imageError: (e: { url: string; error: Error }) => void;
   /** Fired once if the render loop stopped because of an error. */

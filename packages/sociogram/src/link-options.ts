@@ -1,7 +1,10 @@
-// The look shared by all links, and its flat form for the engine. Bad values
-// throw `RangeError` and change nothing.
+// The look shared by all links, how they react to the pointer, and the flat
+// form for the engine. Bad values throw `RangeError` and change nothing.
 
-export interface LinkOptions {
+import { parseColor } from "./color.js";
+import type { Color } from "./color.js";
+
+export interface LinkLookOptions {
   /** Draw links as curves; a link back the other way bends to the other side. Default `false`. */
   curved?: boolean;
   /** Segments per curve, 2 to 64. `"auto"` (default) uses 19 on small graphs and fewer on large ones. */
@@ -26,7 +29,7 @@ export interface LinkOptions {
   gradient?: boolean;
 }
 
-export type ResolvedLinkOptions = Required<LinkOptions>;
+export type ResolvedLinkLook = Required<LinkLookOptions>;
 
 const LIMITS = {
   curveWeight: [0, 100],
@@ -55,7 +58,7 @@ const ORDER = [
 
 const FLAGS = new Set<string>(["curved", "scaleWithZoom", "gradient"]);
 
-export function linkOptionsFromArray(values: ArrayLike<number>): ResolvedLinkOptions {
+export function linkOptionsFromArray(values: ArrayLike<number>): ResolvedLinkLook {
   const out: Record<string, number | boolean | "auto"> = {};
   for (const [i, key] of ORDER.entries()) {
     const v = values[i] as number;
@@ -63,10 +66,10 @@ export function linkOptionsFromArray(values: ArrayLike<number>): ResolvedLinkOpt
     // Numbers come back from 32 bit floats: drop the noise.
     else out[key] = key === "curveSegments" && v === 0 ? "auto" : Number(v.toPrecision(7));
   }
-  return out as unknown as ResolvedLinkOptions;
+  return out as unknown as ResolvedLinkLook;
 }
 
-export function linkOptionsToArray(options: ResolvedLinkOptions): Float32Array {
+export function linkOptionsToArray(options: ResolvedLinkLook): Float32Array {
   return Float32Array.from(ORDER, (key) => {
     const v = options[key];
     return v === "auto" ? 0 : Number(v);
@@ -74,7 +77,7 @@ export function linkOptionsToArray(options: ResolvedLinkOptions): Float32Array {
 }
 
 /** `patch` laid over `base`. */
-export function mergeLinkOptions(base: ResolvedLinkOptions, patch: LinkOptions): ResolvedLinkOptions {
+export function mergeLinkOptions(base: ResolvedLinkLook, patch: LinkLookOptions): ResolvedLinkLook {
   if (typeof patch !== "object" || patch === null) throw new RangeError("link options must be an object");
   const out: Record<string, unknown> = { ...base };
   for (const [key, value] of Object.entries(patch)) {
@@ -94,5 +97,79 @@ export function mergeLinkOptions(base: ResolvedLinkOptions, patch: LinkOptions):
     }
     out[key] = value;
   }
-  return out as unknown as ResolvedLinkOptions;
+  return out as unknown as ResolvedLinkLook;
+}
+
+export interface LinkHoverOptions {
+  /** Find the link under the pointer: hover highlight, `linkHover` events. Default `true`. */
+  hover?: boolean;
+  /** Colour of a hovered link; `null` keeps its own. Default `null`. */
+  hoverColor?: Color | null;
+  /** Pixels added to the width of a hovered link, 0 to 100. Default `5`. */
+  hoverWidthIncrease?: number;
+  /** Pixels added to the width of the focused link (`setFocusedLink`), 0 to 100. Default `5`. */
+  focusWidthIncrease?: number;
+  /** CSS cursor over a hovered link. Default `"auto"` (no change). */
+  hoverCursor?: string;
+}
+
+export type ResolvedLinkHover = Required<LinkHoverOptions>;
+
+/** Everything `setLinkOptions` takes: the look of links and how they react to the pointer. */
+export type LinkOptions = LinkLookOptions & LinkHoverOptions;
+export type ResolvedLinkOptions = ResolvedLinkLook & ResolvedLinkHover;
+
+export const DEFAULT_LINK_HOVER: ResolvedLinkHover = {
+  hover: true,
+  hoverColor: null,
+  hoverWidthIncrease: 5,
+  focusWidthIncrease: 5,
+  hoverCursor: "auto",
+};
+
+const HOVER_KEYS = Object.keys(DEFAULT_LINK_HOVER);
+
+/** The part of `options` about hovering, and the rest (the look). */
+export function splitLinkOptions(options: LinkOptions): { look: LinkLookOptions; hover: LinkHoverOptions } {
+  if (typeof options !== "object" || options === null) throw new RangeError("link options must be an object");
+  const look: Record<string, unknown> = {};
+  const hover: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(options)) (HOVER_KEYS.includes(key) ? hover : look)[key] = value;
+  return { look: look as LinkLookOptions, hover: hover as LinkHoverOptions };
+}
+
+/** `patch` laid over `base`. */
+export function mergeLinkHover(base: ResolvedLinkHover, patch: LinkHoverOptions): ResolvedLinkHover {
+  const out: ResolvedLinkHover = { ...base };
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    switch (key) {
+      case "hover":
+        if (typeof value !== "boolean") throw new RangeError("hover must be true or false");
+        out.hover = value;
+        break;
+      case "hoverColor":
+        if (value !== null && parseColor(value) === undefined) throw new RangeError(`hoverColor is not a colour: ${String(value)}`);
+        out.hoverColor = value as Color | null;
+        break;
+      case "hoverWidthIncrease":
+      case "focusWidthIncrease":
+        if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > 100) {
+          throw new RangeError(`${key} must be a number from 0 to 100`);
+        }
+        out[key] = value;
+        break;
+      case "hoverCursor":
+        if (typeof value !== "string" || value.length > 64) throw new RangeError("hoverCursor must be a CSS cursor name");
+        out.hoverCursor = value;
+        break;
+    }
+  }
+  return out;
+}
+
+/** `[r, g, b, a, hover width, focus width]` for the engine; the colour is `NaN` for none. */
+export function linkHoverToArray(h: ResolvedLinkHover): Float32Array {
+  const c = h.hoverColor === null ? undefined : parseColor(h.hoverColor);
+  return Float32Array.from([...(c ?? [Number.NaN, Number.NaN, Number.NaN, Number.NaN]), h.hoverWidthIncrease, h.focusWidthIncrease]);
 }

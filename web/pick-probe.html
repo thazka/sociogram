@@ -1,0 +1,78 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>sociogram link pick probe</title>
+<style>html,body{margin:0;background:#000}#c{width:800px;height:600px;display:block}</style>
+<canvas id="c"></canvas>
+<script type="module">
+// How long it takes to find the link under a pointer (a scan of all links),
+// for graphs whose links are short (neighbours in a grid), long (up to a whole
+// row away) and the worst case (random positions).
+window.__log = {};
+try {
+  const wasm = await import("/packages/sociogram/dist/wasm/sociogram_web.js");
+  await wasm.default();
+  const canvas = document.getElementById("c");
+  canvas.width = 800;
+  canvas.height = 600;
+  const engine = await wasm.Sociogram.create(canvas);
+  engine.set_simulation_enabled(2);
+  let seed = 3;
+  const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const scenes = {
+    "near 300k links": () => grid(100000, 3, false),
+    "far 300k links": () => grid(100000, 3, true),
+    "random 300k links": () => random(100000, 3),
+    "near 1M links": () => grid(200000, 5, false),
+  };
+  function grid(n, per, far) {
+    const side = Math.ceil(Math.sqrt(n));
+    const positions = new Float32Array(n * 2);
+    for (let i = 0; i < n; i++) { positions[2 * i] = (i % side) * 4 + rnd(); positions[2 * i + 1] = Math.floor(i / side) * 4 + rnd(); }
+    const edges = new Uint32Array(n * per * 2);
+    for (let i = 0; i < n; i++) for (let k = 0; k < per; k++) { edges[(i * per + k) * 2] = i; edges[(i * per + k) * 2 + 1] = Math.min(n - 1, far ? i + 1 + Math.floor(rnd() * side) : i + Math.floor(rnd() * 4) + Math.floor(rnd() * 4) * side + 1); }
+    return { n, edges, positions };
+  }
+  function random(n, per) {
+    const positions = new Float32Array(n * 2);
+    for (let i = 0; i < positions.length; i++) positions[i] = rnd() * 2000;
+    const edges = new Uint32Array(n * per * 2);
+    for (let i = 0; i < n * per; i++) { edges[2 * i] = Math.floor(i / per); edges[2 * i + 1] = Math.floor(rnd() * n); }
+    return { n, edges, positions };
+  }
+  const look = (curved) => Float32Array.from([curved ? 1 : 0, 0, 0.8, 0.5, 1, 1, 1, 0, 8, 4, 0]);
+  window.__run = () => {
+    const out = {};
+    for (const [name, make] of Object.entries(scenes)) {
+      const { n, edges, positions } = make();
+      engine.set_data(n, edges, positions, undefined, undefined);
+      for (const curved of [false, true]) {
+        if (curved && name === "near 1M links") continue;
+        engine.set_link_look(look(curved));
+        const r = (v) => Math.round(v * 10) / 10;
+        const search = (count) => {
+          const times = [];
+          for (let i = 0; i < count; i++) {
+            const x = 100 + rnd() * 600, y = 100 + rnd() * 400;
+            const t = performance.now();
+            engine.pick_link(x, y);
+            times.push(performance.now() - t);
+          }
+          return times;
+        };
+        const middle = (times) => [...times].sort((a, b) => a - b)[Math.floor(times.length / 2)];
+        engine.set_link_index(false);
+        const scan = search(20);
+        // With grids: the first search scans, the second builds them, the rest use them.
+        engine.set_link_index(true);
+        const [first, build, ...rest] = search(40);
+        engine.set_link_index(false);
+        out[`${name}${curved ? ", curved" : ""}`] = { scanMs: r(middle(scan)), buildMs: r(Math.max(first, build)), gridMs: r(middle(rest)) };
+      }
+    }
+    return out;
+  };
+  window.__ready = true;
+} catch (err) {
+  window.__error = String((err && err.stack) || err);
+}
+</script>

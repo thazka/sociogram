@@ -6,12 +6,14 @@ import { startFrameLoop } from "./frame-loop.js";
 import { OP_CODE } from "./pointer-engine.js";
 import { wirePointer } from "./pointer-wiring.js";
 import { observeCanvasSize } from "./resize.js";
-import { StyleMethods } from "./style-methods.js";
+import { EventHub } from "./event-hub.js";
+import { LinkMethods } from "./link-methods.js";
 import { checkLabels, checkWeights } from "./labels.js";
 import { waitForIdle } from "./idle.js";
 import { wheelHandler } from "./wheel.js";
 import { capturePng, screenshotScale } from "./screenshot.js";
 import type { ScreenshotOptions } from "./screenshot.js";
+import type { LinkEventName } from "./link-methods.js";
 import { buildTick, SimulationNotifier } from "./simulation-events.js";
 import { createEngine } from "./create-options.js";
 import { applyLinkFade } from "./link-fade.js";
@@ -42,8 +44,6 @@ export type {
   SociogramOptions,
 };
 
-type Listeners = { [K in keyof SociogramEvents]: Set<SociogramEvents[K]> };
-
 let wasmReady: Promise<unknown> | undefined;
 
 function loadWasm(url: string | URL | undefined): Promise<unknown> {
@@ -59,25 +59,10 @@ function loadWasm(url: string | URL | undefined): Promise<unknown> {
 
 export { WasmLoadError, WebGpuUnsupportedError };
 
-export class SociogramView extends StyleMethods {
+export class SociogramView extends LinkMethods {
   readonly #canvas: HTMLCanvasElement;
   readonly #maxPixelRatio: number;
-  readonly #listeners: Listeners = {
-    nodeHover: new Set(),
-    nodeClick: new Set(),
-    nodeDragStart: new Set(),
-    nodeDrag: new Set(),
-    nodeDragEnd: new Set(),
-    selectionChange: new Set(),
-    simulationStart: new Set(),
-    simulationPause: new Set(),
-    simulationResume: new Set(),
-    simulationEnd: new Set(),
-    simulationTick: new Set(),
-    cameraChange: new Set(),
-    imageError: new Set(),
-    error: new Set(),
-  };
+  readonly #events = new EventHub<SociogramEvents>();
   readonly #simulation = new SimulationNotifier({
     observe: () => {
       const engine = this.#engine;
@@ -117,6 +102,7 @@ export class SociogramView extends StyleMethods {
     const view = new SociogramView(canvas, engine, options.maxPixelRatio ?? Infinity, options);
     view.#attach();
     if (options.labels !== undefined) view.setLabels(options.labels);
+    if (options.links !== undefined) view.setLinkOptions(options.links); // checked in `createEngine`
     return view;
   }
 
@@ -139,13 +125,12 @@ export class SociogramView extends StyleMethods {
     this.labelsData(labels);
     if (hadSelection) this.#emitSelection(); // new data starts without a selection
     this.#setHover(-1); // the hovered index belonged to the old graph
+    this.linkDataReplaced();
     this.#syncSimulation();
   }
 
   on<K extends keyof SociogramEvents>(event: K, listener: SociogramEvents[K]): () => void {
-    const set = this.#listeners[event] as Set<SociogramEvents[K]>;
-    set.add(listener);
-    return () => void set.delete(listener);
+    return this.#events.on(event, listener);
   }
 
   /** Make the layout move again. */
@@ -318,7 +303,7 @@ export class SociogramView extends StyleMethods {
     this.destroyLabels();
     this.destroyImages();
     for (const undo of this.#cleanup.splice(0)) undo();
-    for (const set of Object.values(this.#listeners)) (set as Set<unknown>).clear();
+    this.#events.clear();
     engine.destroy();
     engine.free();
   }
@@ -337,11 +322,11 @@ export class SociogramView extends StyleMethods {
     if (engine === undefined) return;
     if (name === "tick") {
       // Building the payload costs wasm calls and allocations, every frame.
-      if (this.#listeners.simulationTick.size > 0) this.#emit("simulationTick", buildTick(engine, this.#hovered));
-    } else if (name === "start") this.#emit("simulationStart");
-    else if (name === "pause") this.#emit("simulationPause");
-    else if (name === "resume") this.#emit("simulationResume");
-    else this.#emit("simulationEnd");
+      if (this.#events.has("simulationTick")) this.#events.emit("simulationTick", buildTick(engine, this.#hovered));
+    } else if (name === "start") this.#events.emit("simulationStart");
+    else if (name === "pause") this.#events.emit("simulationPause");
+    else if (name === "resume") this.#events.emit("simulationResume");
+    else this.#events.emit("simulationEnd");
   }
 
   protected styleEngine(): Sociogram | undefined {
@@ -349,7 +334,11 @@ export class SociogramView extends StyleMethods {
   }
 
   protected imageFailed(url: string, error: Error): void {
-    this.#emit("imageError", { url, error });
+    this.#events.emit("imageError", { url, error });
+  }
+
+  protected emitLink<K extends LinkEventName>(name: K, ...args: Parameters<SociogramEvents[K]>): void {
+    this.#events.emit(name, ...args);
   }
 
   protected labelCanvas(): HTMLCanvasElement {
@@ -377,29 +366,19 @@ export class SociogramView extends StyleMethods {
 
   #emitCamera(): void {
     // Reading the camera costs a wasm call and an allocation, every frame.
-    if (this.#engine === undefined || this.#listeners.cameraChange.size === 0) return;
+    if (this.#engine === undefined || this.#events.has("cameraChange") === false) return;
     const change = this.nextCameraChange();
-    if (change !== undefined) this.#emit("cameraChange", change);
+    if (change !== undefined) this.#events.emit("cameraChange", change);
   }
 
   #emitSelection(): void {
     const engine = this.#engine;
     if (engine === undefined) return;
     this.labelsInvalidate();
-    this.#emit("selectionChange", {
+    this.#events.emit("selectionChange", {
       nodes: Uint32Array.from(engine.selected_nodes()),
       linkCount: engine.selected_link_count(),
     });
-  }
-
-  #emit<K extends keyof SociogramEvents>(event: K, ...args: Parameters<SociogramEvents[K]>): void {
-    for (const fn of this.#listeners[event] as Set<(...a: Parameters<SociogramEvents[K]>) => void>) {
-      try {
-        fn(...args);
-      } catch (e) {
-        console.error(`sociogram: ${event} listener threw`, e);
-      }
-    }
   }
 
   #listen<T extends EventTarget>(target: T, type: string, fn: (e: never) => void, opts?: AddEventListenerOptions): void {
@@ -432,17 +411,18 @@ export class SociogramView extends StyleMethods {
     const { machine, overlay } = wirePointer({
       canvas,
       engine: this.#live(),
-      config: () => ({ dragNodes: this.#dragNodes, tool: this.#tool, clickSelection: this.#clickSelection }),
+      config: () => ({ dragNodes: this.#dragNodes, tool: this.#tool, clickSelection: this.#clickSelection, linkClicks: this.#events.has("linkClick") }),
       hooks: {
         dragStart: (index, x, y) => {
-          this.#emit("nodeDragStart", { index, x, y });
+          this.#events.emit("nodeDragStart", { index, x, y });
           // A drag can restart the simulation. Delivering inside the pointer machine would let a
           // listener destroy the view while the machine is still using the engine.
           queueMicrotask(() => this.#syncSimulation());
         },
-        drag: (index, x, y) => this.#emit("nodeDrag", { index, x, y }),
-        dragEnd: (index, x, y) => this.#emit("nodeDragEnd", { index, x, y }),
-        click: (index) => this.#emit("nodeClick", index),
+        drag: (index, x, y) => this.#events.emit("nodeDrag", { index, x, y }),
+        dragEnd: (index, x, y) => this.#events.emit("nodeDragEnd", { index, x, y }),
+        click: (index) => this.#events.emit("nodeClick", index),
+        linkClick: (index, x, y) => this.linkClicked(index, x, y),
         selectionChanged: () => this.#emitSelection(),
       },
       toCanvas: (e) => this.#toCanvas(e),
@@ -450,10 +430,12 @@ export class SociogramView extends StyleMethods {
       onPointerMove: (pointer, gesture) => {
         this.#pointer = pointer;
         if (!gesture) this.#hoverDirty = true;
+        this.linkPointerMoved(pointer, performance.now());
       },
       onLeave: () => {
         this.#pointer = undefined;
         this.#setHover(-1);
+        this.linkPointerLeft();
       },
     });
     this.#machine = machine;
@@ -462,9 +444,15 @@ export class SociogramView extends StyleMethods {
     const onWheel = wheelHandler(
       () => this.#engine,
       (e) => this.#toCanvas(e),
-      () => (this.#hoverDirty = true),
+      () => {
+        this.#hoverDirty = true;
+        this.linkPointerMoved(this.#pointer, performance.now());
+      },
     );
     this.#listen(canvas, "wheel", onWheel, { passive: false });
+    this.#listen(canvas, "contextmenu", (e: MouseEvent) => {
+      if (this.#events.has("linkContextMenu") && this.linkContext(e, this.#toCanvas(e))) e.preventDefault();
+    });
 
     this.#stopLoop = startFrameLoop({
       engine: () => this.#engine,
@@ -479,8 +467,9 @@ export class SociogramView extends StyleMethods {
           this.#hoverDirty = false;
           this.#setHover(engine.pick(this.#pointer.x, this.#pointer.y));
         }
+        this.updateLinkHover(engine, performance.now(), updated, this.#hovered, machine.busy);
       },
-      failed: (error) => this.#emit("error", error),
+      failed: (error) => this.#events.emit("error", error),
     });
   }
 
@@ -489,6 +478,6 @@ export class SociogramView extends StyleMethods {
     this.#hovered = index;
     this.labelsHover(index);
     this.#canvas.style.cursor = index >= 0 ? "pointer" : "";
-    this.#emit("nodeHover", index >= 0 ? index : null);
+    this.#events.emit("nodeHover", index >= 0 ? index : null);
   }
 }

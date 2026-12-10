@@ -5,14 +5,14 @@
 
 use super::interaction::invalid;
 use super::{Scene, SceneError};
-use sociogram_core::links::ARROW_BIT;
+use sociogram_core::links::{ARROW_BIT, NO_DIM_BIT};
 use sociogram_core::style::{
     self, Color, LinkColorMode, LinkWidthMode, NodeColorMode, SizeMode, StyleError,
     DEFAULT_SIZE_RANGE, DEFAULT_WIDTH_RANGE, FALLBACK_NODE_COLOR, FALLBACK_NODE_SIZE,
     UNKNOWN_COLOR,
 };
 use sociogram_core::Graph;
-use sociogram_gpu::{link_instances, node_instances};
+use sociogram_gpu::{link_instances, node_instances, LinkInstance};
 
 /// What every node and link looks like now. Each part can be replaced and
 /// restored on its own.
@@ -24,6 +24,8 @@ pub(super) struct StyleState {
     link_widths: Vec<f32>,
     link_patterns: Vec<u8>,
     link_arrows: Vec<u8>,
+    /// The largest of `link_widths`, kept so a search does not need to look.
+    max_link_width: f32,
 }
 
 impl StyleState {
@@ -36,11 +38,54 @@ impl StyleState {
             link_widths: vec![link_width; graph.edge_count()],
             link_patterns: vec![0; graph.edge_count()],
             link_arrows: vec![0; graph.edge_count()],
+            max_link_width: if graph.edge_count() > 0 {
+                link_width
+            } else {
+                0.0
+            },
         }
     }
 
     pub(super) fn size_of(&self, node: usize) -> f32 {
         self.node_sizes.get(node).copied().unwrap_or(0.0)
+    }
+
+    pub(super) fn link_widths(&self) -> &[f32] {
+        &self.link_widths
+    }
+
+    pub(super) fn max_link_width(&self) -> f32 {
+        self.max_link_width
+    }
+
+    fn widths_changed(&mut self) {
+        self.max_link_width = self.link_widths.iter().copied().fold(0.0, f32::max);
+    }
+
+    /// One link as it is drawn now, to draw again on top: wider by
+    /// `extra_width`, in `color` when given, and never dimmed. `None` for a
+    /// self-loop, which is not drawn.
+    pub(super) fn emphasised(
+        &self,
+        graph: &Graph,
+        edge: usize,
+        extra_width: f32,
+        color: Option<Color>,
+    ) -> Option<LinkInstance> {
+        let [src, dst] = *graph.edges().get(edge)?;
+        (src != dst).then(|| LinkInstance {
+            src,
+            dst,
+            color: color.unwrap_or(self.link_colors[edge]),
+            width: self.link_widths[edge] + extra_width,
+            style: u32::from(self.link_patterns[edge])
+                | if self.link_arrows[edge] != 0 {
+                    ARROW_BIT
+                } else {
+                    0
+                }
+                | NO_DIM_BIT,
+        })
     }
 
     pub(super) fn largest_node(&self) -> f32 {
@@ -129,6 +174,7 @@ impl Scene {
             );
             self.renderer.set_links(device, &links);
         }
+        self.rebuild_emphasis(device);
     }
 
     /// Sizes of the nodes by a strategy; see `sociogram_core::style::node_sizes`.
@@ -244,6 +290,7 @@ impl Scene {
             default.unwrap_or(self.options.link_width),
         )?;
         self.style.link_widths = widths;
+        self.style.widths_changed();
         self.upload_links(device);
         Ok(())
     }
@@ -275,6 +322,7 @@ impl Scene {
     pub fn reset_link_widths(&mut self, device: &wgpu::Device) {
         let width = self.options.link_width;
         self.style.link_widths.fill(width);
+        self.style.widths_changed();
         self.upload_links(device);
     }
 }

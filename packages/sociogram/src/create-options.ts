@@ -3,7 +3,7 @@
 
 import { WebGpuUnsupportedError } from "./errors.js";
 import { DEFAULT_LABEL_OPTIONS, resolveLabelOptions } from "./labels.js";
-import { linkOptionsFromArray, linkOptionsToArray, mergeLinkOptions } from "./link-options.js";
+import { DEFAULT_LINK_HOVER, linkOptionsFromArray, linkOptionsToArray, mergeLinkHover, mergeLinkOptions, splitLinkOptions } from "./link-options.js";
 import { clampSide } from "./resize.js";
 import { mergeSettings, settingsFromArray, settingsToArray } from "./simulation.js";
 import type { SociogramOptions } from "./types.js";
@@ -20,7 +20,10 @@ function applyCreateOptions(engine: Sociogram, options: SociogramOptions): void 
     engine.set_layout_settings(settingsToArray(merged));
   }
   if (options.links !== undefined) {
-    engine.set_link_look(linkOptionsToArray(mergeLinkOptions(linkOptionsFromArray(engine.link_look()), options.links)));
+    // The look goes to the engine now; the hover part is checked now and applied by the view.
+    const { look, hover } = splitLinkOptions(options.links);
+    mergeLinkHover(DEFAULT_LINK_HOVER, hover);
+    engine.set_link_look(linkOptionsToArray(mergeLinkOptions(linkOptionsFromArray(engine.link_look()), look)));
   }
   resolveLabelOptions(DEFAULT_LABEL_OPTIONS, options.labels); // fail now, not after the view exists
 }

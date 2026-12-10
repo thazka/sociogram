@@ -34,6 +34,7 @@ A real one: 100,000 nodes and 305,000 links grouped into communities, drawn at 4
 - `screenshot()` renders the current view offscreen and returns a PNG, optionally larger (`{ scale: 2 }`).
 - Colours and sizes of nodes and links chosen by a strategy: by category, gradient, value map, degree, direction of links, or your own function; parallel links can be summed, averaged or counted.
 - Link styles: solid, dashed or dotted, arrows, curves, a colour gradient from node to node, and global opacity and width.
+- Hovering, focusing, clicking and right clicking links, with events, a highlight and a cursor.
 - Node shapes, including person, organization and media badges, and pictures on nodes (photos and logos).
 - Node labels and free text annotations, chosen by weight and kept from overlapping, styled with CSS variables, and drawn into screenshots.
 - Animated camera: fit all nodes, some nodes or some points, zoom to a node, with the pan and zoom you do yourself always taking over.
@@ -237,6 +238,33 @@ Both can come with the data (`nodeShapes`, `nodeImages`), which is how the React
 - **Cost.** A graph of plain circles uses the same shader as before: at 100,000 nodes the median of 8 alternating runs was 57.0 frames per second both before and after this feature. Other shapes cost more per pixel. Measured with 100,000 nodes on an integrated Intel GPU in headless Chrome: eight mixed shapes 25 to 28 fps against 56 to 57 for circles of the same size; with larger nodes, circles 21 to 23 fps, typed icons about 6.7 and 500 different pictures about 6.7 (loading them took 0.4 seconds). Graphs of a few thousand nodes are far from these limits.
 - Bad options throw a `RangeError` and change nothing.
 
+## Hovering and clicking links
+
+```ts
+view.on("linkHover", (index) => {});                 // a link index, or null
+view.on("linkClick", ({ index, source, target, clientX, clientY }) => {});
+view.on("linkContextMenu", (e) => {});               // the browser menu is suppressed while someone listens
+view.setFocusedLink(12);                             // draw it wider; null clears it
+view.setLinkOptions({ hoverColor: "#ff5a30", hoverWidthIncrease: 3, hoverCursor: "pointer" });
+view.setLinkOptions({ hover: false });               // do not look for the link under the pointer at all
+```
+
+| Option | Default | |
+| --- | --- | --- |
+| `hover` | `true` | find the link under a resting pointer: highlight and `linkHover` |
+| `hoverColor` | `null` | colour of a hovered link; `null` keeps its own |
+| `hoverWidthIncrease` | 5 | pixels added to a hovered link |
+| `focusWidthIncrease` | 5 | pixels added to the focused link |
+| `hoverCursor` | `"auto"` | CSS cursor over a hovered link (`"auto"` leaves it alone) |
+
+- **What counts as under the pointer.** The link nearest to the pointer within 6 drawing-buffer pixels of its drawn edge, so a wide link is easier to hit. It follows the curve. A node always wins over a link at the same spot (no link hover, no `linkClick`, no `linkContextMenu`). The index is the position in your `edges`.
+- **Hover waits.** The search starts when the pointer has rested for 50 ms, and at most every 80 ms while the picture moves under a resting pointer (layout, zoom, animations). Nothing is searched during a drag or while the pointer is over a node.
+- **Clicks.** `linkClick` fires for a click (not a drag) that is not on a node. Clicking a link still selects it with its two nodes, as before. A tap on a touch screen is a click: touch has no hover, so use `linkClick` there. `linkContextMenu` suppresses the browser menu only when it is on a link and someone listens.
+- **Focus.** `setFocusedLink(index)` throws a `RangeError` for an index that is not a link of the current data; new data clears the focus and any hover. Both are drawn on top of the other links, wider, and are not dimmed by a selection.
+- **Cost.** The search looks at every link. To keep that cheap, the engine uses grids over the links when it has seen a search take longer than 12 ms on this machine and the layout is not moving the nodes. A grid is built once for a set of positions (about 0.1 s for 300,000 links, 0.2 s for 1,000,000; several times that on a slow CPU, once) and then finds the link in a fraction of a millisecond. If grids turn out not to be at least 30% faster, as with links that run across the whole picture, they are given up for that data. Measured in headless Chrome on an integrated GPU machine, per search, with the CPU slowed 4 times (a rough stand-in for a weak laptop) in brackets: 300,000 short links 3.3 ms (27 ms) scanning, 0.1 ms (0.4 ms) with grids; 1,000,000 short links 14 ms (83 ms) scanning, 0.2 ms (1.4 ms) with grids; 300,000 links up to a whole row long 6.5 ms (41 ms), 2.4 ms (12 ms) with grids; 300,000 links between random positions 9 ms (128 ms), where grids do not help and are given up. Curved links cost more (short ones: 6.8 ms and 46 ms scanning). Building a grid once holds the page for the times above, longer for curves: 1.2 s for 300,000 curved links on the slowed CPU. `hover: false` switches the search off.
+- Hover is mouse only. There is no keyboard way to hover; `setFocusedLink` and the `linkClick` data cover that from your own controls.
+- Not included: greying out the other links without a selection (`highlightedLinkIndices` in other libraries) and selecting a link without its two nodes.
+
 ## Labels
 
 ```ts
@@ -397,7 +425,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in the benchmark harness and is not yet explained.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: cluster labels, clusters, link hover and click events, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
+- Not implemented yet: cluster labels, clusters, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
 
 ## Contributing
 

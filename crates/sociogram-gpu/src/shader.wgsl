@@ -426,7 +426,8 @@ fn vs_link(
     var o: LinkOut;
     o.clip = vec4<f32>(px / (cam.viewport.xy * 0.5), 0.0, 1.0);
     var shade = 1.0;
-    if (dim.v.x > 0.5 && link_flags[ii] == 0u) {
+    // A hovered link drawn on top (style bit 8) is not dimmed with the others.
+    if (dim.v.x > 0.5 && link_flags[ii] == 0u && (inst.style & 8u) == 0u) {
         shade = dim.v.z;
     }
     var rgb = inst.color.rgb;

@@ -273,7 +273,7 @@ impl Scene {
     }
 
     /// Link under the pointer (edge index), by distance to its segment.
-    pub fn pick_link(&self, x: f32, y: f32) -> Option<usize> {
+    pub fn pick_link(&mut self, x: f32, y: f32) -> Option<usize> {
         if !(x.is_finite() && y.is_finite()) {
             return None;
         }

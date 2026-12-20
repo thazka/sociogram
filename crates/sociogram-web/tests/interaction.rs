@@ -103,7 +103,7 @@ fn unselected_nodes_are_dimmed_and_selected_ones_are_not() {
         "both nodes are bright without a selection"
     );
 
-    renderer.set_selection(&ctx.device, &ctx.queue, &[1, 0], &[0]);
+    renderer.set_dimming(&ctx.device, &ctx.queue, Some(&[1, 0]), Some(&[0]));
     renderer.set_camera(&ctx.queue, &camera);
     let dimmed = render_rgba(&ctx, &renderer);
     assert_eq!(
@@ -116,7 +116,7 @@ fn unselected_nodes_are_dimmed_and_selected_ones_are_not() {
         "the unselected node is dimmed"
     );
 
-    renderer.set_selection(&ctx.device, &ctx.queue, &[0, 0], &[0]);
+    renderer.set_dimming(&ctx.device, &ctx.queue, Some(&[0, 0]), Some(&[0]));
     renderer.set_camera(&ctx.queue, &camera);
     let empty = render_rgba(&ctx, &renderer);
     assert!(
@@ -129,7 +129,7 @@ fn unselected_nodes_are_dimmed_and_selected_ones_are_not() {
     assert_eq!(brightness(&off, ax, ay), a0, "dimming can be switched off");
 
     renderer.set_dim_alpha(&ctx.queue, 0.25, 0.1);
-    renderer.clear_selection(&ctx.queue);
+    renderer.set_dimming(&ctx.device, &ctx.queue, None, None);
     let cleared = render_rgba(&ctx, &renderer);
     assert_eq!(
         brightness(&cleared, bx, by),
@@ -246,7 +246,7 @@ fn selecting_nodes_reports_counts_and_validates_indices() {
         scene.select_nodes(&ctx.device, &ctx.queue, &[9], SelectOp::Add),
         Err(SceneError::Selection(_))
     ));
-    scene.clear_selection(&ctx.queue);
+    scene.clear_selection(&ctx.device, &ctx.queue);
     assert!(!scene.selection().is_active());
 }
 
@@ -371,7 +371,7 @@ fn a_capture_shows_the_dimming() {
         after < before,
         "the unselected node is darker in the exported image ({after} < {before})"
     );
-    scene.set_dim_unselected(&ctx.queue, false);
+    scene.set_dim_unselected(&ctx.device, &ctx.queue, false);
     assert_eq!(px(&mut scene, &ctx, [30.0, 0.0]), before, "dimming off");
 }
 

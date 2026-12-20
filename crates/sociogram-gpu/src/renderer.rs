@@ -4,6 +4,7 @@ use sociogram_core::Camera;
 use wgpu::util::DeviceExt;
 
 mod bindings;
+mod dimming;
 mod node_style;
 use bindings::{
     flag_buffer, look_words, node_buffer, selection_bind, style_layout, vertex_bgl_entry,
@@ -60,8 +61,10 @@ pub struct Renderer {
     dim_buffer: wgpu::Buffer,
     /// Alpha multipliers for unselected nodes and links.
     dim_alpha: [f32; 2],
-    /// True while a selection is active (dimming applies).
+    /// True while nodes outside the selection are dimmed.
     dim_active: bool,
+    /// True while some links are greyed out.
+    link_dim_active: bool,
 }
 
 impl Renderer {
@@ -231,6 +234,7 @@ impl Renderer {
             dim_buffer,
             dim_alpha: [DIM_NODE_ALPHA, DIM_LINK_ALPHA],
             dim_active: false,
+            link_dim_active: false,
         }
     }
 
@@ -270,16 +274,6 @@ impl Renderer {
             .segments(self.links.as_ref().map_or(0, |(_, n)| *n as usize))
     }
 
-    fn write_dim(&self, queue: &wgpu::Queue) {
-        let v = [
-            if self.dim_active { 1.0f32 } else { 0.0 },
-            self.dim_alpha[0],
-            self.dim_alpha[1],
-            0.0,
-        ];
-        queue.write_buffer(&self.dim_buffer, 0, bytemuck::cast_slice(&v));
-    }
-
     fn rebuild_selection_bind(&mut self, device: &wgpu::Device) {
         self.selection_bind = selection_bind(
             device,
@@ -315,42 +309,6 @@ impl Renderer {
 
     pub fn set_image_look(&mut self, look: ImageLook) {
         self.node_style.set_look(look);
-    }
-
-    /// Dim everything outside the selection. `node_flags` has one 0/1 word per
-    /// node, `link_flags` one per link *instance* (not per edge).
-    pub fn set_selection(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        node_flags: &[u32],
-        link_flags: &[u32],
-    ) {
-        self.node_flags = flag_buffer(device, node_flags);
-        self.link_flags = flag_buffer(device, link_flags);
-        self.rebuild_selection_bind(device);
-        self.dim_active = true;
-        self.write_dim(queue);
-    }
-
-    /// No selection: draw everything normally.
-    pub fn clear_selection(&mut self, queue: &wgpu::Queue) {
-        self.dim_active = false;
-        self.write_dim(queue);
-    }
-
-    /// New data: the old flag buffers are meaningless. Turns dimming off; the
-    /// next `set_camera` writes that to the GPU.
-    pub fn reset_selection_state(&mut self) {
-        self.dim_active = false;
-    }
-
-    /// Alpha multipliers (0..=1) for unselected nodes and links. `1.0, 1.0`
-    /// draws them normally even while a selection is active.
-    pub fn set_dim_alpha(&mut self, queue: &wgpu::Queue, nodes: f32, links: f32) {
-        let clamp = |v: f32| if v.is_nan() { 1.0 } else { v.clamp(0.0, 1.0) };
-        self.dim_alpha = [clamp(nodes), clamp(links)];
-        self.write_dim(queue);
     }
 
     /// Fade links out between `start_px` and `end_px` of on-screen length, and

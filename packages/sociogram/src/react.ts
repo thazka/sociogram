@@ -102,6 +102,7 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
     // Create-time only: changing these later does not remount the view.
     if (given?.dragHeat !== undefined) options.dragHeat = given.dragHeat;
     if (given?.clickSelection !== undefined) options.clickSelection = given.clickSelection;
+    if (given?.selectLinkOnClick !== undefined) options.selectLinkOnClick = given.selectLinkOnClick;
     if (given?.dimUnselected !== undefined) options.dimUnselected = given.dimUnselected;
     if (given?.simulationEnabled !== undefined) options.simulationEnabled = given.simulationEnabled;
     if (given?.layout !== undefined) options.layout = given.layout;

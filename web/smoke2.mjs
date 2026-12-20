@@ -966,6 +966,32 @@ try {
   check("with hover switched off no link is reported", (await events("linkHover")).length === 0, JSON.stringify(await events("linkHover")));
   await page.evaluate(`window.__view.setLinkOptions({ hover: true })`);
 
+  // highlighting links, and what a link click selects
+  await page.evaluate(`(async () => { const v = window.__view; v.setData({ nodeCount: 4, edges: [0, 1, 2, 3], positions: new Float32Array([-60, 0, 60, 0, -60, -50, 60, -50]), sizes: new Float32Array(4).fill(3), linkWidths: { strategy: "single", default: 4 }, linkColors: { strategy: "single", default: "#00ff00" } }); v.fitView({ duration: 0 }); v.setZoom(1, { duration: 0 }); })()`);
+  await page.mouse.move(3, 3);
+  await sleep(400);
+  const marked = await page.evaluate(`(async () => {
+    const v = window.__view, t = window.__t;
+    const greens = async () => { const s = await t.shot(); return [t.px(s, 0, 0)[1], t.px(s, 0, -50)[1]]; };
+    const out = { all: await greens() };
+    v.setHighlightedLinks([1]); out.one = await greens();
+    v.setHighlightedLinks([]); out.none = await greens();
+    v.setHighlightedLinks(null); out.off = await greens();
+    try { v.setHighlightedLinks([2]); out.bad = "no error"; } catch (e) { out.bad = e instanceof RangeError ? "ok" : String(e); }
+    return out;
+  })()`);
+  check("highlighted links stay bright and the rest are greyed", eq(marked.all, [255, 255]) && marked.one[0] < 90 && marked.one[1] === 255 && marked.none.every((g) => g < 90) && eq(marked.off, [255, 255]) && marked.bad === "ok", JSON.stringify(marked));
+  const clickLink = async (mode) => {
+    await page.evaluate(`window.__view.clearSelection(); window.__view.setSelectLinkOnClick(${JSON.stringify(mode)}); window.__picks = []; window.__off?.(); window.__off = window.__view.on("selectionChange", (e) => window.__picks.push([e.nodes.length, e.linkCount]))`);
+    const p = await at(0, 0);
+    await page.mouse.click(p.x, p.y);
+    await sleep(300);
+    return page.evaluate("window.__picks");
+  };
+  const picked = { ends: await clickLink(true), single: await clickLink("single"), off: await clickLink(false) };
+  check("selectLinkOnClick chooses the link with its nodes, the link alone or nothing", eq(picked.ends, [[2, 1]]) && eq(picked.single, [[0, 1]]) && eq(picked.off, []), JSON.stringify(picked));
+  await page.evaluate("window.__off(); window.__view.clearSelection(); window.__view.setSelectLinkOnClick(true)");
+
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);
   check("invalid data throws a clear error", /invalid graph/i.test(bad), bad);

@@ -6,7 +6,7 @@ import type { CameraChange } from "./camera.js";
 import type { LabelOptions } from "./labels.js";
 import type { LinkOptions } from "./link-options.js";
 import type { StyleSpecs } from "./style-spec.js";
-import type { ClickSelection } from "./pointer.js";
+import type { ClickSelection, SelectLinkOnClick } from "./pointer.js";
 import type { LayoutSettings } from "./simulation.js";
 
 export interface GraphData extends StyleSpecs {
@@ -46,6 +46,11 @@ export interface SociogramOptions {
   dragHeat?: number;
   /** What clicking a node selects. Default `"node"`. */
   clickSelection?: ClickSelection;
+  /**
+   * What clicking a link selects: the link and its two nodes (`true`, default),
+   * the link alone (`"single"`) or nothing (`false`). No effect with `clickSelection: "none"`.
+   */
+  selectLinkOnClick?: SelectLinkOnClick;
   /** Dim everything outside the selection. Default `true`. */
   dimUnselected?: boolean;
   /** Run the force simulation. Omit for automatic: on when there are links or the data has no positions. */

@@ -32,6 +32,20 @@ pub enum SelectHit {
     None,
     Node(usize),
     Link(usize),
+    /// A link, while clicks on links select nothing.
+    Ignored,
+}
+
+/// What a click on a link selects.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum LinkClickSelection {
+    /// The link and the two nodes it joins.
+    #[default]
+    WithEnds,
+    /// The link alone.
+    Only,
+    /// Nothing: the selection stays as it is.
+    Off,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +64,9 @@ pub(super) struct InteractionState {
     grab_offset: [f32; 2],
     pub(super) drag_heat: f32,
     dim: bool,
+    link_click: LinkClickSelection,
+    /// One flag per edge while links are highlighted.
+    highlight: Option<Vec<bool>>,
 }
 
 impl Default for InteractionState {
@@ -62,6 +79,8 @@ impl Default for InteractionState {
             grab_offset: [0.0; 2],
             drag_heat: 0.3,
             dim: true,
+            link_click: LinkClickSelection::default(),
+            highlight: None,
         }
     }
 }
@@ -71,10 +90,12 @@ impl Scene {
     pub(super) fn reset_interaction(&mut self, nodes: usize, edges: usize) {
         let heat = self.interaction.drag_heat;
         let dim = self.interaction.dim;
+        let link_click = self.interaction.link_click;
         self.interaction = InteractionState {
             selection: Selection::new(nodes, edges),
             drag_heat: heat,
             dim,
+            link_click,
             ..Default::default()
         };
         // The renderer's flag buffers belong to the old graph.
@@ -176,31 +197,70 @@ impl Scene {
     }
 
     /// Choose whether unselected items are dimmed (default) or drawn normally.
-    pub fn set_dim_unselected(&mut self, queue: &wgpu::Queue, on: bool) {
+    pub fn set_dim_unselected(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, on: bool) {
         self.interaction.dim = on;
-        let (n, l) = if on {
-            (DIM_NODE_ALPHA, DIM_LINK_ALPHA)
-        } else {
-            (1.0, 1.0)
-        };
-        self.renderer.set_dim_alpha(queue, n, l);
+        let nodes = if on { DIM_NODE_ALPHA } else { 1.0 };
+        // Links keep their alpha: a highlight greys them whatever this says.
+        self.renderer.set_dim_alpha(queue, nodes, DIM_LINK_ALPHA);
+        self.push_dimming(device, queue);
     }
 
-    /// Upload the selection flags (indexed by node and by link instance).
-    fn push_selection(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
-        let sel = &self.interaction.selection;
-        if !sel.is_active() {
-            self.renderer.clear_selection(queue);
-            return;
-        }
-        let nodes: Vec<u32> = sel.node_flags().iter().map(|&f| f as u32).collect();
-        let mut links = vec![0u32; self.link_count];
-        for (edge, &instance) in self.interaction.edge_instance.iter().enumerate() {
-            if instance != u32::MAX && sel.link_flags()[edge] {
-                links[instance as usize] = 1;
+    /// Upload what is dimmed: nodes outside the selection, and links outside
+    /// the selection or outside the highlight.
+    fn push_dimming(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+        let state = &self.interaction;
+        let sel = &state.selection;
+        let nodes: Option<Vec<u32>> = sel
+            .is_active()
+            .then(|| sel.node_flags().iter().map(|&f| f as u32).collect());
+        let by_selection = sel.is_active() && state.dim;
+        let highlight = state.highlight.as_deref();
+        let links = (by_selection || highlight.is_some()).then(|| {
+            let mut links = vec![0u32; self.link_count];
+            for (edge, &instance) in state.edge_instance.iter().enumerate() {
+                let bright = (!by_selection || sel.link_flags()[edge])
+                    && !highlight.is_some_and(|h| !h[edge]);
+                if instance != u32::MAX && bright {
+                    links[instance as usize] = 1;
+                }
             }
-        }
-        self.renderer.set_selection(device, queue, &nodes, &links);
+            links
+        });
+        self.renderer
+            .set_dimming(device, queue, nodes.as_deref(), links.as_deref());
+    }
+
+    /// Grey out every link not listed (an empty list greys all of them); `None`
+    /// draws them all normally again. Independent of the selection.
+    pub fn set_link_highlight(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        links: Option<&[u32]>,
+    ) -> Result<(), SceneError> {
+        let count = self.edge_count();
+        let highlight = match links {
+            None => None,
+            Some(links) => {
+                if links.len() > MAX_INDEX_LIST {
+                    return Err(too_many(links.len()));
+                }
+                let mut flags = vec![false; count];
+                for &link in links {
+                    *flags.get_mut(link as usize).ok_or_else(|| {
+                        invalid(format!("link {link} is out of range ({count} links)"))
+                    })? = true;
+                }
+                Some(flags)
+            }
+        };
+        self.interaction.highlight = highlight;
+        self.push_dimming(device, queue);
+        Ok(())
+    }
+
+    pub fn set_link_click_selection(&mut self, mode: LinkClickSelection) {
+        self.interaction.link_click = mode;
     }
 
     pub fn select_nodes(
@@ -225,7 +285,7 @@ impl Scene {
             ));
         };
         self.interaction.selection.apply_nodes(graph, indices, op)?;
-        self.push_selection(device, queue);
+        self.push_dimming(device, queue);
         Ok(self.summary())
     }
 
@@ -308,20 +368,25 @@ impl Scene {
             return Ok(SelectHit::Node(node));
         }
         if let Some(edge) = self.pick_link(x, y) {
+            let ends = match self.interaction.link_click {
+                LinkClickSelection::WithEnds => true,
+                LinkClickSelection::Only => false,
+                LinkClickSelection::Off => return Ok(SelectHit::Ignored),
+            };
             if let Some(graph) = &self.graph {
                 self.interaction
                     .selection
-                    .apply_link(graph, edge as u32, op, true)?;
-                self.push_selection(device, queue);
+                    .apply_link(graph, edge as u32, op, ends)?;
+                self.push_dimming(device, queue);
             }
             return Ok(SelectHit::Link(edge));
         }
         Ok(SelectHit::None)
     }
 
-    pub fn clear_selection(&mut self, queue: &wgpu::Queue) {
+    pub fn clear_selection(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         self.interaction.selection.clear();
-        self.renderer.clear_selection(queue);
+        self.push_dimming(device, queue);
     }
 
     /// Screen position (canvas pixels) of a node from the latest snapshot.

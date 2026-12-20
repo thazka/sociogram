@@ -3,8 +3,11 @@
 // runs only after the pointer has rested for a moment, and at most a few times
 // a second while the picture moves under a resting pointer.
 
+import { toIndices } from "./indices.js";
+import { linkClickCode } from "./link-click.js";
 import { DEFAULT_LINK_HOVER, linkHoverToArray, mergeLinkHover, splitLinkOptions } from "./link-options.js";
 import type { LinkOptions, ResolvedLinkHover, ResolvedLinkOptions } from "./link-options.js";
+import type { SelectLinkOnClick } from "./pointer.js";
 import { StyleMethods } from "./style-methods.js";
 import type { LinkEvent, SociogramEvents } from "./types.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
@@ -65,6 +68,22 @@ export abstract class LinkMethods extends StyleMethods {
   getFocusedLink(): number | null {
     const index = this.cameraEngine().focused_link();
     return index < 0 ? null : index;
+  }
+
+  /**
+   * Grey out every link not listed, whatever is selected; an empty list greys
+   * all of them and `null` draws them normally again. Nodes are not touched.
+   * Throws `RangeError`, changing nothing, for an unknown link.
+   */
+  setHighlightedLinks(indices: ArrayLike<number> | null): void {
+    const engine = this.cameraEngine();
+    if (indices === null) engine.clear_link_highlight();
+    else engine.set_link_highlight(toIndices(indices, engine.edge_count(), "link"));
+  }
+
+  /** What clicking a link selects; see `selectLinkOnClick`. */
+  setSelectLinkOnClick(mode: SelectLinkOnClick): void {
+    this.cameraEngine().set_link_click_selection(linkClickCode(mode));
   }
 
   /** The pointer moved (canvas pixels), or the picture under it did. */

@@ -403,7 +403,8 @@ impl Sociogram {
             .map_err(js_error)
     }
 
-    /// Select what is under the pointer. Returns 0 = nothing, 1 = a node, 2 = a link.
+    /// Select what is under the pointer. Returns 0 = nothing, 1 = a node, 2 = a
+    /// link, 3 = a link that clicks do not select.
     pub fn select_at(&mut self, x: f32, y: f32, neighbours: bool, op: u8) -> Result<u8, JsError> {
         let op = op_from(op)?;
         let inner = self.inner_mut()?;
@@ -415,12 +416,15 @@ impl Sociogram {
             SelectHit::None => 0,
             SelectHit::Node(_) => 1,
             SelectHit::Link(_) => 2,
+            SelectHit::Ignored => 3,
         })
     }
 
     pub fn clear_selection(&mut self) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner.scene.clear_selection(&inner.ctx.queue);
+        inner
+            .scene
+            .clear_selection(&inner.ctx.device, &inner.ctx.queue);
         Ok(())
     }
 
@@ -439,7 +443,9 @@ impl Sociogram {
     /// Dim everything outside the selection (default) or draw it normally.
     pub fn set_dim_unselected(&mut self, on: bool) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner.scene.set_dim_unselected(&inner.ctx.queue, on);
+        inner
+            .scene
+            .set_dim_unselected(&inner.ctx.device, &inner.ctx.queue, on);
         Ok(())
     }
 

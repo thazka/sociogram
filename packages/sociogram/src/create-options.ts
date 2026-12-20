@@ -2,6 +2,7 @@
 // `SociogramView`. Bad options throw `RangeError` and free the engine again.
 
 import { WebGpuUnsupportedError } from "./errors.js";
+import { linkClickCode } from "./link-click.js";
 import { DEFAULT_LABEL_OPTIONS, resolveLabelOptions } from "./labels.js";
 import { DEFAULT_LINK_HOVER, linkOptionsFromArray, linkOptionsToArray, mergeLinkHover, mergeLinkOptions, splitLinkOptions } from "./link-options.js";
 import { clampSide } from "./resize.js";
@@ -14,6 +15,7 @@ function applyCreateOptions(engine: Sociogram, options: SociogramOptions): void 
   if (!Number.isFinite(heat) || heat < 0 || heat > 1) throw new RangeError("dragHeat must be between 0 and 1");
   engine.set_drag_heat(heat);
   engine.set_dim_unselected(options.dimUnselected ?? true);
+  engine.set_link_click_selection(linkClickCode(options.selectLinkOnClick ?? true));
   if (options.simulationEnabled !== undefined) engine.set_simulation_enabled(options.simulationEnabled ? 1 : 2);
   if (options.layout !== undefined) {
     const merged = mergeSettings(settingsFromArray(engine.layout_settings()), options.layout);

@@ -17,7 +17,9 @@ mod simulation;
 mod style;
 
 use camera_move::CameraMove;
-pub use interaction::{SelectHit, SelectionSummary, MAX_INDEX_LIST, MAX_POLYGON_VERTICES};
+pub use interaction::{
+    LinkClickSelection, SelectHit, SelectionSummary, MAX_INDEX_LIST, MAX_POLYGON_VERTICES,
+};
 pub use labels::MAX_LABELS;
 pub use simulation::SimulationState;
 

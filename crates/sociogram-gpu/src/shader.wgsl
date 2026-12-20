@@ -5,8 +5,8 @@ struct Camera { view: vec4<f32>, viewport: vec4<f32> };
 @group(1) @binding(0) var<storage, read> positions: array<vec2<f32>>;
 
 // Selection state. One word per node and per link instance (0 or 1).
-// dim.v.x = 1 while a selection is active; dim.v.y and dim.v.z are the alpha
-// multipliers for unselected nodes and links.
+// dim.v.x = 1 while nodes are dimmed and dim.v.w = 1 while links are; dim.v.y
+// and dim.v.z are the alpha multipliers for dimmed nodes and links.
 @group(2) @binding(0) var<storage, read> node_flags: array<u32>;
 @group(2) @binding(1) var<storage, read> link_flags: array<u32>;
 struct Dim { v: vec4<f32> };
@@ -357,7 +357,7 @@ fn vs_link_plain(
     let px = mix(pa, pb, c.x * 0.5 + 0.5) + vec2<f32>(-dir.y, dir.x) * c.y * half_w;
     o.clip = vec4<f32>(px / (cam.viewport.xy * 0.5), 0.0, 1.0);
     var shade = 1.0;
-    if (dim.v.x > 0.5 && link_flags[ii] == 0u) {
+    if (dim.v.w > 0.5 && link_flags[ii] == 0u) {
         shade = dim.v.z;
     }
     o.color = vec4<f32>(inst.color.rgb, inst.color.a * visibility * shade);
@@ -427,7 +427,7 @@ fn vs_link(
     o.clip = vec4<f32>(px / (cam.viewport.xy * 0.5), 0.0, 1.0);
     var shade = 1.0;
     // A hovered link drawn on top (style bit 8) is not dimmed with the others.
-    if (dim.v.x > 0.5 && link_flags[ii] == 0u && (inst.style & 8u) == 0u) {
+    if (dim.v.w > 0.5 && link_flags[ii] == 0u && (inst.style & 8u) == 0u) {
         shade = dim.v.z;
     }
     var rgb = inst.color.rgb;

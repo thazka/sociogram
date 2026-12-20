@@ -22,7 +22,7 @@ function setup(config: Partial<PointerConfig> = {}) {
     panBy: vi.fn(),
     selectRect: vi.fn(),
     selectPolygon: vi.fn(),
-    selectAt: vi.fn((): "none" | "node" | "link" => "none"),
+    selectAt: vi.fn((): "none" | "node" | "link" | "ignored" => "none"),
     clearSelection: vi.fn(),
     hasSelection: vi.fn(() => false),
     toWorld: vi.fn((x: number, y: number) => [x / 10, y / 10] as const),
@@ -102,6 +102,16 @@ describe("PointerMachine", () => {
     machine.up(at(10, 10));
     expect(engine.clearSelection).toHaveBeenCalledTimes(1);
     expect(hooks.selectionChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves the selection alone when a click hits a link that clicks do not select", () => {
+    const { engine, hooks, machine } = setup();
+    engine.hasSelection.mockReturnValue(true);
+    engine.selectAt.mockReturnValue("ignored");
+    machine.down(at(10, 10));
+    machine.up(at(10, 10));
+    expect(engine.clearSelection).not.toHaveBeenCalled();
+    expect(hooks.selectionChanged).not.toHaveBeenCalled();
   });
 
   it("does not select on click when clickSelection is none, but still reports the click", () => {

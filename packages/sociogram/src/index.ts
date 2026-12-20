@@ -31,7 +31,7 @@ export type {
   NodeSizeSpec,
   NodeSizeStrategy,
 } from "./style-spec.js";
-export type { ClickSelection, SelectOp, SelectionTool } from "./pointer.js";
+export type { ClickSelection, SelectLinkOnClick, SelectOp, SelectionTool } from "./pointer.js";
 // Building blocks for wrappers of other frameworks (Svelte, Solid, ...).
 export { mountSociogram } from "./mount.js";
 export type { MountCallbacks, MountConfig, MountErrorPhase, MountProps, Mounted } from "./mount.js";

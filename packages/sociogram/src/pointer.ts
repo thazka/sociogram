@@ -8,6 +8,8 @@
 
 export type SelectionTool = "none" | "rectangle" | "lasso";
 export type ClickSelection = "node" | "neighbours" | "none";
+/** What clicking a link selects: the link and its nodes, the link alone, or nothing. */
+export type SelectLinkOnClick = boolean | "single";
 export type SelectOp = "replace" | "add" | "remove";
 
 /** Pointer movement (CSS pixels) below which a press counts as a click. */
@@ -41,7 +43,7 @@ export interface PointerEngine {
   panBy(dx: number, dy: number): void;
   selectRect(x0: number, y0: number, x1: number, y1: number, op: SelectOp): void;
   selectPolygon(xy: Float32Array, op: SelectOp): void;
-  selectAt(x: number, y: number, neighbours: boolean, op: SelectOp): "none" | "node" | "link";
+  selectAt(x: number, y: number, neighbours: boolean, op: SelectOp): "none" | "node" | "link" | "ignored";
   clearSelection(): void;
   hasSelection(): boolean;
   toWorld(x: number, y: number): readonly [number, number];
@@ -232,9 +234,9 @@ export class PointerMachine {
     if (mode === "none") return;
     const op = opOf(e);
     const found = engine.selectAt(e.x, e.y, mode === "neighbours", op);
-    if (found !== "none") {
+    if (found === "node" || found === "link") {
       hooks.selectionChanged();
-    } else if (op === "replace" && engine.hasSelection()) {
+    } else if (found === "none" && op === "replace" && engine.hasSelection()) {
       engine.clearSelection();
       hooks.selectionChanged();
     }

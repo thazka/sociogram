@@ -97,7 +97,7 @@ view.on("nodeDragEnd", ({ index, x, y }) => console.log(index, x, y)); // world 
 - A selection with nothing in it still dims everything. `clearSelection()` removes the dimming.
 - Index lists are validated: an unknown, fractional or negative index throws a `RangeError` and changes nothing. New data (`setData`) clears pins and selection.
 - In the wrappers: `dragNodes`, `pinnedNodes` and `selectionTool` are props (keep the `pinnedNodes` array reference stable; a new array re-applies the pins), and `selectionChange`, `nodeDragStart`, `nodeDrag`, `nodeDragEnd` are events (`onSelectionChange` and so on in React, lower case on the Web Component). `dragHeat`, `clickSelection` and `dimUnselected` go in `options` and are read when the view is created.
-- Limits: picking and selection use a position snapshot that can lag the GPU by a few frames while the layout is running, so a node can jump slightly when a drag starts; "single" variants of area and link selection are not exposed; touch gestures (pinch) and keyboard selection are not implemented.
+- Limits: picking and selection use a position snapshot that can lag the GPU by a few frames while the layout is running, so a node can jump slightly when a drag starts; "single" variants of area selection are not exposed; touch gestures (pinch) and keyboard selection are not implemented.
 
 ## Controlling the simulation
 
@@ -263,7 +263,16 @@ view.setLinkOptions({ hover: false });               // do not look for the link
 - **Focus.** `setFocusedLink(index)` throws a `RangeError` for an index that is not a link of the current data; new data clears the focus and any hover. Both are drawn on top of the other links, wider, and are not dimmed by a selection.
 - **Cost.** The search looks at every link. To keep that cheap, the engine uses grids over the links when it has seen a search take longer than 12 ms on this machine and the layout is not moving the nodes. A grid is built once for a set of positions (about 0.1 s for 300,000 links, 0.2 s for 1,000,000; several times that on a slow CPU, once) and then finds the link in a fraction of a millisecond. If grids turn out not to be at least 30% faster, as with links that run across the whole picture, they are given up for that data. Measured in headless Chrome on an integrated GPU machine, per search, with the CPU slowed 4 times (a rough stand-in for a weak laptop) in brackets: 300,000 short links 3.3 ms (27 ms) scanning, 0.1 ms (0.4 ms) with grids; 1,000,000 short links 14 ms (83 ms) scanning, 0.2 ms (1.4 ms) with grids; 300,000 links up to a whole row long 6.5 ms (41 ms), 2.4 ms (12 ms) with grids; 300,000 links between random positions 9 ms (128 ms), where grids do not help and are given up. Curved links cost more (short ones: 6.8 ms and 46 ms scanning). Building a grid once holds the page for the times above, longer for curves: 1.2 s for 300,000 curved links on the slowed CPU. `hover: false` switches the search off.
 - Hover is mouse only. There is no keyboard way to hover; `setFocusedLink` and the `linkClick` data cover that from your own controls.
-- Not included: greying out the other links without a selection (`highlightedLinkIndices` in other libraries) and selecting a link without its two nodes.
+
+### Highlighting links, and what a click selects
+
+```ts
+view.setHighlightedLinks([3, 4]); // every other link is greyed out; [] greys all; null restores
+view.setSelectLinkOnClick("single"); // true (default) | "single" | false; also a create option
+```
+
+- Highlighting is independent of the selection and of `dimUnselected`, and leaves nodes alone. With both a selection and a highlight, a link stays bright only if both keep it. Hovered and focused links are never greyed. New data clears the highlight, and an unknown index throws a `RangeError` and changes nothing.
+- `selectLinkOnClick`: `true` selects the link and its two nodes; `"single"` selects the link alone (so every node is dimmed); `false` leaves the selection as it is when a link is clicked. Shift adds and Alt removes, as for nodes. `linkClick` fires in all three cases. It has no effect with `clickSelection: "none"`, and `"neighbours"` only applies to nodes.
 
 ## Labels
 

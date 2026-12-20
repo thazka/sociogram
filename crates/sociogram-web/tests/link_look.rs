@@ -141,7 +141,7 @@ fn a_curved_link_leaves_the_straight_line_and_can_still_be_clicked() {
         )
         .unwrap();
     assert_eq!(hit, SelectHit::Link(0), "the click follows the curve");
-    s.clear_selection(&ctx.queue);
+    s.clear_selection(&ctx.device, &ctx.queue);
     let chord = s.camera().world_to_screen([0.0, 0.0]);
     let miss = s
         .select_at(

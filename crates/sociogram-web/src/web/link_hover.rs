@@ -2,6 +2,7 @@
 //! are in TypeScript. Input checks live in `Scene`.
 
 use super::{js_error, Sociogram};
+use crate::LinkClickSelection;
 use wasm_bindgen::prelude::*;
 
 /// `-1` is no link.
@@ -60,6 +61,37 @@ impl Sociogram {
             .scene
             .focused_link()
             .map_or(-1, |i| i as i32))
+    }
+
+    /// Grey out every link not listed; an empty list greys all of them.
+    pub fn set_link_highlight(&mut self, links: &[u32]) -> Result<(), JsError> {
+        let inner = self.inner_mut()?;
+        inner
+            .scene
+            .set_link_highlight(&inner.ctx.device, &inner.ctx.queue, Some(links))
+            .map_err(js_error)
+    }
+
+    /// Draw every link normally again.
+    pub fn clear_link_highlight(&mut self) -> Result<(), JsError> {
+        let inner = self.inner_mut()?;
+        inner
+            .scene
+            .set_link_highlight(&inner.ctx.device, &inner.ctx.queue, None)
+            .map_err(js_error)
+    }
+
+    /// What a click on a link selects: 0 = the link and its nodes, 1 = the
+    /// link alone, 2 = nothing.
+    pub fn set_link_click_selection(&mut self, mode: u8) -> Result<(), JsError> {
+        let mode = match mode {
+            0 => LinkClickSelection::WithEnds,
+            1 => LinkClickSelection::Only,
+            2 => LinkClickSelection::Off,
+            _ => return Err(JsError::new("unknown link click mode")),
+        };
+        self.inner_quiet()?.scene.set_link_click_selection(mode);
+        Ok(())
     }
 
     /// `[r, g, b, a, hover width, focus width]`; the colour `NaN` for the link's own.

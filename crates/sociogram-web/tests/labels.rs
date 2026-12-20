@@ -113,7 +113,7 @@ fn a_selection_changes_who_is_labelled_and_who_is_dimmed() {
     let only = s.label_picks(&[], 2, 0, 100, false).unwrap();
     assert_eq!(only.len(), 1);
     // Clearing the selection brings the normal order and no dimming back.
-    s.clear_selection(&ctx.queue);
+    s.clear_selection(&ctx.device, &ctx.queue);
     assert!(s
         .label_picks(&[], 2, 0, 100, true)
         .unwrap()

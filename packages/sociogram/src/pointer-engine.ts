@@ -3,7 +3,7 @@ import type { Sociogram } from "./wasm/sociogram_web.js";
 
 /** Operation codes understood by the wasm engine. */
 export const OP_CODE: Record<SelectOp, number> = { replace: 0, add: 1, remove: 2 };
-const HITS = ["none", "node", "link"] as const;
+const HITS = ["none", "node", "link", "ignored"] as const;
 
 /** Adapts the wasm engine to the small interface the pointer state machine needs. */
 export function adaptEngine(engine: Sociogram): PointerEngine {

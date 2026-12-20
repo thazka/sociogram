@@ -90,6 +90,7 @@ export const Sociogram = defineComponent({
       const given = props.options;
       if (given?.dragHeat !== undefined) options.dragHeat = given.dragHeat;
       if (given?.clickSelection !== undefined) options.clickSelection = given.clickSelection;
+      if (given?.selectLinkOnClick !== undefined) options.selectLinkOnClick = given.selectLinkOnClick;
       if (given?.dimUnselected !== undefined) options.dimUnselected = given.dimUnselected;
       if (given?.simulationEnabled !== undefined) options.simulationEnabled = given.simulationEnabled;
       if (given?.layout !== undefined) options.layout = given.layout;

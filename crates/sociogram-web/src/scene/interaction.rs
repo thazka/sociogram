@@ -2,6 +2,7 @@
 //! Pointer positions are canvas (drawing-buffer) pixels, as for `Scene::pick`.
 
 use super::{Scene, SceneError, PICK_RADIUS_PX};
+use sociogram_core::update::{carry, ChangePlan, REMOVED};
 use sociogram_core::{nodes_in_polygon, nodes_in_rect, SelectOp, Selection};
 use sociogram_gpu::{DIM_LINK_ALPHA, DIM_NODE_ALPHA};
 
@@ -196,6 +197,31 @@ impl Scene {
         }
     }
 
+    /// The graph changed: pins, selection and highlight follow their items.
+    pub(super) fn remap_interaction(
+        &mut self,
+        plan: &ChangePlan,
+        edges: usize,
+        edge_instance: Vec<u32>,
+    ) -> Vec<u32> {
+        let state = &mut self.interaction;
+        let nodes = plan.node_count;
+        state
+            .selection
+            .remap(&plan.node_map, &plan.edge_map, nodes, edges);
+        if let Some(h) = &mut state.highlight {
+            *h = carry(h, &plan.edge_map, edges, |_| false);
+        }
+        state.pinned = state
+            .pinned
+            .iter()
+            .map(|&i| plan.node_map[i as usize])
+            .filter(|&i| i != REMOVED)
+            .collect();
+        state.edge_instance = edge_instance;
+        state.pinned.clone()
+    }
+
     /// Choose whether unselected items are dimmed (default) or drawn normally.
     pub fn set_dim_unselected(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, on: bool) {
         self.interaction.dim = on;
@@ -207,7 +233,7 @@ impl Scene {
 
     /// Upload what is dimmed: nodes outside the selection, and links outside
     /// the selection or outside the highlight.
-    fn push_dimming(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub(super) fn push_dimming(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let state = &self.interaction;
         let sel = &state.selection;
         let nodes: Option<Vec<u32>> = sel

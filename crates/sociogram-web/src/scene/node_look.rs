@@ -5,6 +5,7 @@
 use super::interaction::invalid;
 use super::{Scene, SceneError};
 use sociogram_core::shapes::{IMAGE_CELL, MAX_IMAGES, SHAPE_COUNT};
+use sociogram_core::update::carry;
 use sociogram_gpu::{ImageLook, NodeExtra};
 
 /// Shape and image of every node.
@@ -38,8 +39,23 @@ impl NodeLookState {
             .fold(0.0, f32::max)
     }
 
+    /// The graph changed: shapes and pictures stay with their nodes, added
+    /// nodes are circles without one. Pictures on their way still arrive.
+    pub(super) fn remap(&mut self, node_map: &[u32], nodes: usize) {
+        if !self.shapes.is_empty() {
+            self.shapes = carry(&self.shapes, node_map, nodes, |_| 0);
+        }
+        if !self.slots.is_empty() {
+            self.slots = carry(&self.slots, node_map, nodes, |_| -1);
+            self.radii = carry(&self.radii, node_map, nodes, |_| 0.0);
+        }
+        self.dirty = true;
+    }
+
     fn records(&self, node_count: usize) -> Vec<NodeExtra> {
-        (0..node_count)
+        // All circles and no pictures: nothing to send.
+        let plain = self.shapes.is_empty() && self.slots.is_empty();
+        (0..if plain { 0 } else { node_count })
             .map(|i| {
                 let shape = f32::from(self.shapes.get(i).copied().unwrap_or(0));
                 match self.image_of(i) {

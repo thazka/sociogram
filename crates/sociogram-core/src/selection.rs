@@ -159,6 +159,13 @@ impl Selection {
             .collect()
     }
 
+    /// The graph changed: flags move with their items (see
+    /// [`crate::update::ChangePlan`]); added items are not selected.
+    pub fn remap(&mut self, node_map: &[u32], edge_map: &[u32], nodes: usize, edges: usize) {
+        self.nodes = crate::update::carry(&self.nodes, node_map, nodes, |_| false);
+        self.links = crate::update::carry(&self.links, edge_map, edges, |_| false);
+    }
+
     pub fn clear(&mut self) {
         self.nodes.fill(false);
         self.links.fill(false);

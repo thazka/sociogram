@@ -110,6 +110,18 @@ impl Scene {
         self.graph.as_ref()?.edges().get(index).copied()
     }
 
+    /// The graph changed: the focus follows its link, the hover is looked for
+    /// again. The caller rebuilds what is drawn.
+    pub(super) fn remap_link_emphasis(&mut self, edge_map: &[u32]) {
+        let state = &mut self.emphasis;
+        state.hovered = None;
+        state.focused = state
+            .focused
+            .and_then(|i| edge_map.get(i))
+            .filter(|&&i| i != sociogram_core::update::REMOVED)
+            .map(|&i| i as usize);
+    }
+
     /// New data: nothing is hovered or focused any more.
     pub(super) fn reset_link_emphasis(&mut self, device: &wgpu::Device) {
         self.emphasis.hovered = None;

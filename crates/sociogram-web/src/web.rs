@@ -19,6 +19,7 @@ mod links;
 mod node_look;
 mod simulation;
 mod style;
+mod update;
 
 fn js_error(e: impl Display) -> JsError {
     JsError::new(&e.to_string())

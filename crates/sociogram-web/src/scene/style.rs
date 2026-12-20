@@ -11,6 +11,7 @@ use sociogram_core::style::{
     DEFAULT_SIZE_RANGE, DEFAULT_WIDTH_RANGE, FALLBACK_NODE_COLOR, FALLBACK_NODE_SIZE,
     UNKNOWN_COLOR,
 };
+use sociogram_core::update::carry;
 use sociogram_core::Graph;
 use sociogram_gpu::{link_instances, node_instances, LinkInstance};
 
@@ -44,6 +45,26 @@ impl StyleState {
                 0.0
             },
         }
+    }
+
+    /// The graph changed: every kept item keeps its look. Added nodes look as
+    /// their data says, added links as links do by default.
+    pub(super) fn remap(
+        &mut self,
+        node_map: &[u32],
+        edge_map: &[u32],
+        graph: &Graph,
+        link_color: Color,
+        link_width: f32,
+    ) {
+        let (n, m) = (graph.node_count(), graph.edge_count());
+        self.node_sizes = carry(&self.node_sizes, node_map, n, |i| graph.sizes()[i]);
+        self.node_colors = carry(&self.node_colors, node_map, n, |i| graph.colors()[i]);
+        self.link_colors = carry(&self.link_colors, edge_map, m, |_| link_color);
+        self.link_widths = carry(&self.link_widths, edge_map, m, |_| link_width);
+        self.link_patterns = carry(&self.link_patterns, edge_map, m, |_| 0);
+        self.link_arrows = carry(&self.link_arrows, edge_map, m, |_| 0);
+        self.widths_changed();
     }
 
     pub(super) fn size_of(&self, node: usize) -> f32 {
@@ -158,7 +179,7 @@ impl Scene {
         self.graph.as_ref().map_or(0, |g| g.edge_count())
     }
 
-    fn upload_nodes(&mut self, device: &wgpu::Device) {
+    pub(super) fn upload_nodes(&mut self, device: &wgpu::Device) {
         let nodes = node_instances(&self.style.node_sizes, &self.style.node_colors);
         self.renderer.set_nodes(device, &nodes);
         self.update_pick_extent();

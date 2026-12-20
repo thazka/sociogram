@@ -72,6 +72,17 @@ impl Scene {
         };
     }
 
+    /// The graph changed: warm the layout a little, so added nodes settle
+    /// without shaking the rest. A paused or stopped simulation stays so.
+    pub(super) fn warm_after_change(&mut self, has_links: bool, energy: f32) -> f32 {
+        self.simulation.has_links = has_links;
+        if self.simulation.paused || self.simulation.halted || !self.simulation.enabled() {
+            energy
+        } else {
+            energy.max(SETTINGS_HEAT)
+        }
+    }
+
     pub fn simulation_available(&self) -> bool {
         self.layout.is_some() && self.simulation.enabled()
     }

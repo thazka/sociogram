@@ -61,6 +61,12 @@ export abstract class LabelMethods extends CameraMethods {
     labels.setFocused(-1);
   }
 
+  /** The graph changed (see `LabelController.remap`). */
+  protected labelsRemap(nodeMap: Int32Array, count: number, added: readonly string[] | undefined): void {
+    if (this.#labels === undefined && added === undefined) return;
+    this.#controller().remap(nodeMap, count, added);
+  }
+
   protected labelsHover(index: number): void {
     this.#labels?.setHovered(index);
   }

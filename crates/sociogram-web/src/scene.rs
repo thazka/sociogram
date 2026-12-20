@@ -15,6 +15,7 @@ mod link_look;
 mod node_look;
 mod simulation;
 mod style;
+mod update;
 
 use camera_move::CameraMove;
 pub use interaction::{
@@ -22,6 +23,7 @@ pub use interaction::{
 };
 pub use labels::MAX_LABELS;
 pub use simulation::SimulationState;
+pub use update::{Change, Updated};
 
 use crate::lod::{adapt_lod, auto_space_half, LinkFade, LINK_FADE_AUTO_MIN_LINKS};
 use capture::CaptureJob;
@@ -132,6 +134,7 @@ pub struct Scene {
     auto_fit: bool,
     /// One number per node that ranks it for labelling.
     label_weights: Vec<f32>,
+    weights_from: labels::WeightsFrom,
     /// The current colours and sizes of nodes and links.
     style: style::StyleState,
     /// Version of the node positions in `snapshot`: it changes with them.
@@ -192,6 +195,7 @@ impl Scene {
             readback: None,
             auto_fit: true,
             label_weights: Vec::new(),
+            weights_from: Default::default(),
             style: Default::default(),
             link_look: Default::default(),
             snapshot_version: 0,
@@ -263,6 +267,11 @@ impl Scene {
         self.reset_interaction(graph.node_count(), graph.edge_count());
         self.reset_simulation(graph.edge_count() > 0, has_positions);
         self.label_weights = labels::default_weights(&graph, sizes_given);
+        self.weights_from = if sizes_given {
+            labels::WeightsFrom::Sizes
+        } else {
+            labels::WeightsFrom::Degree
+        };
         self.style =
             style::StyleState::from_graph(&graph, self.options.link_color, self.options.link_width);
         self.interaction.edge_instance = sociogram_gpu::edge_instance_map(&graph);

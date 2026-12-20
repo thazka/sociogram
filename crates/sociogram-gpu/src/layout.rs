@@ -4,6 +4,8 @@ use sociogram_core::grid_layout::total_cells;
 use sociogram_core::{Graph, GridLayoutConfig, LayoutConfig};
 use wgpu::util::DeviceExt;
 
+mod carry;
+
 /// Per-cell fixed-point sums are `i32`; this many nodes in a single cell
 /// (`FIXED_SCALE` = 4096 per node) is the most that cannot overflow.
 pub const MAX_GPU_NODES: usize = 500_000;
@@ -42,6 +44,8 @@ pub struct GpuLayout {
     /// A node held at a world position (a drag), with the heat floor kept while held.
     held: Option<(u32, [f32; 2])>,
     heat_floor: f32,
+    /// Kept to hand the motion over to a layout of a changed graph.
+    velocities: wgpu::Buffer,
 }
 
 fn storage_init(
@@ -160,7 +164,7 @@ impl GpuLayout {
             device,
             "velocities",
             &vec![0u8; n * std::mem::size_of::<[f32; 2]>()],
-            wgpu::BufferUsages::empty(),
+            both,
         );
         let cells = storage_init(
             device,
@@ -257,7 +261,13 @@ impl GpuLayout {
             pinned,
             held: None,
             heat_floor: 0.0,
+            velocities: vel,
         })
+    }
+
+    /// Half the side of the square the layout works in.
+    pub fn space_half(&self) -> f32 {
+        self.config.space_half
     }
 
     pub fn alpha(&self) -> f32 {

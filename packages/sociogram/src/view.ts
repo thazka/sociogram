@@ -7,7 +7,7 @@ import { OP_CODE } from "./pointer-engine.js";
 import { wirePointer } from "./pointer-wiring.js";
 import { observeCanvasSize } from "./resize.js";
 import { EventHub } from "./event-hub.js";
-import { LinkMethods } from "./link-methods.js";
+import { DataMethods } from "./data-methods.js";
 import { checkLabels, checkWeights } from "./labels.js";
 import { waitForIdle } from "./idle.js";
 import { wheelHandler } from "./wheel.js";
@@ -59,7 +59,7 @@ function loadWasm(url: string | URL | undefined): Promise<unknown> {
 
 export { WasmLoadError, WebGpuUnsupportedError };
 
-export class SociogramView extends LinkMethods {
+export class SociogramView extends DataMethods {
   readonly #canvas: HTMLCanvasElement;
   readonly #maxPixelRatio: number;
   readonly #events = new EventHub<SociogramEvents>();
@@ -123,7 +123,15 @@ export class SociogramView extends LinkMethods {
     applyStyles(engine);
     if (weights !== undefined) engine.set_label_weights(weights);
     this.labelsData(labels);
-    if (hadSelection) this.#emitSelection(); // new data starts without a selection
+    this.graphChanged(hadSelection); // new data starts without a selection
+  }
+
+  protected cancelGesture(): void {
+    this.#machine?.cancel();
+  }
+
+  protected graphChanged(hadSelection: boolean): void {
+    if (hadSelection) this.#emitSelection();
     this.#setHover(-1); // the hovered index belonged to the old graph
     this.linkDataReplaced();
     this.#syncSimulation();

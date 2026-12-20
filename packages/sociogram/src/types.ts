@@ -25,6 +25,37 @@ export interface GraphData extends StyleSpecs {
   labelWeights?: ArrayLike<number>;
 }
 
+/** What `updateData` changes. All indices are those from before the call. */
+export interface GraphChange {
+  addNodes?: {
+    count: number;
+    /** Two numbers per added node. Left out: next to the neighbours, else in the middle. */
+    positions?: Float32Array;
+    /** One radius per added node. */
+    sizes?: Float32Array;
+    /** RGBA (0..1), four numbers per added node. */
+    colors?: Float32Array;
+    labels?: readonly string[];
+    labelWeights?: ArrayLike<number>;
+  };
+  /** Flat `[source, target, ...]`; the k-th added node is `nodeCount + k`. */
+  addLinks?: ArrayLike<number>;
+  removeNodes?: ArrayLike<number>;
+  removeLinks?: ArrayLike<number>;
+}
+
+export interface GraphUpdate {
+  /** The new index of every node there was, -1 if it was removed. */
+  nodeMap: Int32Array;
+  /** The same for links. */
+  linkMap: Int32Array;
+  nodeCount: number;
+  linkCount: number;
+  /** Added nodes and links come after the kept ones. */
+  firstNewNode: number;
+  firstNewLink: number;
+}
+
 /**
  * How long links fade out (they dominate the cost of drawing large graphs).
  *

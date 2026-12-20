@@ -122,6 +122,25 @@ view.on("simulationTick", ({ energy, hoveredIndex, hoveredPosition }) => {});
 - **Still graphs cost almost nothing.** The engine draws a frame only when something changed: the layout is moving nodes, or the camera, data, selection, settings or size changed. A paused, stopped or cooled graph leaves the canvas as it is. (Measured in headless Chrome: paused or stopped uses the same CPU as an empty `requestAnimationFrame` loop.)
 - Not included yet: collision, cluster forces, impulses.
 
+## Adding and removing nodes and links
+
+```ts
+const { nodeMap, firstNewNode } = view.updateData({
+  addNodes: { count: 2, labels: ["Ada", "Grace"] }, // also positions, sizes, colors, labelWeights
+  addLinks: [0, 100, 100, 101], // the k-th added node is nodeCount + k
+  removeNodes: [3, 7],          // their links go with them
+  removeLinks: [12],
+});
+```
+
+- **Indices.** Everything you pass uses the indices from *before* the call. Afterwards the kept nodes and links close the gaps in their old order, and added ones follow. `nodeMap` and `linkMap` give the new index of every old item, or -1.
+- **What stays.** Kept nodes keep their position and movement; the camera does not move; pins, the selection, highlighted and focused links follow their items (`selectionChange` is sent if there is a selection). A running or settled layout is warmed a little; a paused or stopped one stays so. A drag or area selection in progress is cancelled.
+- **Where new nodes appear.** At `positions` if given, else next to the nodes they are linked to, else in the middle.
+- **How they look.** A style given without `values` or `fn` (for example `{ strategy: "degree" }` or `{ default: true }` for arrows) is applied again to the whole graph. Otherwise kept items keep their look and added ones get `colors` / `sizes` or the default; call the setter again to give them their own. Added nodes are circles without a picture, added links are not highlighted or selected.
+- **Errors.** Bad input throws `RangeError` and changes nothing.
+- **Cost.** Every call rebuilds the graph on the GPU, so it grows with the size of the graph, not of the change: collect changes into one call, and do not use it for dozens of updates a second on a large graph. Measured in headless Chrome on an integrated GPU, adding or removing 1 to 1000 nodes holds the page for about 6 ms at 10,000 nodes, 33 to 42 ms at 100,000 nodes and 300,000 links, and 70 to 90 ms at 200,000 nodes and 1,000,000 links. With the CPU slowed 4 times: about 30 ms, 0.25 to 0.33 s and 0.8 to 1.1 s. That is up to about half again as long as `setData` for the same graph. Run `node web/update-probe.mjs` to measure your machine.
+- **Frameworks.** The wrappers' `data` prop still replaces the graph: when it changes, what `updateData` did is gone. Use `updateData` through `handle.view` and leave the `data` prop as it is.
+
 ## Camera and screenshots
 
 ```ts

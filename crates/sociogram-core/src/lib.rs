@@ -11,6 +11,7 @@ pub mod rng;
 pub mod selection;
 pub mod shapes;
 pub mod style;
+pub mod update;
 
 pub use camera::Camera;
 pub use error::GraphError;

@@ -2,6 +2,7 @@
 // (the DOM layer in the browser, a fake in the tests). The engine ranks the
 // nodes; this adds text, measuring and the removal of labels that overlap.
 
+import { carry } from "./carry.js";
 import type { LabelAnnotation, LabelOptions, ResolvedLabelOptions } from "./labels.js";
 import { DEFAULT_LABEL_OPTIONS, resolveLabelOptions } from "./labels.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
@@ -85,6 +86,18 @@ export class LabelController {
 
   setTexts(texts: readonly string[] | undefined): void {
     this.#texts = texts;
+    this.invalidate();
+  }
+
+  /** The graph changed: texts and the focus follow their nodes; `added` are the texts of new ones. */
+  remap(nodeMap: Int32Array, count: number, added: readonly string[] | undefined): void {
+    if (this.#texts !== undefined || added !== undefined) {
+      const texts = carry(this.#texts ?? [], nodeMap, count, "").map((t) => t ?? "");
+      if (added !== undefined) texts.splice(count - added.length, added.length, ...added);
+      this.#texts = texts;
+    }
+    this.#focused = this.#focused >= 0 ? (nodeMap[this.#focused] ?? -1) : -1;
+    this.#hovered = -1;
     this.invalidate();
   }
 

@@ -1,3 +1,4 @@
+import { updateChecks } from "./smoke-update.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -991,6 +992,8 @@ try {
   const picked = { ends: await clickLink(true), single: await clickLink("single"), off: await clickLink(false) };
   check("selectLinkOnClick chooses the link with its nodes, the link alone or nothing", eq(picked.ends, [[2, 1]]) && eq(picked.single, [[0, 1]]) && eq(picked.off, []), JSON.stringify(picked));
   await page.evaluate("window.__off(); window.__view.clearSelection(); window.__view.setSelectLinkOnClick(true)");
+
+  await updateChecks(page, check, sleep);
 
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);

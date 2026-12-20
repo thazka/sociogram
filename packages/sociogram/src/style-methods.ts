@@ -2,6 +2,7 @@
 // view file stays small. The numeric work is in the engine; `style-spec.ts`
 // turns what the host gives into the numbers it takes.
 
+import { carry } from "./carry.js";
 import { LabelMethods } from "./label-methods.js";
 import { browserRasterize, loadImages, planNodeImages } from "./node-images.js";
 import type { ImageLoad, ImagePlan, NodeImageSpec } from "./node-images.js";
@@ -13,10 +14,15 @@ import { planLinkArrows, planLinkColors, planLinkStyles, planLinkWidths, planNod
 import type { LinkArrowSpec, LinkColorSpec, LinkStyleSpec, LinkWidthSpec, NodeColorSpec, NodeSizeSpec, StyleSpecs } from "./style-spec.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
+/** A spec without anything per item applies to a graph of any size. */
+const fitsAny = (spec: object): boolean => !("values" in spec && spec.values !== undefined) && !("fn" in spec && spec.fn !== undefined);
+
 export abstract class StyleMethods extends LabelMethods {
   #shapes: Uint8Array | undefined;
   #images: NodeImageSpec | undefined;
   #loading: ImageLoad | undefined;
+  /** The last spec of every style, to apply the ones that fit any graph again after a change. */
+  #specs: StyleSpecs = {};
 
   /** The engine, or `undefined` once the view is destroyed. */
   protected abstract styleEngine(): Sociogram | undefined;
@@ -29,6 +35,7 @@ export abstract class StyleMethods extends LabelMethods {
     const shapes = spec === undefined ? undefined : planNodeShapes(spec, engine.node_count());
     engine.set_node_shapes(shapes ?? new Uint8Array(0));
     this.#shapes = shapes;
+    this.#specs.nodeShapes = spec;
     // Whether a picture is cropped or contained depends on the node types.
     if (this.#images !== undefined && (this.#images.fit ?? "auto") === "auto") this.setNodeImages(this.#images);
   }
@@ -74,45 +81,63 @@ export abstract class StyleMethods extends LabelMethods {
    */
   setNodeColors(spec: NodeColorSpec | undefined): void {
     const engine = this.cameraEngine();
-    if (spec === undefined) return engine.reset_node_colors();
-    const c = planNodeColors(spec, { count: engine.node_count(), hasLinks: engine.edge_count() > 0 });
-    engine.style_node_colors(c.mode, c.values, c.direct, c.palette, c.unknown, c.default);
+    if (spec === undefined) {
+      engine.reset_node_colors();
+    } else {
+      const c = planNodeColors(spec, { count: engine.node_count(), hasLinks: engine.edge_count() > 0 });
+      engine.style_node_colors(c.mode, c.values, c.direct, c.palette, c.unknown, c.default);
+    }
+    this.#specs.nodeColors = spec;
   }
 
   /** Size the nodes by a strategy (see {@link NodeSizeSpec}); `undefined` goes back to the sizes of the data. */
   setNodeSizes(spec: NodeSizeSpec | undefined): void {
     const engine = this.cameraEngine();
-    if (spec === undefined) return engine.reset_node_sizes();
-    const c = planNodeSizes(spec, { count: engine.node_count(), hasLinks: engine.edge_count() > 0 });
-    engine.style_node_sizes(c.mode, c.values, c.min, c.max, c.default);
+    if (spec === undefined) {
+      engine.reset_node_sizes();
+    } else {
+      const c = planNodeSizes(spec, { count: engine.node_count(), hasLinks: engine.edge_count() > 0 });
+      engine.style_node_sizes(c.mode, c.values, c.min, c.max, c.default);
+    }
+    this.#specs.nodeSizes = spec;
   }
 
   /** Colour the links by a strategy (see {@link LinkColorSpec}); `undefined` goes back to the default colour. */
   setLinkColors(spec: LinkColorSpec | undefined): void {
     const engine = this.cameraEngine();
-    if (spec === undefined) return engine.reset_link_colors();
-    const c = planLinkColors(spec, { count: engine.edge_count(), hasLinks: engine.edge_count() > 0 });
-    engine.style_link_colors(c.mode, c.values, c.direct, c.palette, c.unknown, c.default);
+    if (spec === undefined) {
+      engine.reset_link_colors();
+    } else {
+      const c = planLinkColors(spec, { count: engine.edge_count(), hasLinks: engine.edge_count() > 0 });
+      engine.style_link_colors(c.mode, c.values, c.direct, c.palette, c.unknown, c.default);
+    }
+    this.#specs.linkColors = spec;
   }
 
   /** Set the link widths by a strategy (see {@link LinkWidthSpec}); `undefined` goes back to the default width. */
   setLinkWidths(spec: LinkWidthSpec | undefined): void {
     const engine = this.cameraEngine();
-    if (spec === undefined) return engine.reset_link_widths();
-    const c = planLinkWidths(spec, { count: engine.edge_count(), hasLinks: engine.edge_count() > 0 });
-    engine.style_link_widths(c.mode, c.values, c.min, c.max, c.default);
+    if (spec === undefined) {
+      engine.reset_link_widths();
+    } else {
+      const c = planLinkWidths(spec, { count: engine.edge_count(), hasLinks: engine.edge_count() > 0 });
+      engine.style_link_widths(c.mode, c.values, c.min, c.max, c.default);
+    }
+    this.#specs.linkWidths = spec;
   }
 
   /** Solid, dashed or dotted per link; `undefined` makes every link solid. */
   setLinkStyles(spec: LinkStyleSpec | undefined): void {
     const engine = this.cameraEngine();
     engine.set_link_patterns(spec === undefined ? new Uint8Array(0) : planLinkStyles(spec, { count: engine.edge_count(), hasLinks: true }));
+    this.#specs.linkStyles = spec;
   }
 
   /** Arrows pointing at the target, per link; `undefined` removes them all. */
   setLinkArrows(spec: LinkArrowSpec | undefined): void {
     const engine = this.cameraEngine();
     engine.set_link_arrows(spec === undefined ? new Uint8Array(0) : planLinkArrows(spec, { count: engine.edge_count(), hasLinks: true }));
+    this.#specs.linkArrows = spec;
   }
 
   /** Change some of the look shared by all links. Throws `RangeError`, changing nothing, on bad input. */
@@ -123,6 +148,39 @@ export abstract class StyleMethods extends LabelMethods {
 
   getLinkOptions(): ResolvedLinkLook {
     return linkOptionsFromArray(this.cameraEngine().link_look());
+  }
+
+  /**
+   * The graph changed; the engine has already moved the look of every kept item.
+   * Styles given without a value or callback per item are applied again, so
+   * added items get them too and counts like degrees are worked out anew.
+   * `rebuilt`: the graph was empty before or is now, so the engine has no styles.
+   */
+  protected restyle(engine: Sociogram, nodeMap: Int32Array, rebuilt: boolean): void {
+    const specs = this.#specs;
+    const count = engine.node_count();
+    if (rebuilt) {
+      this.destroyImages();
+      this.#images = undefined;
+    }
+    const images = this.#images;
+    if (images !== undefined) {
+      this.#images = { ...images };
+      if (images.values !== undefined) this.#images.values = carry(images.values, nodeMap, count, null);
+      if (images.sizes !== undefined) this.#images.sizes = carry(images.sizes, nodeMap, count, null);
+    }
+    if (specs.nodeShapes !== undefined && fitsAny(specs.nodeShapes)) {
+      this.#shapes = planNodeShapes(specs.nodeShapes, count);
+      engine.set_node_shapes(this.#shapes);
+    } else if (this.#shapes !== undefined) {
+      this.#shapes = Uint8Array.from(carry(this.#shapes, nodeMap, count, 0));
+    }
+    if (specs.nodeColors !== undefined && fitsAny(specs.nodeColors)) this.setNodeColors(specs.nodeColors);
+    if (specs.nodeSizes !== undefined && fitsAny(specs.nodeSizes)) this.setNodeSizes(specs.nodeSizes);
+    if (specs.linkColors !== undefined && fitsAny(specs.linkColors)) this.setLinkColors(specs.linkColors);
+    if (specs.linkWidths !== undefined && fitsAny(specs.linkWidths)) this.setLinkWidths(specs.linkWidths);
+    if (specs.linkStyles !== undefined && fitsAny(specs.linkStyles)) this.setLinkStyles(specs.linkStyles);
+    if (specs.linkArrows !== undefined && fitsAny(specs.linkArrows)) this.setLinkArrows(specs.linkArrows);
   }
 
   /**
@@ -145,6 +203,7 @@ export abstract class StyleMethods extends LabelMethods {
       this.destroyImages();
       this.#images = undefined;
       this.#shapes = shapes;
+      this.#specs = { ...specs };
       if (shapes) engine.set_node_shapes(shapes);
       if (images) this.#startImages(engine, specs.nodeImages, images);
       if (strokes) engine.set_link_patterns(strokes);

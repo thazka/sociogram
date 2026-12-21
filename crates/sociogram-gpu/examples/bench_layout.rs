@@ -1,6 +1,6 @@
 //! Layout throughput benchmark: `cargo run --release -p sociogram-gpu --example bench_layout`
 //!
-//! Optional arguments: `<nodes> <edges_per_node> <grid_dim>`.
+//! Optional arguments: `<nodes> <edges_per_node> <grid_dim> <repulsion> <clusters>`.
 
 use sociogram_core::rng::Rng;
 use sociogram_core::{Graph, GraphData, GridLayoutConfig};
@@ -45,6 +45,14 @@ fn main() {
     // isolates the cost of the accumulate pass and springs).
     config.base.repulsion = arg(4, config.base.repulsion);
     let mut layout = GpuLayout::new(&ctx.device, &graph, config).unwrap();
+    // Optional 5th argument: put the nodes in this many clusters (0 for none).
+    let clusters: u32 = arg(5, 0);
+    if clusters > 0 {
+        let ids: Vec<u32> = (0..n).map(|i| i % clusters).collect();
+        layout
+            .set_clusters(&ctx.device, &ids, clusters as usize, &[], 0.05)
+            .unwrap();
+    }
 
     for _ in 0..5 {
         layout.step(&ctx.device, &ctx.queue);

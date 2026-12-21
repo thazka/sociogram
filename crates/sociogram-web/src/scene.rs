@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex};
 
 mod camera_move;
 mod capture;
+mod clusters;
 mod interaction;
 mod labels;
 mod link_hover;
@@ -140,6 +141,8 @@ pub struct Scene {
     /// Version of the node positions in `snapshot`: it changes with them.
     snapshot_version: u64,
     pick_state: link_look::PickState,
+    /// Clusters of nodes.
+    clusters: clusters::ClusterState,
     /// The hovered and the focused link.
     emphasis: link_hover::EmphasisState,
     /// Shapes and images of nodes.
@@ -200,6 +203,7 @@ impl Scene {
             link_look: Default::default(),
             snapshot_version: 0,
             pick_state: Default::default(),
+            clusters: Default::default(),
             emphasis: Default::default(),
             node_look: Default::default(),
             camera_move: None,
@@ -264,6 +268,7 @@ impl Scene {
             .set_positions(device, layout.positions_buffer());
         let max_size = graph.sizes().iter().copied().fold(0.0, f32::max);
         self.reset_snapshot(graph.positions().to_vec(), max_size);
+        self.clusters = Default::default(); // the new layout has none
         self.reset_interaction(graph.node_count(), graph.edge_count());
         self.reset_simulation(graph.edge_count() > 0, has_positions);
         self.label_weights = labels::default_weights(&graph, sizes_given);

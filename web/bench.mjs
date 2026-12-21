@@ -1,4 +1,4 @@
-// Browser benchmark: node bench.mjs [n] [edgesPerNode]
+// Browser benchmark: node bench.mjs [n] [edgesPerNode] [ms] [clusters]
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -29,7 +29,7 @@ try {
   const page = await browser.newPage();
   await page.setViewport({ width: 800, height: 600, deviceScaleFactor: 1 });
   page.on("pageerror", (err) => console.log("[pageerror]", err.message));
-  await page.goto(`http://127.0.0.1:${port}/?n=${n}&e=${e}&ms=${process.argv[4] ?? 6000}`);
+  await page.goto(`http://127.0.0.1:${port}/?n=${n}&e=${e}&ms=${process.argv[4] ?? 6000}&c=${process.argv[5] ?? 0}`);
   await page.waitForFunction("window.__bench || window.__error", { timeout: 180000 });
   const err = await page.evaluate("window.__error ?? null");
   if (err) { console.log("ERROR:", err); process.exitCode = 1; }

@@ -119,8 +119,10 @@ export class SociogramView extends DataMethods {
     const labels = data.labels === undefined ? undefined : checkLabels(data.labels, data.nodeCount);
     const weights = data.labelWeights === undefined ? undefined : checkWeights(data.labelWeights, data.nodeCount);
     const applyStyles = this.planStyles(data, data.nodeCount, Math.floor(edges.length / 2));
+    const applyClusters = this.planClusters(data.clusters, data.nodeCount);
     engine.set_data(data.nodeCount, edges, data.positions, data.sizes, data.colors);
     applyStyles(engine);
+    applyClusters(engine);
     if (weights !== undefined) engine.set_label_weights(weights);
     this.labelsData(labels);
     this.graphChanged(hadSelection); // new data starts without a selection

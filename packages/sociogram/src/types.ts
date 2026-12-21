@@ -3,6 +3,7 @@
 // from either place works.
 
 import type { CameraChange } from "./camera.js";
+import type { ClusterSpec, ClusterValue } from "./cluster-spec.js";
 import type { LabelOptions } from "./labels.js";
 import type { LinkOptions } from "./link-options.js";
 import type { StyleSpecs } from "./style-spec.js";
@@ -23,6 +24,8 @@ export interface GraphData extends StyleSpecs {
   labels?: readonly string[];
   /** One finite number per node that ranks labels. Default: `sizes` if given, otherwise the number of links. */
   labelWeights?: ArrayLike<number>;
+  /** Pull nodes into clusters and name them (see `setClusters`). */
+  clusters?: ClusterSpec;
 }
 
 /** What `updateData` changes. All indices are those from before the call. */
@@ -37,6 +40,8 @@ export interface GraphChange {
     colors?: Float32Array;
     labels?: readonly string[];
     labelWeights?: ArrayLike<number>;
+    /** The cluster of every added node, by the name of an existing cluster (see `setClusters`); left out: none. */
+    clusters?: readonly ClusterValue[];
   };
   /** Flat `[source, target, ...]`; the k-th added node is `nodeCount + k`. */
   addLinks?: ArrayLike<number>;

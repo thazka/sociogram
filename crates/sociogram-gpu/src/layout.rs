@@ -4,7 +4,13 @@ use sociogram_core::grid_layout::total_cells;
 use sociogram_core::{Graph, GridLayoutConfig, LayoutConfig};
 use wgpu::util::DeviceExt;
 
+mod binds;
 mod carry;
+mod clusters;
+
+use binds::{make_binds, Buffers, Layouts};
+use clusters::ClusterBuffers;
+pub use clusters::{MAX_CLUSTERS, MAX_CLUSTER_STRENGTH};
 
 /// Per-cell fixed-point sums are `i32`; this many nodes in a single cell
 /// (`FIXED_SCALE` = 4096 per node) is the most that cannot overflow.
@@ -20,6 +26,10 @@ struct Params {
     a: [f32; 4],
     b: [f32; 4],
     held: [f32; 4],
+    /// Cluster strength, cluster count, unused.
+    c: [f32; 4],
+    /// Number of grid cells; the cluster sums follow them in the same buffer.
+    d: [u32; 4],
 }
 
 /// Force-directed layout running on the GPU. Positions are double buffered:
@@ -46,6 +56,11 @@ pub struct GpuLayout {
     heat_floor: f32,
     /// Kept to hand the motion over to a layout of a changed graph.
     velocities: wgpu::Buffer,
+    csr: wgpu::Buffer,
+    layouts: Layouts,
+    clusters: ClusterBuffers,
+    cluster_count: u32,
+    cluster_strength: f32,
 }
 
 fn storage_init(
@@ -54,10 +69,10 @@ fn storage_init(
     bytes: &[u8],
     extra: wgpu::BufferUsages,
 ) -> wgpu::Buffer {
-    // Zero-sized buffers cannot be bound, so pad empty data to one word.
+    // Zero-sized buffers cannot be bound, so pad empty data to one vec4.
     let padded;
     let contents = if bytes.is_empty() {
-        padded = [0u8; 4];
+        padded = [0u8; 16];
         &padded[..]
     } else {
         bytes
@@ -101,37 +116,15 @@ impl GpuLayout {
             source: wgpu::ShaderSource::Wgsl(include_str!("layout.wgsl").into()),
         });
 
-        use wgpu::BufferBindingType::{Storage, Uniform};
-        let bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sociogram layout bgl"),
-            entries: &[
-                bgl_entry(0, Uniform),
-                bgl_entry(1, Storage { read_only: true }),
-                bgl_entry(2, Storage { read_only: false }),
-                bgl_entry(3, Storage { read_only: false }),
-                bgl_entry(4, Storage { read_only: true }),
-                bgl_entry(5, Storage { read_only: true }),
-                bgl_entry(6, Storage { read_only: true }),
-            ],
-        });
-        // The cell buffer is bound twice: atomics for accumulate (group 1) and
-        // plain read-only data for step (group 2).
-        let bgl_acc = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sociogram cells (atomic)"),
-            entries: &[bgl_entry(0, Storage { read_only: false })],
-        });
-        let bgl_ro = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("sociogram cells (read-only)"),
-            entries: &[bgl_entry(0, Storage { read_only: true })],
-        });
+        let layouts = Layouts::new(device);
         let acc_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sociogram accumulate layout"),
-            bind_group_layouts: &[Some(&bgl), Some(&bgl_acc)],
+            bind_group_layouts: &[Some(&layouts.main), Some(&layouts.accumulate)],
             immediate_size: 0,
         });
         let step_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sociogram step layout"),
-            bind_group_layouts: &[Some(&bgl), None, Some(&bgl_ro)],
+            bind_group_layouts: &[Some(&layouts.main), None, Some(&layouts.read)],
             immediate_size: 0,
         });
         let make = |entry: &str, layout: &wgpu::PipelineLayout| {
@@ -172,16 +165,18 @@ impl GpuLayout {
             &vec![0u8; total_cells(config.grid_dim) * CELL_BYTES],
             wgpu::BufferUsages::COPY_DST,
         );
-        let offsets = storage_init(
+        // The row offsets, then the neighbours: one buffer, as the shader may
+        // use few storage buffers.
+        let csr: Vec<u32> = graph
+            .offsets()
+            .iter()
+            .chain(graph.neighbors())
+            .copied()
+            .collect();
+        let csr = storage_init(
             device,
-            "csr offsets",
-            bytemuck::cast_slice(graph.offsets()),
-            wgpu::BufferUsages::empty(),
-        );
-        let neighbors = storage_init(
-            device,
-            "csr neighbors",
-            bytemuck::cast_slice(graph.neighbors()),
+            "csr",
+            bytemuck::cast_slice(&csr),
             wgpu::BufferUsages::empty(),
         );
 
@@ -192,58 +187,20 @@ impl GpuLayout {
             wgpu::BufferUsages::COPY_DST,
         );
 
-        let bind = |pos_in: &wgpu::Buffer, pos_out: &wgpu::Buffer| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sociogram layout bind"),
-                layout: &bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: params.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: pos_in.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: pos_out.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: vel.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 4,
-                        resource: offsets.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 5,
-                        resource: neighbors.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 6,
-                        resource: pinned.as_entire_binding(),
-                    },
-                ],
-            })
-        };
-        let binds = [
-            bind(&positions[0], &positions[1]),
-            bind(&positions[1], &positions[0]),
-        ];
-        let cells_bind = |layout: &wgpu::BindGroupLayout| {
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sociogram cells bind"),
-                layout,
-                entries: &[wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: cells.as_entire_binding(),
-                }],
-            })
-        };
-        let cells_acc_bind = cells_bind(&bgl_acc);
-        let cells_ro_bind = cells_bind(&bgl_ro);
+        let clusters = ClusterBuffers::none(device, n);
+        let (binds, cells_acc_bind, cells_ro_bind) = make_binds(
+            device,
+            &layouts,
+            &Buffers {
+                params: &params,
+                positions: &positions,
+                velocities: &vel,
+                csr: &csr,
+                pinned: &pinned,
+                cells: &cells,
+                clusters: &clusters,
+            },
+        );
 
         Ok(GpuLayout {
             config,
@@ -262,6 +219,11 @@ impl GpuLayout {
             held: None,
             heat_floor: 0.0,
             velocities: vel,
+            csr,
+            layouts,
+            clusters,
+            cluster_count: 0,
+            cluster_strength: 0.0,
         })
     }
 
@@ -306,6 +268,8 @@ impl GpuLayout {
             a: [c.gravity, c.repulsion, c.link_spring, c.link_distance],
             b: [c.friction, self.alpha, self.config.space_half, c.center],
             held: [held_xy[0], held_xy[1], 0.0, 0.0],
+            c: [self.cluster_strength, self.cluster_count as f32, 0.0, 0.0],
+            d: [total_cells(self.config.grid_dim) as u32, 0, 0, 0],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
 

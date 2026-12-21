@@ -13,6 +13,7 @@ use web_sys::HtmlCanvasElement;
 
 mod camera;
 mod capture;
+mod clusters;
 mod labels;
 mod link_hover;
 mod links;

@@ -3,17 +3,24 @@ struct Params {
     a: vec4<f32>,      // gravity, repulsion, link_spring, link_distance
     b: vec4<f32>,      // friction, alpha, space_half, center
     held: vec4<f32>,   // held x, held y, 0, 0
+    c: vec4<f32>,      // cluster strength, cluster count, 0, 0
+    d: vec4<u32>,      // number of grid cells (the cluster sums follow them), 0, 0, 0
 };
 
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> pos_in: array<vec2<f32>>;
 @group(0) @binding(2) var<storage, read_write> pos_out: array<vec2<f32>>;
 @group(0) @binding(3) var<storage, read_write> vel: array<vec2<f32>>;
-@group(0) @binding(4) var<storage, read> offsets: array<u32>;
-@group(0) @binding(5) var<storage, read> neighbors: array<u32>;
+// The adjacency in one buffer (the limit on storage buffers is tight): the
+// node_count + 1 row offsets, then all neighbours back to back.
+@group(0) @binding(4) var<storage, read> csr: array<u32>;
 // One word per node, 1 = pinned. Pinned nodes ignore the forces but still
 // take part in the grid sums, so others are pushed and pulled by them.
-@group(0) @binding(6) var<storage, read> pinned: array<u32>;
+@group(0) @binding(5) var<storage, read> pinned: array<u32>;
+// One word per node: its cluster, or 0xFFFFFFFF for none. Per cluster: the
+// place it is pulled to (x, y, 1 when fixed by the host, else the centre of mass).
+@group(0) @binding(6) var<storage, read> cluster_ids: array<u32>;
+@group(0) @binding(7) var<storage, read> cluster_targets: array<vec4<f32>>;
 
 // Hierarchical grid, finest level first, one vec4<i32> per cell:
 // (count, sum_x, sum_y, unused), the sums in fixed point (FIXED_SCALE)
@@ -22,6 +29,13 @@ struct Params {
 // (group 2). The passes run separately, so the usages never overlap.
 @group(1) @binding(0) var<storage, read_write> cells_acc: array<atomic<i32>>;
 @group(2) @binding(0) var<storage, read> cells: array<vec4<i32>>;
+// The sums per cluster come after the grid cells, in the same buffer and in
+// the same form: (count, sum_x, sum_y, unused). They are sums of the positions
+// as fractions of the layout space, in fixed point (CLUSTER_SCALE).
+
+// A coordinate becomes 0 to 2 * CLUSTER_SCALE; half a million nodes still fit in an i32.
+const CLUSTER_SCALE: f32 = 1024.0;
+const NO_CLUSTER: u32 = 0xFFFFFFFFu;
 
 const FIXED_SCALE: f32 = 4096.0;
 const MIN_DIST2: f32 = 1.0;
@@ -70,6 +84,14 @@ fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>) {
         atomicAdd(&cells_acc[base + 1u], fixed.x);
         atomicAdd(&cells_acc[base + 2u], fixed.y);
         start = start + d * d;
+    }
+    let cluster = cluster_ids[i];
+    if (params.c.x > 0.0 && cluster < u32(params.c.y)) {
+        let q = vec2<i32>((pos_in[i] / params.b.z + vec2<f32>(1.0)) * CLUSTER_SCALE);
+        let at = (params.d.x + cluster) * 4u;
+        atomicAdd(&cells_acc[at], 1);
+        atomicAdd(&cells_acc[at + 1u], q.x);
+        atomicAdd(&cells_acc[at + 2u], q.y);
     }
 }
 
@@ -200,8 +222,9 @@ fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
         }
     }
 
-    for (var k = offsets[i]; k < offsets[i + 1u]; k = k + 1u) {
-        let q = pos_in[neighbors[k]];
+    let first = params.counts.x + 1u;
+    for (var k = csr[i]; k < csr[i + 1u]; k = k + 1u) {
+        let q = pos_in[csr[first + k]];
         let dq = q - p;
         let dist = max(sqrt(dot(dq, dq)), 1e-3);
         let kk = (dist - link_distance) / dist * spring * alpha * 0.5;
@@ -209,6 +232,18 @@ fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 
     v = v - p * gravity * alpha;
+    let cluster = cluster_ids[i];
+    if (params.c.x > 0.0 && cluster < u32(params.c.y)) {
+        let place = cluster_targets[cluster];
+        var to = place.xy;
+        if (place.z < 0.5) {
+            let sum = cells[params.d.x + cluster];
+            // Half a unit per node undoes the truncation of the sums.
+            let mean = (vec2<f32>(f32(sum.y), f32(sum.z)) + vec2<f32>(0.5 * f32(sum.x))) / (f32(sum.x) * CLUSTER_SCALE);
+            to = (mean - vec2<f32>(1.0)) * half;
+        }
+        v = v + (to - p) * params.c.x * alpha;
+    }
     let center = params.b.w;
     if (center != 0.0) {
         v = v + (centre_of_mass(g, half) - p) * center * alpha;

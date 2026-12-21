@@ -1,4 +1,5 @@
 pub mod camera;
+pub mod clusters;
 pub mod error;
 pub mod graph;
 pub mod grid_layout;

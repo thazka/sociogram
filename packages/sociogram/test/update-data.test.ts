@@ -56,7 +56,7 @@ describe("updateData", () => {
     const { view, engine, calls } = setup();
     const done = view.updateData({ addNodes: { count: 1, sizes: Float32Array.of(4) }, addLinks: [2, 3], removeNodes: [1] });
     const empty = new Float32Array(0);
-    expect(engine.update_data).toHaveBeenCalledWith(1, empty, Float32Array.of(4), empty, empty, Uint32Array.of(2, 3), Uint32Array.of(1), new Uint32Array(0));
+    expect(engine.update_data).toHaveBeenCalledWith(1, empty, Float32Array.of(4), empty, empty, Uint32Array.of(2, 3), Uint32Array.of(1), new Uint32Array(0), new Uint32Array(0));
     expect([...done.nodeMap]).toEqual([0, -1, 1]);
     expect([...done.linkMap]).toEqual([-1, -1]);
     expect(calls).toEqual(["cancel", "update", "changed true"]);

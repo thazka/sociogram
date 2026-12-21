@@ -8,7 +8,7 @@ import { LinkMethods } from "./link-methods.js";
 import type { GraphChange, GraphUpdate } from "./types.js";
 
 const KEYS = ["addNodes", "addLinks", "removeNodes", "removeLinks"];
-const NODE_KEYS = ["count", "positions", "sizes", "colors", "labels", "labelWeights"];
+const NODE_KEYS = ["count", "positions", "sizes", "colors", "labels", "labelWeights", "clusters"];
 
 function known(value: object, keys: readonly string[], what: string): void {
   if (typeof value !== "object" || value === null) throw new RangeError(`${what} must be an object`);
@@ -62,15 +62,18 @@ export abstract class DataMethods extends LinkMethods {
     const labels = add.labels === undefined ? undefined : checkLabels(add.labels, count);
     const weights = add.labelWeights === undefined ? new Float32Array(0) : checkWeights(add.labelWeights, count);
 
+    const clusters = this.addedClusters(add.clusters, count);
+
     this.cancelGesture();
     const hadSelection = engine.selection_active();
-    const maps = engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks);
+    const maps = engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks, clusters);
     // 0xFFFFFFFF, "removed", reads as -1.
     const nodeMap = new Int32Array(maps.slice(0, nodes).buffer);
     const linkMap = new Int32Array(maps.slice(nodes).buffer);
     const nodeCount = engine.node_count();
     const linkCount = engine.edge_count();
     this.labelsRemap(nodeMap, nodeCount, labels);
+    this.clustersChanged(nodes === 0 || nodeCount === 0);
     this.restyle(engine, nodeMap, nodes === 0 || nodeCount === 0);
     this.graphChanged(hadSelection);
     return { nodeMap, linkMap, nodeCount, linkCount, firstNewNode: nodeCount - count, firstNewLink: linkCount - addLinks.length / 2 };

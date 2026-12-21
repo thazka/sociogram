@@ -6,6 +6,7 @@ use super::interaction::{invalid, MAX_INDEX_LIST};
 use super::labels::{default_weights, WeightsFrom};
 use super::{Scene, SceneError};
 use crate::lod::auto_space_half;
+use sociogram_core::clusters::NO_CLUSTER;
 use sociogram_core::graph::{DEFAULT_COLOR, DEFAULT_SIZE};
 use sociogram_core::update::{carry, kept_runs, place_added, plan_change, GraphChange};
 use sociogram_core::{Graph, GraphData, PickIndex};
@@ -21,6 +22,8 @@ pub struct Change<'a> {
     pub sizes: &'a [f32],
     pub colors: &'a [[f32; 4]],
     pub label_weights: &'a [f32],
+    /// The cluster of every added node, if there are clusters.
+    pub clusters: &'a [u32],
     pub add_edges: &'a [[u32; 2]],
     pub remove_nodes: &'a [u32],
     pub remove_edges: &'a [u32],
@@ -43,6 +46,7 @@ impl Scene {
         change: Change,
     ) -> Result<Updated, SceneError> {
         check(&change)?;
+        self.check_added_clusters(change.clusters, change.add_nodes)?;
         let old_nodes = self.node_count();
         let old_edges = self.graph.as_ref().map_or(&[][..], |g| g.edges());
         let mut plan = plan_change(
@@ -116,6 +120,23 @@ impl Scene {
         }
         let mut layout = GpuLayout::new(device, &graph, config)?;
         layout.carry_over(device, queue, old_layout, &kept_runs(&plan.node_map));
+        let clusters = &self.clusters;
+        let cluster_ids = if clusters.count == 0 {
+            Vec::new()
+        } else {
+            carry(&clusters.ids, &plan.node_map, n, |i| {
+                change.clusters.get(i - kept).copied().unwrap_or(NO_CLUSTER)
+            })
+        };
+        if clusters.count > 0 {
+            layout.set_clusters(
+                device,
+                &cluster_ids,
+                clusters.count,
+                &clusters.fixed,
+                clusters.strength,
+            )?;
+        }
         let energy = old_layout.alpha();
 
         // From here on nothing fails.
@@ -139,6 +160,9 @@ impl Scene {
             self.options.link_width,
         );
         self.node_look.remap(&plan.node_map, n);
+        if self.clusters.count > 0 {
+            self.clusters.ids = cluster_ids;
+        }
         self.remap_link_emphasis(&plan.edge_map);
         let pinned = self.remap_interaction(&plan, graph.edge_count(), edge_instance_map(&graph));
         layout.set_pinned(queue, &pinned)?;

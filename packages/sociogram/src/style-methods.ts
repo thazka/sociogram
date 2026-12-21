@@ -3,7 +3,7 @@
 // turns what the host gives into the numbers it takes.
 
 import { carry } from "./carry.js";
-import { LabelMethods } from "./label-methods.js";
+import { ClusterMethods } from "./cluster-methods.js";
 import { browserRasterize, loadImages, planNodeImages } from "./node-images.js";
 import type { ImageLoad, ImagePlan, NodeImageSpec } from "./node-images.js";
 import { planNodeShapes } from "./node-shapes.js";
@@ -17,7 +17,7 @@ import type { Sociogram } from "./wasm/sociogram_web.js";
 /** A spec without anything per item applies to a graph of any size. */
 const fitsAny = (spec: object): boolean => !("values" in spec && spec.values !== undefined) && !("fn" in spec && spec.fn !== undefined);
 
-export abstract class StyleMethods extends LabelMethods {
+export abstract class StyleMethods extends ClusterMethods {
   #shapes: Uint8Array | undefined;
   #images: NodeImageSpec | undefined;
   #loading: ImageLoad | undefined;

@@ -327,7 +327,26 @@ const png = await view.screenshot({ scale: 2, labels: true }); // labels are dra
 - **Data.** `labels` needs one string per node and `labelWeights` one finite number per node, or `setData` throws a `RangeError` and keeps the previous graph. The `labels` array is not copied: do not change it after passing it. New data drops the focused node and the weights.
 - **Screenshots.** The labels that are on screen are drawn into the picture with the page's font and colours, scaled with `scale`. Pass `labels: false` to leave them out. The text shadow and the border radius are not drawn, only the text and a solid background.
 - **Cost.** Labels are plain DOM elements without pointer events, created only once you use labels, and recomputed only when the camera, the selection, the hovered node, the size or the node positions change. A still graph costs nothing. Measured at 100,000 nodes with the camera moving every frame (headless Chrome, integrated GPU): 100 labels 122 to 140 frames per second against 139 to 144 without labels; 300 labels plus 100 dynamic 79 to 104. While labels are on, node positions are read from the GPU every 2 frames instead of 6, so labels can trail nodes by a frame or two while the layout is hot.
-- Not included yet: cluster labels (they need clusters), rich text, and label click events.
+- Not included yet: rich text and label click events. Clusters are named too: see [Clusters](#clusters).
+
+## Clusters
+
+```ts
+view.setData({
+  nodeCount, edges,
+  clusters: { values: nodes.map((n) => n.team), strength: 0.05 }, // also in setClusters(spec)
+});
+view.setClusters({ values, positions: { Sales: [-400, 0], Dev: [400, 0] }, labels: { minSize: 30 } });
+view.setClusters(null); // remove them
+```
+
+- **Values.** One per node. Nodes with equal values (compared as text, so `7` and `"7"` are one cluster) form a cluster; `null`, `undefined` and `NaN` mean no cluster. At most 65,536 clusters.
+- **Pull.** While the layout runs, every node is pulled toward the centre of its cluster. `strength` (0 to 1000, default 0.05) sets how hard; 0 changes nothing, and around 0.3 already packs clusters into dense balls. Unclustered nodes are not pulled. A settled layout is warmed so the nodes move.
+- **Fixed places.** `positions` pins a cluster's centre to a world position by cluster name; other clusters gather where their nodes are. A name no node has is a `RangeError`.
+- **Names on screen.** Each cluster is named at its centre in the label layer, larger and bold, ahead of node labels (a node label that would cover one is hidden). `labels: false` turns names off; `labels: { minSize }` hides the name of a cluster whose radius on screen is under `minSize` CSS pixels (default 24). The look comes from the label CSS variables; there is no separate size or colour option yet. Names appear in screenshots too. `getClusterNames()` lists them by cluster number.
+- **Changing the graph.** `setData` replaces the clusters with the ones in the new data (none if it has no `clusters`). `updateData` keeps them: added nodes go in the cluster named in `addNodes.clusters` (an existing name, else `RangeError`), or in none.
+- **Errors.** Bad input throws `RangeError` and changes nothing.
+- **Cost.** Native, 100,000 nodes and 300,000 links on an integrated GPU: 15.2 ms per layout step with no clusters, 15.1 ms with 20 and 15.2 ms with 5,000 (`cargo run --release -p sociogram-gpu --example bench_layout -- 100000 3 64 1 <clusters>`). In headless Chrome the frame rate at that size was unchanged (about 132 frames per second in all three cases, which is the display rate and does not isolate the layout) and `setData` took about 15 ms longer with clusters. Not measured: other GPUs, and clusters that cover millions of nodes.
 
 ## Use it in your framework
 

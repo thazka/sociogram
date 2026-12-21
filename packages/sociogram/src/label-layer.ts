@@ -5,6 +5,7 @@
 //   --sociogram-label-radius, --sociogram-label-shadow, --sociogram-label-offset.
 // Styles are set through the CSSOM, which a strict `style-src` policy allows.
 
+import { EMPHASIS } from "./label-controller.js";
 import type { LabelStyle, LabelSurface, PlacedLabel } from "./label-controller.js";
 
 const BASE =
@@ -21,6 +22,7 @@ export class DomLabelSurface implements LabelSurface {
   readonly #layer: HTMLDivElement;
   readonly #pool: HTMLDivElement[] = [];
   readonly #texts: string[] = [];
+  readonly #strong: boolean[] = [];
   readonly #widths = new Map<string, number>();
   #shown = 0;
   #lineHeight = "";
@@ -95,10 +97,17 @@ export class DomLabelSurface implements LabelSurface {
         this.#layer.appendChild(el);
         this.#pool.push(el);
         this.#texts.push("");
+        this.#strong.push(false);
       } else if (i >= this.#shown) {
         el.style.display = "";
       }
-      if (restyle || this.#texts[i] === "") el.style.lineHeight = lineHeight;
+      const strong = item.emphasis === true;
+      if (restyle || this.#texts[i] === "" || this.#strong[i] !== strong) {
+        el.style.lineHeight = strong ? `${style.lineHeight * EMPHASIS}px` : lineHeight;
+        el.style.fontSize = strong ? `${style.size * EMPHASIS}px` : "";
+        el.style.fontWeight = strong ? "700" : "";
+        this.#strong[i] = strong;
+      }
       if (this.#texts[i] !== item.text) {
         el.textContent = item.text;
         this.#texts[i] = item.text;
@@ -113,5 +122,6 @@ export class DomLabelSurface implements LabelSurface {
   destroy(): void {
     this.#layer.remove();
     this.#pool.length = 0;
+    this.#strong.length = 0;
   }
 }

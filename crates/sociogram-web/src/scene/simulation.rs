@@ -225,13 +225,18 @@ impl Scene {
             l.set_settings(settings)?;
         }
         self.options.layout.base = settings;
+        self.warm_layout();
+        Ok(())
+    }
+
+    /// Unless paused or switched off, warm the layout so a settled graph reacts.
+    pub(super) fn warm_layout(&mut self) {
         if !self.simulation.paused && self.simulation_available() {
             self.simulation.restart_flags();
             if let Some(l) = &mut self.layout {
                 l.set_energy(l.alpha().max(SETTINGS_HEAT));
             }
         }
-        Ok(())
     }
 
     /// A drag with heat restarts a paused or stopped simulation.

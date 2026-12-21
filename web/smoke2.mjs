@@ -1,4 +1,5 @@
 import { updateChecks } from "./smoke-update.mjs";
+import { clusterChecks } from "./smoke-clusters.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -994,6 +995,7 @@ try {
   await page.evaluate("window.__off(); window.__view.clearSelection(); window.__view.setSelectLinkOnClick(true)");
 
   await updateChecks(page, check, sleep);
+  await clusterChecks(page, check, sleep);
 
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);

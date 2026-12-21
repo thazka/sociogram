@@ -30,6 +30,8 @@ export interface PlacedLabel {
   width: number;
   height: number;
   dimmed: boolean;
+  /** A cluster name: drawn larger and bolder. */
+  emphasis?: boolean;
 }
 
 export interface LabelSurface {
@@ -41,7 +43,17 @@ export interface LabelSurface {
 }
 
 /** The part of the engine the controller uses. */
-export type LabelEngine = Pick<Sociogram, "camera" | "label_picks" | "world_to_screen">;
+export type LabelEngine = Pick<Sociogram, "camera" | "label_picks" | "world_to_screen"> & Partial<Pick<Sociogram, "cluster_labels">>;
+
+/** Cluster names are this much larger than node labels. */
+export const EMPHASIS = 1.25;
+
+/** The names of the clusters and when to draw them. */
+export interface ClusterNames {
+  names: readonly string[];
+  /** Hide a name when the cluster is smaller than this (radius, CSS pixels). */
+  minSize: number;
+}
 
 const STYLE_MAX_AGE_MS = 500;
 const GAP = 2;
@@ -50,12 +62,18 @@ function overlaps(a: PlacedLabel, b: PlacedLabel): boolean {
   return a.left < b.left + b.width + GAP && b.left < a.left + a.width + GAP && a.top < b.top + b.height + GAP && b.top < a.top + a.height + GAP;
 }
 
+/** The look of a cluster name: larger and bold. */
+function emphasised(style: LabelStyle): LabelStyle {
+  return { ...style, prefix: "normal 700", size: style.size * EMPHASIS, lineHeight: style.lineHeight * EMPHASIS };
+}
+
 export class LabelController {
   readonly #surface: LabelSurface;
   readonly #now: () => number;
   #options: ResolvedLabelOptions = DEFAULT_LABEL_OPTIONS;
   #texts: readonly string[] | undefined;
   #annotations: readonly LabelAnnotation[] = [];
+  #clusters: ClusterNames | undefined;
   #hovered = -1;
   #focused = -1;
   #dirty = true;
@@ -75,7 +93,7 @@ export class LabelController {
 
   /** Something is to be drawn. */
   get active(): boolean {
-    return this.#options.show && (this.#texts !== undefined || this.#annotations.length > 0);
+    return this.#options.show && (this.#texts !== undefined || this.#annotations.length > 0 || this.#clusters !== undefined);
   }
 
   /** Throws `RangeError` and changes nothing for a bad value or unknown key. */
@@ -98,6 +116,12 @@ export class LabelController {
     }
     this.#focused = this.#focused >= 0 ? (nodeMap[this.#focused] ?? -1) : -1;
     this.#hovered = -1;
+    this.invalidate();
+  }
+
+  /** Name the clusters on screen; `undefined` for none. */
+  setClusters(clusters: ClusterNames | undefined): void {
+    this.#clusters = clusters;
     this.invalidate();
   }
 
@@ -162,10 +186,11 @@ export class LabelController {
     this.#camera = key;
     const style = this.#resolveStyle();
     const accepted: PlacedLabel[] = [];
-    const add = (text: string, x: number, y: number, dimmed: boolean, centred: boolean): void => {
+    const add = (text: string, x: number, y: number, dimmed: boolean, centred: boolean, emphasis = false): void => {
       if (text === "") return;
-      const width = this.#surface.measure(text, style) + 2 * style.padX;
-      const height = style.lineHeight + 2 * style.padY;
+      const look = emphasis ? emphasised(style) : style;
+      const width = this.#surface.measure(text, look) + 2 * style.padX;
+      const height = look.lineHeight + 2 * style.padY;
       const label: PlacedLabel = {
         text,
         left: x / ratio - width / 2,
@@ -173,10 +198,21 @@ export class LabelController {
         width,
         height,
         dimmed,
+        ...(emphasis && { emphasis }),
       };
       if (!accepted.some((other) => overlaps(label, other))) accepted.push(label);
     };
 
+    const clusters = this.#clusters;
+    const found = clusters === undefined ? undefined : engine.cluster_labels?.();
+    if (clusters !== undefined && found !== undefined) {
+      // Five numbers each: x, y, cluster, radius and nodes. A name outranks the labels of nodes.
+      for (let i = 0; i + 4 < found.length; i += 5) {
+        if ((found[i + 3] as number) / ratio < clusters.minSize) continue;
+        const name = clusters.names[found[i + 2] as number];
+        if (name !== undefined) add(name, found[i] as number, found[i + 1] as number, false, true, true);
+      }
+    }
     for (const a of this.#annotations) {
       const p = engine.world_to_screen(a.x, a.y);
       add(a.text, p[0] as number, p[1] as number, false, true);
@@ -214,7 +250,10 @@ export class LabelController {
     ctx.font = `${style.prefix} ${style.size * factor}px ${style.family}`;
     ctx.textBaseline = "middle";
     ctx.textAlign = "left";
+    const strong = emphasised(style);
     for (const label of this.#placed) {
+      const look = label.emphasis === true ? strong : style;
+      ctx.font = `${look.prefix} ${look.size * factor}px ${look.family}`;
       ctx.globalAlpha = label.dimmed ? this.#options.unselectedOpacity : 1;
       if (solid) {
         ctx.fillStyle = style.background;

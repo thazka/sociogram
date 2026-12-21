@@ -5,6 +5,7 @@
 import { CameraMethods } from "./camera.js";
 import type { ZoomToNodeOptions } from "./camera.js";
 import { LabelController } from "./label-controller.js";
+import type { ClusterNames } from "./label-controller.js";
 import { DomLabelSurface } from "./label-layer.js";
 import { checkAnnotations } from "./labels.js";
 import type { LabelAnnotation, LabelOptions, ResolvedLabelOptions } from "./labels.js";
@@ -65,6 +66,12 @@ export abstract class LabelMethods extends CameraMethods {
   protected labelsRemap(nodeMap: Int32Array, count: number, added: readonly string[] | undefined): void {
     if (this.#labels === undefined && added === undefined) return;
     this.#controller().remap(nodeMap, count, added);
+  }
+
+  /** Name the clusters on screen (see `LabelController.setClusters`). */
+  protected labelsClusters(clusters: ClusterNames | undefined): void {
+    if (clusters === undefined && this.#labels === undefined) return;
+    this.#controller().setClusters(clusters);
   }
 
   protected labelsHover(index: number): void {

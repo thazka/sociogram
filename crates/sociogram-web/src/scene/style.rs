@@ -71,6 +71,10 @@ impl StyleState {
         self.node_sizes.get(node).copied().unwrap_or(0.0)
     }
 
+    pub(super) fn node_sizes(&self) -> &[f32] {
+        &self.node_sizes
+    }
+
     pub(super) fn link_widths(&self) -> &[f32] {
         &self.link_widths
     }
@@ -222,6 +226,7 @@ impl Scene {
         )?;
         self.style.node_sizes = sizes;
         self.upload_nodes(device);
+        self.sync_collision(device)?;
         Ok(())
     }
 
@@ -322,6 +327,8 @@ impl Scene {
             self.style.node_sizes = graph.sizes().to_vec();
             self.upload_nodes(device);
         }
+        // Cannot fail: the sizes are the ones the graph was checked with.
+        let _ = self.sync_collision(device);
     }
 
     /// Back to the colours the data gave.

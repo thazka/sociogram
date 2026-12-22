@@ -27,6 +27,8 @@ pub struct Change<'a> {
     pub add_edges: &'a [[u32; 2]],
     pub remove_nodes: &'a [u32],
     pub remove_edges: &'a [u32],
+    /// How hard the layout is warmed, 0 to 1; `None` takes 0.3.
+    pub impulse: Option<f32>,
 }
 
 /// Where everything went: the new index of every old node and link, or
@@ -47,6 +49,11 @@ impl Scene {
     ) -> Result<Updated, SceneError> {
         check(&change)?;
         self.check_added_clusters(change.clusters, change.add_nodes)?;
+        if let Some(i) = change.impulse {
+            if !(0.0..=1.0).contains(&i) {
+                return Err(invalid(format!("impulse must be from 0 to 1, not {i}")));
+            }
+        }
         let old_nodes = self.node_count();
         let old_edges = self.graph.as_ref().map_or(&[][..], |g| g.edges());
         let mut plan = plan_change(
@@ -141,7 +148,7 @@ impl Scene {
 
         // From here on nothing fails.
         self.end_drag();
-        layout.set_energy(self.warm_after_change(graph.edge_count() > 0, energy));
+        layout.set_energy(self.warm_after_change(graph.edge_count() > 0, energy, change.impulse));
         // Weights the host chose stay with their nodes; default ones are worked
         // out again, unless this change brings weights of its own.
         if self.weights_from == WeightsFrom::Host || !change.label_weights.is_empty() {
@@ -176,6 +183,8 @@ impl Scene {
         self.upload_links(device);
         self.flush_node_look(device);
         self.push_dimming(device, queue);
+        // The layout is new: collision goes on with the radii of the new sizes.
+        self.sync_collision(device)?;
 
         // The camera stays where it is, whether or not the user moved it.
         self.auto_fit = false;

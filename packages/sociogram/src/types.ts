@@ -47,6 +47,12 @@ export interface GraphChange {
   addLinks?: ArrayLike<number>;
   removeNodes?: ArrayLike<number>;
   removeLinks?: ArrayLike<number>;
+  /**
+   * How hard the layout is warmed so the change settles, 0 to 1. Default `0.3`;
+   * `0` leaves the layout as it is (added nodes stay where they were put). A
+   * paused, stopped or switched off simulation stays so either way.
+   */
+  impulse?: number;
 }
 
 export interface GraphUpdate {

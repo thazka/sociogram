@@ -18,10 +18,16 @@ export interface LayoutSettings {
   friction: number;
   /** Share of energy lost each step, from 0 up to (not including) 1. */
   decay: number;
+  /** How hard overlapping nodes push each other apart, 0 (off, default) to 1. */
+  collision: number;
+  /** One collision radius for every node, in world units. 0 (default) takes each node's own size. */
+  collisionRadius: number;
+  /** Added to every collision radius: nodes keep a gap of twice this. 0 or more. */
+  collisionPadding: number;
 }
 
 /** The order of the engine's array. */
-const KEYS = ["gravity", "center", "repulsion", "linkSpring", "linkDistance", "friction", "decay"] as const;
+const KEYS = ["gravity", "center", "repulsion", "linkSpring", "linkDistance", "friction", "decay", "collision", "collisionRadius", "collisionPadding"] as const;
 const MAX = 1e9;
 
 function valid(key: (typeof KEYS)[number], value: number): boolean {
@@ -30,6 +36,7 @@ function valid(key: (typeof KEYS)[number], value: number): boolean {
   if (!Number.isFinite(v)) return false;
   if (key === "friction" || key === "decay") return v >= 0 && v < 1;
   if (key === "linkDistance") return v > 0 && v <= MAX;
+  if (key === "collision") return v >= 0 && v <= 1;
   return v >= 0 && v <= MAX;
 }
 

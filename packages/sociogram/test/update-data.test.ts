@@ -56,10 +56,21 @@ describe("updateData", () => {
     const { view, engine, calls } = setup();
     const done = view.updateData({ addNodes: { count: 1, sizes: Float32Array.of(4) }, addLinks: [2, 3], removeNodes: [1] });
     const empty = new Float32Array(0);
-    expect(engine.update_data).toHaveBeenCalledWith(1, empty, Float32Array.of(4), empty, empty, Uint32Array.of(2, 3), Uint32Array.of(1), new Uint32Array(0), new Uint32Array(0));
+    expect(engine.update_data).toHaveBeenCalledWith(1, empty, Float32Array.of(4), empty, empty, Uint32Array.of(2, 3), Uint32Array.of(1), new Uint32Array(0), new Uint32Array(0), Number.NaN);
     expect([...done.nodeMap]).toEqual([0, -1, 1]);
     expect([...done.linkMap]).toEqual([-1, -1]);
     expect(calls).toEqual(["cancel", "update", "changed true"]);
+  });
+
+  it("passes the impulse on, NaN meaning the default, and refuses a bad one", () => {
+    const { view, engine } = setup();
+    view.updateData({ addNodes: { count: 1 }, impulse: 0 });
+    expect((engine.update_data.mock.calls.at(-1) as unknown[] | undefined)?.[9]).toBe(0);
+    view.updateData({ impulse: 0.8 });
+    expect((engine.update_data.mock.calls.at(-1) as unknown[] | undefined)?.[9]).toBe(0.8);
+    for (const impulse of [-0.1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => view.updateData({ impulse }), String(impulse)).toThrow(RangeError);
+    }
   });
 
   it("refuses bad input before the engine or a drag is touched", () => {

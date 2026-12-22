@@ -2,7 +2,7 @@
 //! lives in `Scene`; these only translate types.
 
 use super::{js_error, Sociogram};
-use crate::SimulationState;
+use crate::{CollisionSettings, SimulationState};
 use sociogram_core::LayoutConfig;
 use wasm_bindgen::prelude::*;
 
@@ -69,9 +69,11 @@ impl Sociogram {
         Ok(self.inner_quiet()?.scene.take_ticks())
     }
 
-    /// `[gravity, center, repulsion, link_spring, link_distance, friction, decay]`.
+    /// `[gravity, center, repulsion, link_spring, link_distance, friction, decay,
+    /// collision, collision_radius, collision_padding]`.
     pub fn layout_settings(&mut self) -> Result<Vec<f32>, JsError> {
-        let c = self.inner_quiet()?.scene.layout_settings();
+        let scene = &self.inner_quiet()?.scene;
+        let (c, k) = (scene.layout_settings(), scene.collision_settings());
         Ok(vec![
             c.gravity,
             c.center,
@@ -80,15 +82,19 @@ impl Sociogram {
             c.link_distance,
             c.friction,
             c.alpha_decay,
+            k.strength,
+            k.radius,
+            k.padding,
         ])
     }
 
-    /// Seven values in the order of `layout_settings`.
+    /// Ten values in the order of `layout_settings`. Both groups are checked
+    /// before either is applied.
     pub fn set_layout_settings(&mut self, values: &[f32]) -> Result<(), JsError> {
-        let &[gravity, center, repulsion, link_spring, link_distance, friction, alpha_decay] =
+        let &[gravity, center, repulsion, link_spring, link_distance, friction, alpha_decay, collision, collision_radius, collision_padding] =
             values
         else {
-            return Err(JsError::new("layout settings need exactly 7 values"));
+            return Err(JsError::new("layout settings need exactly 10 values"));
         };
         let inner = self.inner_mut()?;
         let settings = LayoutConfig {
@@ -101,6 +107,20 @@ impl Sociogram {
             alpha_decay,
             ..inner.scene.layout_settings()
         };
-        inner.scene.set_layout_settings(settings).map_err(js_error)
+        let collision = CollisionSettings {
+            strength: collision,
+            radius: collision_radius,
+            padding: collision_padding,
+        };
+        settings.validate().map_err(|e| JsError::new(&e.0))?;
+        collision.validate().map_err(js_error)?;
+        inner
+            .scene
+            .set_layout_settings(settings)
+            .map_err(js_error)?;
+        inner
+            .scene
+            .set_collision_settings(&inner.ctx.device, collision)
+            .map_err(js_error)
     }
 }

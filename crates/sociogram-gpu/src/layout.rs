@@ -7,10 +7,13 @@ use wgpu::util::DeviceExt;
 mod binds;
 mod carry;
 mod clusters;
+mod collision;
 
 use binds::{make_binds, Buffers, Layouts};
 use clusters::ClusterBuffers;
 pub use clusters::{MAX_CLUSTERS, MAX_CLUSTER_STRENGTH};
+pub use collision::MAX_COLLISION_STRENGTH;
+use collision::{CollidePipelines, Collision};
 
 /// Per-cell fixed-point sums are `i32`; this many nodes in a single cell
 /// (`FIXED_SCALE` = 4096 per node) is the most that cannot overflow.
@@ -61,6 +64,9 @@ pub struct GpuLayout {
     clusters: ClusterBuffers,
     cluster_count: u32,
     cluster_strength: f32,
+    /// Made the first time collision is switched on.
+    collide: Option<CollidePipelines>,
+    collision: Option<Collision>,
 }
 
 fn storage_init(
@@ -224,6 +230,8 @@ impl GpuLayout {
             clusters,
             cluster_count: 0,
             cluster_strength: 0.0,
+            collide: None,
+            collision: None,
         })
     }
 
@@ -288,6 +296,9 @@ impl GpuLayout {
             pass.set_bind_group(0, &self.binds[self.current], &[]);
             pass.set_bind_group(1, &self.cells_acc_bind, &[]);
             pass.dispatch_workgroups(groups, 1, 1);
+        }
+        if !held_only {
+            self.encode_collision(queue, &mut enc);
         }
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {

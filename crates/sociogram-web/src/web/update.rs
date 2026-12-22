@@ -29,6 +29,7 @@ impl Sociogram {
         remove_nodes: &[u32],
         remove_edges: &[u32],
         clusters: &[u32],
+        impulse: f32,
     ) -> Result<Vec<u32>, JsError> {
         let positions = groups::<f32, 2>(positions, "positions")?;
         let colors = groups::<f32, 4>(colors, "colors")?;
@@ -49,6 +50,7 @@ impl Sociogram {
                     remove_nodes,
                     remove_edges,
                     clusters,
+                    impulse: (!impulse.is_nan()).then_some(impulse),
                 },
             )
             .map_err(js_error)?;

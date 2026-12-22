@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex};
 mod camera_move;
 mod capture;
 mod clusters;
+mod collision;
 mod interaction;
 mod labels;
 mod link_hover;
@@ -19,6 +20,7 @@ mod style;
 mod update;
 
 use camera_move::CameraMove;
+pub use collision::CollisionSettings;
 pub use interaction::{
     LinkClickSelection, SelectHit, SelectionSummary, MAX_INDEX_LIST, MAX_POLYGON_VERTICES,
 };
@@ -143,6 +145,8 @@ pub struct Scene {
     pick_state: link_look::PickState,
     /// Clusters of nodes.
     clusters: clusters::ClusterState,
+    /// How overlapping nodes push apart.
+    collision: CollisionSettings,
     /// The hovered and the focused link.
     emphasis: link_hover::EmphasisState,
     /// Shapes and images of nodes.
@@ -204,6 +208,7 @@ impl Scene {
             snapshot_version: 0,
             pick_state: Default::default(),
             clusters: Default::default(),
+            collision: Default::default(),
             emphasis: Default::default(),
             node_look: Default::default(),
             camera_move: None,
@@ -284,6 +289,7 @@ impl Scene {
         self.layout = Some(layout);
         self.reset_node_look(device);
         self.reset_link_emphasis(device);
+        self.sync_collision(device)?;
         Ok(())
     }
 

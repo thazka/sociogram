@@ -7,7 +7,7 @@ import { checkLabels, checkWeights } from "./labels.js";
 import { LinkMethods } from "./link-methods.js";
 import type { GraphChange, GraphUpdate } from "./types.js";
 
-const KEYS = ["addNodes", "addLinks", "removeNodes", "removeLinks"];
+const KEYS = ["addNodes", "addLinks", "removeNodes", "removeLinks", "impulse"];
 const NODE_KEYS = ["count", "positions", "sizes", "colors", "labels", "labelWeights", "clusters"];
 
 function known(value: object, keys: readonly string[], what: string): void {
@@ -63,10 +63,14 @@ export abstract class DataMethods extends LinkMethods {
     const weights = add.labelWeights === undefined ? new Float32Array(0) : checkWeights(add.labelWeights, count);
 
     const clusters = this.addedClusters(add.clusters, count);
+    const impulse = change.impulse ?? Number.NaN; // NaN: the default
+    if (change.impulse !== undefined && !(Number.isFinite(impulse) && impulse >= 0 && impulse <= 1)) {
+      throw new RangeError("impulse must be a number from 0 to 1");
+    }
 
     this.cancelGesture();
     const hadSelection = engine.selection_active();
-    const maps = engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks, clusters);
+    const maps = engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks, clusters, impulse);
     // 0xFFFFFFFF, "removed", reads as -1.
     const nodeMap = new Int32Array(maps.slice(0, nodes).buffer);
     const linkMap = new Int32Array(maps.slice(nodes).buffer);

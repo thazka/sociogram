@@ -1,6 +1,6 @@
 //! Layout throughput benchmark: `cargo run --release -p sociogram-gpu --example bench_layout`
 //!
-//! Optional arguments: `<nodes> <edges_per_node> <grid_dim> <repulsion> <clusters>`.
+//! Optional arguments: `<nodes> <edges_per_node> <grid_dim> <repulsion> <clusters> <collision_radius>`.
 
 use sociogram_core::rng::Rng;
 use sociogram_core::{Graph, GraphData, GridLayoutConfig};
@@ -52,6 +52,13 @@ fn main() {
         layout
             .set_clusters(&ctx.device, &ids, clusters as usize, &[], 0.05)
             .unwrap();
+    }
+
+    // Optional 6th argument: collision with this radius for every node (0 for none).
+    let radius: f32 = arg(6, 0.0);
+    if radius > 0.0 {
+        let radii = vec![radius; n as usize];
+        layout.set_collision(&ctx.device, &radii, 1.0).unwrap();
     }
 
     for _ in 0..5 {

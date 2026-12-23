@@ -135,6 +135,7 @@ export class SociogramView extends DataMethods {
   protected graphChanged(hadSelection: boolean): void {
     if (hadSelection) this.#emitSelection();
     this.#setHover(-1); // the hovered index belonged to the old graph
+    this.#hoverDirty = true; // a resting pointer may be on a new node, which wins over a link
     this.linkDataReplaced();
     this.#syncSimulation();
   }

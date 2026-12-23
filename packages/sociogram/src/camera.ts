@@ -67,6 +67,7 @@ function finite(value: number, what: string): number {
 
 export abstract class CameraMethods {
   #last: CameraChange | undefined;
+  #seen = "";
 
   /** The engine; throws when the view was destroyed. */
   protected abstract cameraEngine(): Sociogram;
@@ -131,6 +132,14 @@ export abstract class CameraMethods {
   /** How long a world distance is on screen, in CSS pixels. */
   worldToScreenRadius(radius: number): number {
     return finite(radius, "radius") * this.getZoom();
+  }
+
+  /** Whether the camera moved since this was last asked. */
+  protected cameraMoved(): boolean {
+    const now = String(this.cameraEngine().camera());
+    if (now === this.#seen) return false;
+    this.#seen = now;
+    return true;
   }
 
   /** The camera when it differs from the last one reported, otherwise `undefined`. */

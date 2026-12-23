@@ -40,6 +40,11 @@ export async function hoverChecks(page, check, sleep) {
   check("after updateData the node under a resting pointer is hovered again, not a link below it",
     eq(updated, { node: [null, 1], link: [] }), JSON.stringify(updated));
 
+  // Code moves the camera: another node comes under the resting pointer.
+  const moved = await after(`window.__view.zoomToNode(2, { zoom: window.__view.getZoom(), duration: 0 });`);
+  check("moving the camera by code hovers what is under the resting pointer now",
+    eq(moved, { node: [2], link: [] }), JSON.stringify(moved));
+
   await page.evaluate("window.__hoverOff()");
   await page.mouse.move(3, 3);
 }

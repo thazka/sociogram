@@ -454,14 +454,7 @@ export class SociogramView extends DataMethods {
     this.#machine = machine;
     this.#overlay = overlay;
 
-    const onWheel = wheelHandler(
-      () => this.#engine,
-      (e) => this.#toCanvas(e),
-      () => {
-        this.#hoverDirty = true;
-        this.linkPointerMoved(this.#pointer, performance.now());
-      },
-    );
+    const onWheel = wheelHandler(() => this.#engine, (e) => this.#toCanvas(e), () => this.#pointerStale());
     this.#listen(canvas, "wheel", onWheel, { passive: false });
     this.#listen(canvas, "contextmenu", (e: MouseEvent) => {
       if (this.#events.has("linkContextMenu") && this.linkContext(e, this.#toCanvas(e))) e.preventDefault();
@@ -472,6 +465,8 @@ export class SociogramView extends DataMethods {
       afterFrame: () => {
         this.#syncSimulation();
         this.#emitCamera();
+        // Code moves the camera too: what a resting pointer is on changes with it.
+        if (this.#engine !== undefined && this.#pointer !== undefined && this.cameraMoved()) this.#pointerStale();
       },
       snapshotEvery: () => this.snapshotEvery,
       afterSnapshot: (engine, updated) => {
@@ -484,6 +479,12 @@ export class SociogramView extends DataMethods {
       },
       failed: (error) => this.#events.emit("error", error),
     });
+  }
+
+  /** Something moved under the pointer: look again for what it is on. */
+  #pointerStale(): void {
+    this.#hoverDirty = true;
+    this.linkPointerMoved(this.#pointer, performance.now());
   }
 
   #setHover(index: number): void {

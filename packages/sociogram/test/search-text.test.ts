@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { sameSetting } from "../src/search-settings.js";
 import { excerpt } from "../src/search-text.js";
 
 describe("excerpt", () => {
@@ -18,5 +19,18 @@ describe("excerpt", () => {
   it("matches by NFC form, and marks nothing where lower-casing changes the length", () => {
     expect(excerpt("Café", "café", false, 0)).toEqual({ before: "", match: "Café", after: "" });
     expect(excerpt("İstanbul", "stan", false, 0)).toEqual({ before: "", match: "", after: "İstanbul" });
+  });
+});
+
+describe("sameSetting", () => {
+  it("compares lists and title maps by content and order, the rest by identity", () => {
+    expect(sameSetting(["a", "b"], ["a", "b"])).toBe(true);
+    expect(sameSetting({ a: "A", b: "B" }, { a: "A", b: "B" })).toBe(true);
+    expect(sameSetting({ a: "A", b: "B" }, { b: "B", a: "A" })).toBe(false);
+    expect(sameSetting(["a"], { 0: "a" })).toBe(false);
+    expect(sameSetting(["a"], ["a", "b"])).toBe(false);
+    expect(sameSetting(undefined, ["a"])).toBe(false);
+    expect(sameSetting(null, null)).toBe(true);
+    expect(sameSetting(() => 1, () => 1)).toBe(false);
   });
 });

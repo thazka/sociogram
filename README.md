@@ -388,7 +388,30 @@ box.resultFields = { label: "Name", team: "Team" };
 box.addEventListener("select", (e) => console.log((e as CustomEvent).detail.index));
 ```
 
-A Web Component, so it works in every framework; it is bundled only if you import it. `for` names a `<sociogram-view>` element (or any element with a `view` property) by its id. In React 18 set `view` through a `ref`.
+A Web Component, so it works in every framework; it is bundled only if you import it. `for` names a `<sociogram-view>` element (or any element with a `view` property) by its id.
+
+React and Vue have a component with the same settings as props (safe in Next.js and Nuxt):
+
+```tsx
+import { SociogramSearch } from "sociogram/react/search";
+
+const [view, setView] = useState<SociogramView>();
+<Sociogram data={data} onReady={setView} />
+<SociogramSearch view={view} selectNeighbors onSelect={({ index }) => console.log(index)} />
+```
+
+```vue
+<script setup lang="ts">
+import { SociogramSearch } from "sociogram/vue/search";
+const view = shallowRef<SociogramView>(); // a view must not be made reactive
+</script>
+<template>
+  <Sociogram :data="data" @ready="(v) => (view = v)" />
+  <SociogramSearch :view="view" select-neighbors @select="onSelect" />
+</template>
+```
+
+Events are `onResults`, `onSelect`, `onEnter`, `onSelectAll`, `onClear`, `onSearchError` in React and `@results`, `@select`, `@enter`, `@select-all`, `@clear`, `@search-error` in Vue.
 
 | Property | Default | |
 |---|---|---|

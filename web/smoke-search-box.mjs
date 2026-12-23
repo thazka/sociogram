@@ -111,6 +111,36 @@ export async function searchBoxChecks(page, check, sleep) {
     none.empty === "No results found" && !closed.open && closed.value === "qqq" && cleared.value === "" && (await events()).at(-1)[0] === "clear",
     JSON.stringify([none, closed, cleared]));
 
+  // While the next search is pending the list still shows the last one.
+  await type("ann");
+  await page.evaluate("window.__box.debounceTime = 2000");
+  await sleep(200);
+  await page.keyboard.type("i");
+  await page.evaluate("window.__events.length = 0");
+  await click(".option", 1);
+  check("a result still listed while typing goes on can be picked", eq(await events(), [["select", 2, []]]), JSON.stringify([await events(), await state()]));
+  await page.evaluate("window.__events.length = 0");
+  await sleep(2300);
+  check("picking drops the search that was still waiting", eq(await events(), []) && !(await state()).open, JSON.stringify([await events(), await state()]));
+  await page.evaluate("window.__box.debounceTime = 60");
+
+  // Frameworks assign settings again on every render.
+  await page.evaluate("window.__box.resultFields = { label: 'Name' }");
+  await type("ann");
+  await page.evaluate("window.__box.resultFields = { label: 'Name' }; window.__box.view = window.__view; window.__events.length = 0");
+  await click(".option", 0);
+  check("assigning the same settings again leaves the list working", eq(await events(), [["select", 0, []]]), JSON.stringify([await events(), await state()]));
+  await type("ann");
+  await page.evaluate("window.__box.resultFields = { team: 'Team' }; window.__events.length = 0");
+  await sleep(200);
+  const redone = await state();
+  check("changing a setting lists the results anew", redone.open && eq(redone.items, ["Team: red", "Team: red"]) && eq(await events(), [["results"]]), JSON.stringify([redone, await events()]));
+  await page.evaluate("window.__box.resultFields = undefined; window.__box.noResultsText = null");
+  await type("qqq");
+  const silent = await state();
+  check("noResultsText null shows nothing", !silent.open && silent.items.length === 0, JSON.stringify(silent));
+  await page.evaluate("window.__box.noResultsText = undefined");
+
   // The data changes under a listed answer: its node numbers no longer hold.
   await type("ann");
   await page.evaluate(`window.__view.updateData({ removeNodes: [0] }); window.__events.length = 0; window.__view.fitView({ duration: 0 })`);

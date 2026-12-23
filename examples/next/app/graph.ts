@@ -24,5 +24,6 @@ export function communityGraph(groups = 5, perGroup = 80): GraphData {
     const [r, g, b] = PALETTE[Math.floor(i / perGroup) % PALETTE.length]!;
     colors.set([r, g, b, 1], i * 4);
   }
-  return { nodeCount: n, edges: new Uint32Array(edges), colors };
+  const labels = Array.from({ length: n }, (_, i) => `Node ${i}`); // what the search box finds
+  return { nodeCount: n, edges: new Uint32Array(edges), colors, labels };
 }

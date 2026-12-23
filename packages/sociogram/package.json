@@ -52,6 +52,14 @@
     "./search": {
       "types": "./dist/search-element.d.ts",
       "default": "./dist/search-element.js"
+    },
+    "./react/search": {
+      "types": "./dist/react-search.d.ts",
+      "default": "./dist/react-search.js"
+    },
+    "./vue/search": {
+      "types": "./dist/vue-search.d.ts",
+      "default": "./dist/vue-search.js"
     }
   },
   "files": [

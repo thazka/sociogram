@@ -1,4 +1,5 @@
 {
+  "search": true,
   "ssr": true,
   "build": ["npm", "run", "build"],
   "start": ["npm", "run", "start", "--", "-p", "{port}", "-H", "127.0.0.1"],

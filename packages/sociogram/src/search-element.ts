@@ -17,6 +17,7 @@
 import type { SearchOptions, SearchResult } from "./search.js";
 import { resultColumns, resultItem, titleOf } from "./search-option.js";
 import { DEFAULTS, type SearchBoxSettings, type SearchSelectDetail, type SociogramSearchElement } from "./search-settings.js";
+import { sameSetting } from "./search-settings.js";
 import { SEARCH_STYLE } from "./search-style.js";
 import type { SociogramView } from "./view.js";
 
@@ -94,6 +95,7 @@ export function defineSociogramSearch(tagName = "sociogram-search"): CustomEleme
       return (root.getElementById?.(id) as { view?: SociogramView } | null)?.view;
     }
     set view(view: SociogramView | undefined) {
+      if (view === this.#view) return;
       this.#view = view;
       this.#stop();
       this.close();
@@ -104,6 +106,7 @@ export function defineSociogramSearch(tagName = "sociogram-search"): CustomEleme
       return this.#input.value;
     }
     set value(value: string) {
+      if (String(value) === this.#input.value) return;
       this.#input.value = String(value);
       this.#clearButton.hidden = this.#input.value === "";
       this.#stop();
@@ -112,14 +115,22 @@ export function defineSociogramSearch(tagName = "sociogram-search"): CustomEleme
     }
 
     #set<K extends keyof SearchBoxSettings>(name: K, value: SearchBoxSettings[K]): void {
-      this.#settings[name] = (value ?? (DEFAULTS[name] === null ? null : DEFAULTS[name])) as SearchBoxSettings[K];
+      // `null` means something only for `noResultsText`.
+      const next = value === undefined || (value === null && name !== "noResultsText") ? DEFAULTS[name] : value;
+      // Frameworks assign the same settings again and again: that changes nothing.
+      if (sameSetting(this.#settings[name], next)) return;
+      this.#settings[name] = next;
       this.#input.placeholder = this.#settings.placeholder;
       this.#input.disabled = this.#settings.disabled;
       this.#clearButton.disabled = this.#settings.disabled;
       this.#panel.classList.toggle("up", this.#settings.openUpwards);
       if (this.#settings.disabled) this.close();
-      // The listed results were made with other settings.
+      // What is listed was made with other settings: make it again.
       this.#shown = undefined;
+      if (!this.#panel.hidden) {
+        this.close();
+        void this.#search();
+      }
     }
 
     static {
@@ -237,8 +248,7 @@ export function defineSociogramSearch(tagName = "sociogram-search"): CustomEleme
     }
 
     #typed(): void {
-      this.#stop();
-      this.#shown = undefined;
+      this.#stop(); // what is listed stays usable until the new answer replaces it
       this.#clearButton.hidden = this.value === "";
       if (!this.#searchable()) return this.close();
       this.#timer = setTimeout(() => void this.#search(), this.#settings.debounceTime);
@@ -385,6 +395,7 @@ export function defineSociogramSearch(tagName = "sociogram-search"): CustomEleme
       const shown = this.#current();
       const row = shown?.result.rows[at];
       if (shown === undefined || row === undefined) return;
+      this.#stop(); // a search still waiting would open the list again
       const { view } = shown;
       const { zoom, duration, focusOnSelect, selectNeighbors } = this.#settings;
       this.#input.value = titleOf(row, resultColumns(this.#settings.resultFields));

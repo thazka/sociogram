@@ -83,3 +83,13 @@ export const DEFAULTS: SearchBoxSettings = {
   disabled: false,
   renderResult: undefined,
 };
+
+/** Whether a setting is worth applying again: lists and title maps compare by content, in order. */
+export function sameSetting(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const left = Object.entries(a);
+  const right = Object.entries(b);
+  return left.length === right.length && left.every(([key, value], i) => key === right[i]?.[0] && Object.is(value, right[i]?.[1]));
+}

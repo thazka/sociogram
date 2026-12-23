@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref, shallowRef } from "vue";
 import { Sociogram } from "sociogram/vue";
+import { SociogramSearch } from "sociogram/vue/search";
+import type { SociogramView } from "sociogram";
 import type { SociogramHandle } from "sociogram/vue";
 import { communityGraph } from "./graph";
 
@@ -12,6 +14,9 @@ const shown = ref(true);
 const status = ref("loading");
 const clicks = ref(0);
 const hover = ref<number | null>(null);
+// A shallowRef: a view must not be wrapped in Vue's reactivity.
+const view = shallowRef<SociogramView>();
+const picked = ref<number>();
 
 function toggle() {
   status.value = "loading";
@@ -27,13 +32,14 @@ function toggle() {
       <button id="fit" @click="handle?.fitView()">Fit</button>
       <button id="reheat" @click="handle?.reheat()">Reheat</button>
       <span id="status" :data-status="shown ? status : 'unmounted'">{{ shown ? status : "unmounted" }}</span>
-      clicks: <span id="clicks">{{ clicks }}</span> hover: <span id="hover">{{ hover ?? "none" }}</span>
+      clicks: <span id="clicks">{{ clicks }}</span> hover: <span id="hover">{{ hover ?? "none" }}</span> picked: <span id="picked">{{ picked ?? "none" }}</span>
     </p>
+    <SociogramSearch :view="view" style="width: 260px; margin-bottom: 8px" @select="({ index }) => (picked = index)" />
     <div v-if="shown" class="graph">
       <Sociogram
         ref="handle"
         :data="graph"
-        @ready="status = 'ready'"
+        @ready="(ready) => { view = ready; status = 'ready'; }"
         @error="(error, phase) => (status = `error (${phase}): ${error.message}`)"
         @node-click="clicks++"
         @node-hover="(i) => (hover = i)"

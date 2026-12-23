@@ -16,6 +16,7 @@ import { Sociogram } from "sociogram/react";                   // React 18/19, N
 import { Sociogram } from "sociogram/vue";                     // Vue 3, Nuxt
 import { defineSociogramElement } from "sociogram/element";    // <sociogram-view>: Angular, Svelte, plain HTML
 import { defineSociogramSearch } from "sociogram/search";      // <sociogram-search>: the search box
+import { SociogramSearch } from "sociogram/react/search";      // the same as a component; "sociogram/vue/search" too
 import { loadGraph } from "sociogram/loaders";                 // CSV files (npm install papaparse)
 import { loadExcelGraph } from "sociogram/loaders/excel";      // .xlsx files (npm install read-excel-file)
 ```

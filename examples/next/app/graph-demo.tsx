@@ -2,6 +2,8 @@
 
 import { useMemo, useRef, useState } from "react";
 import { Sociogram } from "sociogram/react";
+import { SociogramSearch } from "sociogram/react/search";
+import type { SociogramView } from "sociogram";
 import type { SociogramHandle } from "sociogram/react";
 import { communityGraph } from "./graph";
 
@@ -12,6 +14,8 @@ export function GraphDemo() {
   const [status, setStatus] = useState("loading");
   const [clicks, setClicks] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
+  const [view, setView] = useState<SociogramView>();
+  const [picked, setPicked] = useState<number>();
 
   const toggle = () => {
     setStatus("loading");
@@ -27,14 +31,22 @@ export function GraphDemo() {
         <button id="fit" onClick={() => handle.current?.fitView()}>Fit</button>
         <button id="reheat" onClick={() => handle.current?.reheat()}>Reheat</button>
         <span id="status" data-status={shown ? status : "unmounted"}>{shown ? status : "unmounted"}</span>{" "}
-        clicks: <span id="clicks">{clicks}</span> hover: <span id="hover">{hover ?? "none"}</span>
+        clicks: <span id="clicks">{clicks}</span> hover: <span id="hover">{hover ?? "none"}</span> picked: <span id="picked">{picked ?? "none"}</span>
       </p>
+      <SociogramSearch
+        view={view}
+        style={{ width: 260, marginBottom: 8 }}
+        onSelect={({ index }) => setPicked(index)}
+      />
       {shown && (
         <div className="graph">
           <Sociogram
             ref={handle}
             data={graph}
-            onReady={() => setStatus("ready")}
+            onReady={(ready) => {
+              setView(ready);
+              setStatus("ready");
+            }}
             onError={(error, phase) => setStatus(`error (${phase}): ${error.message}`)}
             onNodeClick={() => setClicks((c) => c + 1)}
             onNodeHover={setHover}

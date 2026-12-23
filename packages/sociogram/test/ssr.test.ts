@@ -53,6 +53,14 @@ describe("server rendering", () => {
     expect(() => defineSociogramSearch()).toThrow(/browser/);
   });
 
+  it("renders the React and Vue search boxes to an empty div", async () => {
+    const react = await import("../src/react-search.js");
+    expect(renderToString(createElement(react.SociogramSearch, { className: "find" }))).toBe('<div class="find"></div>');
+    const vue = await import("../src/vue-search.js");
+    const app = createSSRApp({ render: () => h(vue.SociogramSearch, { class: "find" }) });
+    expect(await renderVue(app)).toBe('<div class="find"></div>');
+  });
+
   it("imports the loaders on the server", async () => {
     expect(typeof (await import("../src/loaders/index.js")).loadGraph).toBe("function");
     expect(typeof (await import("../src/loaders/excel.js")).loadExcelGraph).toBe("function");

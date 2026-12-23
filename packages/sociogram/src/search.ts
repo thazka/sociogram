@@ -2,6 +2,8 @@
 // slices and gives the page a turn between them, so a large graph does not
 // freeze it while someone types.
 
+import { turn } from "./turn.js";
+
 export type SearchMatch = "contains" | "startsWith" | "exact";
 export type SearchOrder = "relevance" | "index";
 
@@ -136,22 +138,6 @@ export function score(value: string, query: string): number {
     if (!IN_WORD.test(value.slice(Math.max(0, at - 2), at))) return 2;
   }
   return 3;
-}
-
-/** Give the page a turn. `setTimeout` alone waits 4 ms or more once nested. */
-function turn(): Promise<void> {
-  return new Promise((resolve) => {
-    if (typeof MessageChannel === "undefined") {
-      setTimeout(resolve, 0);
-      return;
-    }
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => {
-      channel.port1.close();
-      resolve();
-    };
-    channel.port2.postMessage(null);
-  });
 }
 
 /**

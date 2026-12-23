@@ -40,6 +40,14 @@
     "./element": {
       "types": "./dist/element.d.ts",
       "default": "./dist/element.js"
+    },
+    "./loaders": {
+      "types": "./dist/loaders/index.d.ts",
+      "default": "./dist/loaders/index.js"
+    },
+    "./loaders/excel": {
+      "types": "./dist/loaders/excel.d.ts",
+      "default": "./dist/loaders/excel.js"
     }
   },
   "files": [
@@ -56,24 +64,35 @@
   },
   "devDependencies": {
     "@types/node": "^24.19.2",
+    "@types/papaparse": "^5.5.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@vue/server-renderer": "^3.5.46",
+    "papaparse": "^5.7.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "read-excel-file": "^9.3.32",
     "typescript": "7.0.2",
     "vitest": "^5.1.1",
     "vue": "^3.5.46"
   },
   "peerDependencies": {
     "react": ">=18",
-    "vue": ">=3.4"
+    "vue": ">=3.4",
+    "papaparse": "^5.4",
+    "read-excel-file": "^9"
   },
   "peerDependenciesMeta": {
     "react": {
       "optional": true
     },
     "vue": {
+      "optional": true
+    },
+    "papaparse": {
+      "optional": true
+    },
+    "read-excel-file": {
       "optional": true
     }
   }

@@ -8,7 +8,10 @@
     "test": "node smoke2.mjs"
   },
   "devDependencies": {
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
     "pngjs": "^7.0.0",
-    "puppeteer-core": "^25.18.1"
+    "puppeteer-core": "^25.18.1",
+    "write-excel-file": "^4.1.23"
   }
 }

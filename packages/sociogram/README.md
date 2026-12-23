@@ -15,6 +15,8 @@ import { SociogramView } from "sociogram";                    // plain TypeScrip
 import { Sociogram } from "sociogram/react";                   // React 18/19, Next.js
 import { Sociogram } from "sociogram/vue";                     // Vue 3, Nuxt
 import { defineSociogramElement } from "sociogram/element";    // <sociogram-view>: Angular, Svelte, plain HTML
+import { loadGraph } from "sociogram/loaders";                 // CSV files (npm install papaparse)
+import { loadExcelGraph } from "sociogram/loaders/excel";      // .xlsx files (npm install read-excel-file)
 ```
 
 ```ts

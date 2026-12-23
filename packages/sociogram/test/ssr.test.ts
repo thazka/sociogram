@@ -48,6 +48,11 @@ describe("server rendering", () => {
     expect(typeof mod.defineSociogramElement).toBe("function");
   });
 
+  it("imports the loaders on the server", async () => {
+    expect(typeof (await import("../src/loaders/index.js")).loadGraph).toBe("function");
+    expect(typeof (await import("../src/loaders/excel.js")).loadExcelGraph).toBe("function");
+  });
+
   it("refuses to register the element outside a browser, with a clear message", async () => {
     const { defineSociogramElement } = await import("../src/element.js");
     expect(() => defineSociogramElement()).toThrow(/browser/);

@@ -3,6 +3,7 @@ import { clusterChecks } from "./smoke-clusters.mjs";
 import { collisionChecks } from "./smoke-collision.mjs";
 import { searchChecks } from "./smoke-search.mjs";
 import { hoverChecks } from "./smoke-hover.mjs";
+import { loaderChecks } from "./smoke-loaders.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -1002,6 +1003,7 @@ try {
   await collisionChecks(page, check, sleep);
   await searchChecks(page, check, sleep);
   await hoverChecks(page, check, sleep);
+  await loaderChecks(page, check);
 
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);

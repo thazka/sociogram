@@ -376,6 +376,39 @@ view.setSelection(indices);                                               // sea
 - **Cost.** The scan runs in slices of about 8 ms so the page keeps drawing. Measured with 3 columns in Node.js 24 on a laptop (`node web/search-bench.mjs`): at 100,000 nodes the first query takes about 110 ms and later ones 10 to 40 ms; at 1,000,000 nodes about 760 ms and 90 to 320 ms. The first query also prepares lower-cased text, and is the one that can stall: its longest block was about 40 ms at 100,000 nodes and 120 ms at 1,000,000, against 8 to 25 ms afterwards. The prepared text stays in memory until the data changes.
 - There is no ready-made search box yet, and no fuzzy matching.
 
+## Load CSV and Excel files
+
+```bash
+npm install papaparse          # for sociogram/loaders (CSV, TSV)
+npm install read-excel-file    # for sociogram/loaders/excel (.xlsx)
+```
+
+```ts
+import { loadGraph } from "sociogram/loaders";
+import { loadExcelGraph } from "sociogram/loaders/excel";
+
+const { data, ids, linkData, report } = await loadGraph({
+  links: linksFile,                 // a File or Blob, one row per link
+  nodes: accountsFile,              // optional, one row per node
+  columns: { id: "id", source: "from", target: "to", label: "name" },
+});
+view.setData(data);                 // nodes, links, labels, searchable columns
+view.setLinkWidths({ strategy: "sum", values: linkData.weight as Float64Array });
+
+// One workbook with two sheets:
+await loadExcelGraph({ nodes: { file, sheet: "accounts" }, links: { file, sheet: "follows" } });
+```
+
+Both libraries are optional: nothing of them is installed or bundled unless you import the entry that uses it.
+
+- **Columns.** The first row is the header. `columns` defaults to `id`, `source`, `target` and `label` (or the ID where there is no label column). The other columns of the node file become `nodeData` (see [Search](#search)); those of the link file are returned as `linkData`.
+- **Types.** A column becomes numbers (`Float64Array`, empty is `NaN`) only if every filled value can be one without loss. IDs, values with a leading zero (`00123`, phone numbers) and whole numbers of more than 15 digits stay texts. For CSV written with a decimal comma pass `decimal: ","`; the delimiter (`,` `;` tab, `|`) is found from the header line.
+- **What is left out.** Repeated IDs (the first row wins), links to an ID the node file does not have, rows without an ID and rows with more values than the header are counted in `report`, with the row numbers of the first 20. Without a node file the nodes are the IDs found in the links.
+- **Untrusted files.** `maxBytes` (CSV 100 MB, Excel 20 MB), `maxRows` (2,000,000) and, for Excel, `maxUnzippedBytes` (200 MB, because a small file can unpack to gigabytes) limit what is read; `signal` gives up. A CSV file that is not UTF-8 is refused rather than garbled; pass `encoding`.
+- **Excel.** Only `.xlsx`, not the old `.xls`. A formula is read as the value saved with it. If Excel already stored `00123` as the number `123`, the zeros are gone from the file: format ID columns as text.
+- **Cost.** Measured in Chrome on a laptop (`node web/loaders-bench.mjs`): 10,000 nodes and 30,000 links load in about 0.1 s from CSV and 0.35 s from Excel; 100,000 and 300,000 in about 0.6 s and 2.7 s. CSV is read in pieces and holds the page for under 20 ms at a time. **Reading a workbook holds the page**: about 0.25 s at the smaller size and 2 s at the larger. Prefer CSV for large data.
+- The workbook reader unpacks large files in workers it creates from `blob:` URLs; a strict Content Security Policy may block that (not tested).
+
 ## Use it in your framework
 
 One package, `sociogram`, with an entry point per framework. React, Vue and Angular are optional: installing `sociogram` does not install them. Each example below is a complete, tested app in [`examples/`](examples/README.md).
@@ -500,7 +533,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in the benchmark harness and is not yet explained.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: cluster labels, clusters, timeline filters, 3D, and data loaders (CSV, Parquet, Arrow).
+- Not implemented yet: a legend, histograms, timeline filters, 3D, and loaders for JSON, Parquet and Arrow.
 
 ## Contributing
 

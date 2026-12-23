@@ -374,7 +374,43 @@ view.setSelection(indices);                                               // sea
 - **Giving up.** A search rejects with an `AbortError` when its `signal` aborts, when the data changes under it or when the view is destroyed. While someone types, abort the previous search before starting the next.
 - **Errors.** An unknown column or option, or a bad value, rejects with a `RangeError`.
 - **Cost.** The scan runs in slices of about 8 ms so the page keeps drawing. Measured with 3 columns in Node.js 24 on a laptop (`node web/search-bench.mjs`): at 100,000 nodes the first query takes about 110 ms and later ones 10 to 40 ms; at 1,000,000 nodes about 760 ms and 90 to 320 ms. The first query also prepares lower-cased text, and is the one that can stall: its longest block was about 40 ms at 100,000 nodes and 120 ms at 1,000,000, against 8 to 25 ms afterwards. The prepared text stays in memory until the data changes.
-- There is no ready-made search box yet, and no fuzzy matching.
+- For a ready-made box see [Search box](#search-box). There is no fuzzy matching.
+
+## Search box
+
+```ts
+import { defineSociogramSearch } from "sociogram/search";
+defineSociogramSearch();                      // once, in the browser
+
+const box = document.querySelector("sociogram-search")!;
+box.view = view;                              // or in HTML: <sociogram-search for="graph"></sociogram-search>
+box.resultFields = { label: "Name", team: "Team" };
+box.addEventListener("select", (e) => console.log((e as CustomEvent).detail.index));
+```
+
+A Web Component, so it works in every framework; it is bundled only if you import it. `for` names a `<sociogram-view>` element (or any element with a `view` property) by its id. In React 18 set `view` through a `ref`.
+
+| Property | Default | |
+|---|---|---|
+| `fields` | all | columns to search |
+| `resultFields` | the label | columns a result shows; `{ column: title }` adds titles |
+| `match`, `caseSensitive` | `"contains"`, `false` | as in [Search](#search) |
+| `placeholder`, `disabled` | `"Search..."`, `false` | also attributes |
+| `minSearchLength`, `debounceTime` | `2`, `300` ms | when a search starts |
+| `limit`, `maxVisibleItems` | `50`, `10` | results listed, and visible before scrolling |
+| `highlightMatch`, `truncateLength` | `true`, `50` | mark the match; characters shown around it (`0`: all) |
+| `zoom`, `duration` | `3`, `250` ms | camera move to a picked node; `zoom: 0` leaves the camera |
+| `focusOnSelect` | `true` | give the picked node the focus label |
+| `selectNeighbors` | `false` | also select the linked nodes, and show them all (`view.getNeighbors(i)` is the same list) |
+| `showFooter` | `false` | number of matches and "Select all results" |
+| `noResultsText`, `openUpwards` | `"No results found"`, `false` | `null` shows nothing |
+| `renderResult` | | `(row, query) => Node \| string`; a string is shown as text, never as HTML |
+
+Events: `results`, `select` (`{ index, row, neighbors }`), `enter`, `selectall`, `clear`, `searcherror`. Methods: `focus()`, `blur()`, `clear()`, `close()`. Keys: arrows move in the list, Enter picks, Escape closes and then empties.
+
+Style it with `--sociogram-search-color`, `-background`, `-border`, `-radius`, `-accent`, `-hover`, `-match-color`, `-match-background`, `-z-index`, or `::part(input)`, `::part(panel)`, `::part(option)`, `::part(footer)`. Colours follow the page's `color-scheme`.
+
+Removing the box from the page gives its search up, and a view that was destroyed is left alone. If the data changes while results are listed, picking one searches again rather than acting on old node numbers.
 
 ## Load CSV and Excel files
 

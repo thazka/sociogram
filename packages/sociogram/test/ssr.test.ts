@@ -48,6 +48,11 @@ describe("server rendering", () => {
     expect(typeof mod.defineSociogramElement).toBe("function");
   });
 
+  it("imports the search box on the server, and refuses to register it there", async () => {
+    const { defineSociogramSearch } = await import("../src/search-element.js");
+    expect(() => defineSociogramSearch()).toThrow(/browser/);
+  });
+
   it("imports the loaders on the server", async () => {
     expect(typeof (await import("../src/loaders/index.js")).loadGraph).toBe("function");
     expect(typeof (await import("../src/loaders/excel.js")).loadExcelGraph).toBe("function");

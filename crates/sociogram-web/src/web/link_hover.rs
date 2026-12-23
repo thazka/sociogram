@@ -36,6 +36,14 @@ impl Sociogram {
             .map_or_else(Vec::new, |e| e.to_vec()))
     }
 
+    /// The nodes linked to `node`, each once. An error for a node that does not exist.
+    pub fn neighbors(&mut self, node: u32) -> Result<Vec<u32>, JsError> {
+        self.inner_quiet()?
+            .scene
+            .neighbors(node as usize)
+            .ok_or_else(|| JsError::new("no such node"))
+    }
+
     /// Draw this link wider (and in the hover colour); -1 for none.
     pub fn set_hovered_link(&mut self, link: i32) -> Result<(), JsError> {
         let inner = self.inner_mut()?;

@@ -388,3 +388,18 @@ fn new_data_does_not_leave_an_old_grid_behind() {
         assert!(link_at(&mut s, [55.0, 35.0]).is_some(), "search {round}");
     }
 }
+
+#[test]
+fn neighbors_are_each_listed_once_without_the_node() {
+    let Some(ctx) = context() else { return };
+    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
+    let data = GraphData {
+        node_count: 4,
+        edges: vec![[2, 0], [0, 2], [0, 1], [0, 0]],
+        ..Default::default()
+    };
+    s.set_data(&ctx.device, data).unwrap();
+    assert_eq!(s.neighbors(0), Some(vec![1, 2]));
+    assert_eq!(s.neighbors(3), Some(vec![]));
+    assert_eq!(s.neighbors(4), None);
+}

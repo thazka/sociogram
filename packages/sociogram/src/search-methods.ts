@@ -31,6 +31,11 @@ export abstract class SearchMethods extends ClusterMethods {
 
   abstract get destroyed(): boolean;
 
+  /** Changes whenever the graph's data does: node indices kept from before may then be wrong. */
+  get dataVersion(): number {
+    return this.#version;
+  }
+
   /**
    * Columns about the nodes, one entry per node, for `searchNodes` and
    * `findNodes` (not copied: do not change them afterwards). The labels are the

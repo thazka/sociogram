@@ -52,6 +52,15 @@ export abstract class LinkMethods extends StyleMethods {
     if (!next.hover) this.#setHovered(this.cameraEngine(), -1);
   }
 
+  /** The nodes linked to a node, in either direction: each once, in node order. */
+  getNeighbors(index: number): Uint32Array {
+    const engine = this.cameraEngine();
+    if (!Number.isInteger(index) || index < 0 || index >= engine.node_count()) {
+      throw new RangeError(`node ${String(index)} does not exist (${engine.node_count()} nodes)`);
+    }
+    return engine.neighbors(index);
+  }
+
   override getLinkOptions(): ResolvedLinkOptions {
     return { ...super.getLinkOptions(), ...this.#hover };
   }

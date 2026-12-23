@@ -105,6 +105,15 @@ impl Scene {
         self.emphasis.focused
     }
 
+    /// The nodes linked to `node`, each once, in node order; not the node itself.
+    pub fn neighbors(&self, node: usize) -> Option<Vec<u32>> {
+        let graph = self.graph.as_ref().filter(|g| node < g.node_count())?;
+        let mut found = graph.neighbors_of(node).to_vec();
+        found.sort_unstable();
+        found.dedup();
+        Some(found)
+    }
+
     /// The nodes a link joins.
     pub fn link_ends(&self, index: usize) -> Option<[u32; 2]> {
         self.graph.as_ref()?.edges().get(index).copied()

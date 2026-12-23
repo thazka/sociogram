@@ -48,6 +48,10 @@
     "./loaders/excel": {
       "types": "./dist/loaders/excel.d.ts",
       "default": "./dist/loaders/excel.js"
+    },
+    "./search": {
+      "types": "./dist/search-element.d.ts",
+      "default": "./dist/search-element.js"
     }
   },
   "files": [

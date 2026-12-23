@@ -91,7 +91,7 @@ export interface SociogramOptions {
   dragNodes?: boolean;
   /** Layout temperature (0 to 1) kept while a node is dragged, so the graph reacts. Default `0.3`. */
   dragHeat?: number;
-  /** What clicking a node selects. Default `"node"`. */
+  /** What clicking a node selects. Default `"neighbours"`: the node and the nodes linked to it. */
   clickSelection?: ClickSelection;
   /**
    * What clicking a link selects: the link and its two nodes (`true`, default),
@@ -162,6 +162,8 @@ export interface SociogramEvents {
   linkClick: (e: LinkEvent) => void;
   /** A right click on a link (not on a node). The browser menu is suppressed while someone listens. */
   linkContextMenu: (e: LinkEvent) => void;
+  /** A colour or size style, or the graph under it, changed: read `getLegend` again. */
+  styleChange: () => void;
   /** A node picture could not be loaded (the node keeps its shape). */
   imageError: (e: { url: string; error: Error }) => void;
   /** Fired once if the render loop stopped because of an error. */

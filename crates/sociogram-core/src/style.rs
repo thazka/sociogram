@@ -194,6 +194,22 @@ pub fn node_colors(
     unknown: Color,
     default: Color,
 ) -> Result<Vec<Color>, StyleError> {
+    node_colors_within(graph, mode, values, direct, palette, unknown, default, None)
+}
+
+/// [`node_colors`] with chosen outlier bounds for the gradient strategies.
+#[allow(clippy::too_many_arguments)]
+pub fn node_colors_within(
+    graph: &Graph,
+    mode: NodeColorMode,
+    values: &[f32],
+    direct: &[Color],
+    palette: &[Color],
+    unknown: Color,
+    default: Color,
+    quantiles: Option<[f32; 2]>,
+) -> Result<Vec<Color>, StyleError> {
+    check_quantiles(quantiles)?;
     let n = graph.node_count();
     let need = |field: &'static str, len: usize| check_len(field, n, len);
     Ok(match mode {
@@ -218,12 +234,12 @@ pub fn node_colors(
         }
         NodeColorMode::Continuous => {
             need("values", values.len())?;
-            let t = normalise(values, false, false);
+            let t = normalise_within(values, false, quantiles);
             paint(&t, palette_or(palette, &CONTINUOUS)?, unknown, gradient)
         }
         NodeColorMode::Degree | NodeColorMode::PreciseDegree => {
-            let clamp = mode == NodeColorMode::Degree;
-            let t = normalise(&degrees(graph), false, clamp);
+            let clamp = (mode == NodeColorMode::Degree).then_some(DEFAULT_QUANTILES);
+            let t = normalise_within(&degrees(graph), false, quantiles.or(clamp));
             paint(&t, palette_or(palette, &CONTINUOUS)?, unknown, gradient)
         }
         NodeColorMode::LinkDirection => {
@@ -245,6 +261,19 @@ pub fn node_sizes(
     range: [f32; 2],
     default: f32,
 ) -> Result<Vec<f32>, StyleError> {
+    node_sizes_within(graph, mode, values, range, default, None)
+}
+
+/// [`node_sizes`] with chosen outlier bounds for the scaling strategies.
+pub fn node_sizes_within(
+    graph: &Graph,
+    mode: SizeMode,
+    values: &[f32],
+    range: [f32; 2],
+    default: f32,
+    quantiles: Option<[f32; 2]>,
+) -> Result<Vec<f32>, StyleError> {
+    check_quantiles(quantiles)?;
     let n = graph.node_count();
     check_range(range)?;
     check_size("default size", default)?;
@@ -276,11 +305,15 @@ pub fn node_sizes(
         }
         SizeMode::Auto => {
             check_len("values", n, values.len())?;
-            scale(normalise(values, true, false))
+            scale(normalise_within(values, true, quantiles))
         }
         SizeMode::Degree | SizeMode::PreciseDegree => {
-            let clamp = mode == SizeMode::Degree;
-            scale(normalise(&degrees(graph), false, clamp))
+            let clamp = (mode == SizeMode::Degree).then_some(DEFAULT_QUANTILES);
+            scale(normalise_within(
+                &degrees(graph),
+                false,
+                quantiles.or(clamp),
+            ))
         }
     })
 }
@@ -391,6 +424,15 @@ fn check_range(range: [f32; 2]) -> Result<(), StyleError> {
     }
 }
 
+fn check_quantiles(quantiles: Option<[f32; 2]>) -> Result<(), StyleError> {
+    match quantiles {
+        Some([low, high]) if !(0.0 <= low && low < high && high <= 1.0) => {
+            invalid("quantiles must be [low, high] with 0 <= low < high <= 1")
+        }
+        _ => Ok(()),
+    }
+}
+
 fn check_size(what: &str, v: f32) -> Result<(), StyleError> {
     if v.is_finite() && v >= 0.0 {
         Ok(())
@@ -404,9 +446,12 @@ pub const FALLBACK_NODE_SIZE: f32 = DEFAULT_SIZE;
 /// The colour a node has when nothing was chosen.
 pub const FALLBACK_NODE_COLOR: Color = DEFAULT_COLOR;
 
+mod legend;
+pub use legend::{legend, Legend, LegendSource};
 mod numeric;
 pub use numeric::{
-    aggregate_parallel, degrees, link_direction, normalise, percentile, sample_palette,
+    aggregate_parallel, degrees, extent, link_direction, normalise, normalise_within, percentile,
+    sample_palette, symlog_back, symlog_of, DEFAULT_QUANTILES,
 };
 
 #[cfg(test)]

@@ -24,6 +24,10 @@ function setup() {
     reset_node_colors: vi.fn(),
     style_node_colors: vi.fn(),
     style_node_sizes: vi.fn(),
+    legend: vi.fn(() => {
+      calls.push("legend");
+      return new Float32Array(0);
+    }),
     set_link_arrows: vi.fn(),
   };
   class Probe extends DataMethods {
@@ -42,6 +46,7 @@ function setup() {
     protected styleEngine(): Sociogram {
       return engine as unknown as Sociogram;
     }
+    protected emitStyleChange(): void {}
     protected imageFailed(): void {}
     protected emitLink(): void {}
     protected cancelGesture(): void {
@@ -115,6 +120,13 @@ describe("updateData", () => {
     expect(engine.style_node_colors).toHaveBeenCalledTimes(2);
     expect(engine.set_link_arrows).toHaveBeenCalledTimes(2);
     expect(engine.style_node_sizes).toHaveBeenCalledTimes(1);
+  });
+
+  it("works out the scale of a per-item style before the graph changes under it", () => {
+    const { view, calls } = setup();
+    view.setNodeColors({ strategy: "continuous", values: [1, 2, 3] });
+    view.updateData({ removeNodes: [1] });
+    expect(calls).toEqual(["cancel", "legend", "update", "changed true"]);
   });
 
   it("forgets a style that was removed again", () => {

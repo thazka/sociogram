@@ -61,6 +61,18 @@ describe("server rendering", () => {
     expect(await renderVue(app)).toBe('<div class="find"></div>');
   });
 
+  it("imports the legends on the server, and renders their wrappers to empty divs", async () => {
+    const { defineSociogramLegends } = await import("../src/legend-element.js");
+    expect(() => defineSociogramLegends()).toThrow(/browser/);
+    const react = await import("../src/react-legend.js");
+    const vue = await import("../src/vue-legend.js");
+    for (const name of ["SociogramTypeColorLegend", "SociogramRangeColorLegend", "SociogramSizeLegend"] as const) {
+      expect(renderToString(createElement(react[name], { className: "key" }))).toBe('<div class="key"></div>');
+      const app = createSSRApp({ render: () => h(vue[name], { class: "key" }) });
+      expect(await renderVue(app)).toBe('<div class="key"></div>');
+    }
+  });
+
   it("imports the loaders on the server", async () => {
     expect(typeof (await import("../src/loaders/index.js")).loadGraph).toBe("function");
     expect(typeof (await import("../src/loaders/excel.js")).loadExcelGraph).toBe("function");

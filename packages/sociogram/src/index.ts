@@ -32,6 +32,7 @@ export type {
   NodeSizeStrategy,
 } from "./style-spec.js";
 export type { GraphChange, GraphUpdate } from "./types.js";
+export type { LegendCategory, LegendChannel, LegendData, LegendPick } from "./legend-data.js";
 export type { FindOptions, NodeData, SearchMatch, SearchOptions, SearchOrder, SearchResult, SearchRow } from "./search.js";
 export type { ClickSelection, SelectLinkOnClick, SelectOp, SelectionTool } from "./pointer.js";
 // Building blocks for wrappers of other frameworks (Svelte, Solid, ...).

@@ -60,6 +60,18 @@
     "./vue/search": {
       "types": "./dist/vue-search.d.ts",
       "default": "./dist/vue-search.js"
+    },
+    "./legend": {
+      "types": "./dist/legend-element.d.ts",
+      "default": "./dist/legend-element.js"
+    },
+    "./react/legend": {
+      "types": "./dist/react-legend.d.ts",
+      "default": "./dist/react-legend.js"
+    },
+    "./vue/legend": {
+      "types": "./dist/vue-legend.d.ts",
+      "default": "./dist/vue-legend.js"
     }
   },
   "files": [

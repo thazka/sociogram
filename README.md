@@ -80,7 +80,7 @@ view.destroy(); // releases the GPU; safe to call twice
 ```ts
 const view = await SociogramView.create(canvas, {
   dragNodes: true,          // default: dragging a node moves it, dragging empty space pans
-  clickSelection: "node",   // "node" (default) | "neighbours" | "none"
+  clickSelection: "neighbours", // "neighbours" (default: the node and the nodes linked to it) | "node" | "none"
   dragHeat: 0.3,            // layout temperature kept while dragging (0 to 1)
   dimUnselected: true,      // default
 });
@@ -92,7 +92,7 @@ view.on("selectionChange", ({ nodes, linkCount }) => console.log(nodes.length, l
 view.on("nodeDragEnd", ({ index, x, y }) => console.log(index, x, y)); // world coordinates
 ```
 
-- With a selection tool active, a drag draws a rectangle or a lasso instead of panning. Shift adds to the selection, Alt removes. A click on a node selects it (or it and its neighbours), a click on a link selects it with its two ends, a click on empty space clears the selection.
+- With a selection tool active, a drag draws a rectangle or a lasso instead of panning. Shift adds to the selection, Alt removes. A click on a node selects it and the nodes linked to it (`clickSelection: "node"` for the node alone), a click on a link selects it with its two ends, a click on empty space clears the selection.
 - After release a dragged node rejoins the layout, so its links pull it back; pin it to keep it where it was dropped.
 - A selection with nothing in it still dims everything. `clearSelection()` removes the dimming.
 - Index lists are validated: an unknown, fractional or negative index throws a `RangeError` and changes nothing. New data (`setData`) clears pins and selection.
@@ -203,7 +203,7 @@ The same objects can come with the data (`setData({ nodeCount, edges, nodeColors
 - **New data** starts from its own colours and sizes again; the strategies are not kept.
 - **Size and picking.** Hover and click radius follow the largest node, so bigger nodes stay easy to hit.
 - **Cost.** The numeric work runs in the engine, once per call, and the frame cost does not change. At 100,000 nodes and 300,000 links in headless Chrome (integrated GPU, median of 3 calls, one run): a node setter takes 4 to 5 ms and a link setter 20 to 42 ms; with the CPU slowed 4 times (a rough stand-in for a weak laptop) 22 to 34 ms and 142 to 226 ms. A `fn` over 100,000 nodes takes 9 ms (71 ms slowed). The page is blocked for that long.
-- Not included yet: legends.
+- **Outliers.** `quantileExtent: [low, high]` (0 to 1) on a node colour or size cuts the scale at those quantiles, for `continuous`, `auto`, `degree` and `preciseDegree`. `degree` uses `[0.05, 0.95]` when left out. Values beyond an end are drawn as that end.
 
 ## Link styles
 
@@ -435,6 +435,55 @@ Style it with `--sociogram-search-color`, `-background`, `-border`, `-radius`, `
 
 Removing the box from the page gives its search up, and a view that was destroyed is left alone. If the data changes while results are listed, picking one searches again rather than acting on old node numbers.
 
+## Legends
+
+Three legends describe the colours and sizes chosen with [Colours and sizes](#colours-and-sizes), and follow the graph when they change. They are built from the same numbers the engine colours with.
+
+| Element | React and Vue component | Shows |
+| --- | --- | --- |
+| `<sociogram-type-color-legend>` | `SociogramTypeColorLegend` | categories with their colour and count (`categorical`, `map`, numeric buckets, `linkDirection`) |
+| `<sociogram-range-color-legend>` | `SociogramRangeColorLegend` | a gradient and its two ends (`continuous`, `degree`, link `sum`, `average`, `count`) |
+| `<sociogram-size-legend>` | `SociogramSizeLegend` | three shapes: smallest, half way, largest (node sizes, link widths) |
+
+```ts
+import { defineSociogramLegends } from "sociogram/legend";
+defineSociogramLegends();                 // once, in the browser
+
+legend.view = view;                       // or <sociogram-size-legend for="graph">, naming a <sociogram-view id="graph">
+```
+
+```tsx
+import { SociogramTypeColorLegend } from "sociogram/react/legend"; // Vue: "sociogram/vue/legend"
+
+<SociogramTypeColorLegend view={view} label="Teams" onSelect={({ nodes }) => setPicked(nodes.length)} />
+```
+
+A click selects the nodes a part stands for (one category, or everything at one end of the scale); a second click clears. For link legends it selects the nodes at either end of those links, so other links between them light up too.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `useLinksData` | `false` | describe link colours or widths |
+| `selectOnClick`, `enableEvents` | `true` | |
+| `preserveSelectionOnUnmount` | `false` | keep the selection when the legend is removed |
+| `label`, `labelResolver` | | a title; `labelResolver(channel)` wins |
+| `labelFormatter` | | text of a value or category |
+| `noDataMessage` | `"No data"` | `null` shows nothing |
+| Type: `maxDisplayedItems`, `expanded` | `15`, `false` | "show more" |
+| Type: `resetSelectionOnCollapse` | `true` | |
+| Type: `sortBy`, `sortOrder` | data order | `"count"` or `"label"`; `"asc"` or `"desc"` |
+| Type: `hideUnknown`, `alignRight` | `true`, `false` | |
+| Type: `overrideItems` | | your own `{ label, color, key?, count? }` rows |
+| Range and size: `extentLabels`, `showSublabels`, `minSubLabel`, `maxSubLabel` | `false`, `"min"`, `"max"` | |
+| Range: `useDiscreteColors`, `steps`, `overrideColors` | `false`, `10` | |
+| Size: `overrideExtent`, `hideWhenSizeMoreThan` | | numbers shown; hide when the largest shape is wider (px) |
+
+Events: `legendclick`, `legendhover`, `minclick`, `maxclick`, `select` (`{ pick, nodes }`), `showmoreclick`. In React and Vue: `onClick`, `onHover`, `onMinClick`, `onMaxClick`, `onSelect`, `onShowMoreClick`. Each legend is a small card; style it with `--sociogram-legend-background`, `-color`, `-border`, `-radius`, `-shadow`, `-padding`, `-accent`, `-hover`, `-active`, `-shape`, `-bar-height`, or `::part()`. Colours follow the page's `color-scheme`.
+
+A legend of your own can read the same data: `view.getLegend("nodeColor" | "nodeSize" | "linkColor" | "linkWidth")`, `view.getLegendNodes(channel, { category } | { end: "min" | "max" })`, and `view.on("styleChange", ...)`.
+
+- Colours and sizes given directly (`direct`, `fn`, or the `colors` and `sizes` of the data) have no scale, so there is nothing to show unless you pass `overrideItems`.
+- The scale of a style with `values` stays as it was applied when nodes are added or removed, because the kept nodes keep their colours. Added nodes are not counted.
+
 ## Load CSV and Excel files
 
 ```bash
@@ -592,7 +641,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in the benchmark harness and is not yet explained.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: a legend, histograms, timeline filters, 3D, and loaders for JSON, Parquet and Arrow.
+- Not implemented yet: histograms, timeline filters, 3D, and loaders for JSON, Parquet and Arrow.
 
 ## Contributing
 

@@ -75,3 +75,12 @@ export function observeCanvasSize(
   };
   watchRatio();
 }
+
+/** Canvas pixel coordinates of a pointer event (physical pixels). */
+export function canvasPoint(canvas: HTMLCanvasElement, e: { clientX: number; clientY: number }): { x: number; y: number } {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: ((e.clientX - r.left) * canvas.width) / Math.max(r.width, 1),
+    y: ((e.clientY - r.top) * canvas.height) / Math.max(r.height, 1),
+  };
+}

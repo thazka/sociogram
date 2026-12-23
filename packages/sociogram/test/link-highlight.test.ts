@@ -26,6 +26,7 @@ function setup(links = 4) {
     protected styleEngine(): Sociogram {
       return engine as unknown as Sociogram;
     }
+    protected emitStyleChange(): void {}
     protected imageFailed(): void {}
     protected emitLink(): void {}
   }

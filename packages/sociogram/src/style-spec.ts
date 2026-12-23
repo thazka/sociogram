@@ -29,6 +29,12 @@ export interface NodeColorSpec {
   unknown?: Color;
   /** For `single`. */
   default?: Color;
+  /**
+   * Cut outliers: the scale runs from one quantile to the other (0..1), for
+   * `continuous`, `degree` and `preciseDegree`. `degree` uses `[0.05, 0.95]`
+   * when left out.
+   */
+  quantileExtent?: readonly [number, number];
 }
 
 export interface NodeSizeSpec {
@@ -41,6 +47,8 @@ export interface NodeSizeSpec {
   fn?: (value: unknown, index: number) => number | null | undefined;
   /** For `single` and for values that have no size. */
   default?: number;
+  /** As for node colours, for `auto`, `degree` and `preciseDegree`. */
+  quantileExtent?: readonly [number, number];
 }
 
 export interface LinkColorSpec {
@@ -111,6 +119,11 @@ export interface ColorCall {
   palette: Float32Array;
   unknown: Float32Array;
   default: Float32Array;
+  /** Outlier bounds of a node gradient; left out or `NaN` for the default. */
+  low?: number;
+  high?: number;
+  /** For the legend: category names, or the sorted strings behind ranks. */
+  names?: string[];
 }
 
 /** The arguments of an engine size or width call; `NaN` means "not given". */
@@ -120,6 +133,8 @@ export interface SizeCall {
   min: number;
   max: number;
   default: number;
+  low?: number;
+  high?: number;
 }
 
 /** What the plan needs to know about the graph. */
@@ -177,8 +192,21 @@ function toNumbers(values: ArrayLike<unknown>): Float32Array {
   return out;
 }
 
-/** Index of each distinct value, in order of first appearance (`NaN` for missing ones). */
-function toIndices(values: ArrayLike<unknown>): Float32Array {
+/** `[low, high]` quantiles of a `quantileExtent`; `NaN` when left out. */
+function boundsOf(extent: readonly [number, number] | undefined): { low: number; high: number } {
+  if (extent === undefined) return { low: Number.NaN, high: Number.NaN };
+  const [low, high] = extent;
+  if (!Array.isArray(extent) || extent.length !== 2 || !(low >= 0 && low < high && high <= 1)) {
+    throw new RangeError("quantileExtent must be [low, high] with 0 <= low < high <= 1");
+  }
+  return { low, high };
+}
+
+/**
+ * Index of each distinct value, in order of first appearance (`NaN` for missing
+ * ones), and the values as names in that order.
+ */
+function categoriesOf(values: ArrayLike<unknown>): { values: Float32Array; names: string[] } {
   const seen = new Map<unknown, number>();
   const out = new Float32Array(values.length);
   for (let i = 0; i < out.length; i++) {
@@ -192,14 +220,14 @@ function toIndices(values: ArrayLike<unknown>): Float32Array {
     if (index === undefined) seen.set(key, (index = seen.size));
     out[i] = index;
   }
-  return out;
+  return { values: out, names: Array.from(seen.keys(), String) };
 }
 
 /** Position of each distinct value in their sorted order (`NaN` for missing ones). */
-function toRanks(values: ArrayLike<unknown>): Float32Array {
+function toRanks(values: ArrayLike<unknown>): { values: Float32Array; names: string[] } {
   const distinct = [...new Set(Array.from(values, (v) => (v === null || v === undefined ? undefined : String(v))))].filter((v): v is string => v !== undefined).sort();
   const rank = new Map(distinct.map((v, i) => [v, i]));
-  return Float32Array.from(values, (v) => (v === null || v === undefined ? Number.NaN : (rank.get(String(v)) as number)));
+  return { values: Float32Array.from(values, (v) => (v === null || v === undefined ? Number.NaN : (rank.get(String(v)) as number))), names: distinct };
 }
 
 function oneColor(color: Color | undefined, what: string): Float32Array {
@@ -258,8 +286,9 @@ function colorCall(mode: number, parts: Partial<ColorCall>): ColorCall {
   return { mode, values: EMPTY, direct: EMPTY, palette: EMPTY, unknown: EMPTY, default: EMPTY, ...parts };
 }
 
-const COLOR_KEYS = ["strategy", "values", "palette", "map", "fn", "unknown", "default"] as const;
+const COLOR_KEYS = ["strategy", "values", "palette", "map", "fn", "unknown", "default", "quantileExtent"] as const;
 const SIZE_KEYS = ["strategy", "values", "range", "fn", "default"] as const;
+const NODE_SIZE_KEYS = [...SIZE_KEYS, "quantileExtent"] as const;
 const LINK_COLOR_KEYS = ["strategy", "values", "palette", "fn", "unknown", "default"] as const;
 
 export function planNodeColors(spec: NodeColorSpec, ctx: StyleContext): ColorCall {
@@ -268,7 +297,7 @@ export function planNodeColors(spec: NodeColorSpec, ctx: StyleContext): ColorCal
   const strategy =
     oneOf(spec.strategy, ["single", "categorical", "continuous", "map", "degree", "preciseDegree", "linkDirection", "direct"]) ??
     (spec.fn !== undefined ? "direct" : spec.map !== undefined ? "map" : kind === "numbers" ? "continuous" : kind === "categories" ? "categorical" : ctx.hasLinks ? "degree" : "single");
-  const common = { palette: paletteOf(spec.palette), unknown: oneColor(spec.unknown, "unknown") };
+  const common = { palette: paletteOf(spec.palette), unknown: oneColor(spec.unknown, "unknown"), ...boundsOf(spec.quantileExtent) };
   const values = (): ArrayLike<unknown> => needValues(spec.values, ctx.count, strategy);
   switch (strategy) {
     case "single":
@@ -282,9 +311,9 @@ export function planNodeColors(spec: NodeColorSpec, ctx: StyleContext): ColorCal
     case "categorical":
       return kindOf(values()) === "numbers"
         ? colorCall(NODE_COLOR.buckets, { ...common, values: toNumbers(values()) })
-        : colorCall(NODE_COLOR.categories, { ...common, values: toIndices(values()) });
+        : colorCall(NODE_COLOR.categories, { ...common, ...categoriesOf(values()) });
     case "continuous":
-      return colorCall(NODE_COLOR.continuous, { ...common, values: kindOf(values()) === "categories" ? toRanks(values()) : toNumbers(values()) });
+      return colorCall(NODE_COLOR.continuous, { ...common, ...(kindOf(values()) === "categories" ? toRanks(values()) : { values: toNumbers(values()) }) });
     case "map": {
       const map = spec.map;
       if (map === undefined) throw new RangeError("map needs a map of colours");
@@ -295,7 +324,14 @@ export function planNodeColors(spec: NodeColorSpec, ctx: StyleContext): ColorCal
         const c = checked.get(String(v[i]));
         if (c !== undefined && v[i] !== null && v[i] !== undefined) direct.set(c, i * 4);
       }
-      return colorCall(NODE_COLOR.direct, { ...common, direct });
+      // Names and their colours, for the legend; the engine reads `direct` only.
+      const named = categoriesOf(v);
+      const palette = new Float32Array(named.names.length * 4);
+      for (const [i, name] of named.names.entries()) {
+        const c = checked.get(name);
+        palette.set(c ?? [Number.NaN, Number.NaN, Number.NaN, Number.NaN], i * 4);
+      }
+      return colorCall(NODE_COLOR.direct, { ...common, direct, ...named, palette });
     }
     default: {
       const fn = spec.fn;
@@ -307,13 +343,14 @@ export function planNodeColors(spec: NodeColorSpec, ctx: StyleContext): ColorCal
 }
 
 export function planNodeSizes(spec: NodeSizeSpec, ctx: StyleContext): SizeCall {
-  checkKeys(spec, SIZE_KEYS);
+  checkKeys(spec, NODE_SIZE_KEYS);
   const kind = kindOf(spec.values);
   const strategy =
     oneOf(spec.strategy, ["single", "auto", "degree", "preciseDegree", "direct"]) ??
     (spec.fn !== undefined ? "direct" : kind === "numbers" ? "auto" : ctx.hasLinks ? "degree" : "single");
   const [min, max] = rangeOf(spec.range);
-  const call = (mode: number, values: Float32Array = EMPTY): SizeCall => ({ mode, values, min, max, default: sizeDefault(spec.default) });
+  const bounds = boundsOf(spec.quantileExtent);
+  const call = (mode: number, values: Float32Array = EMPTY): SizeCall => ({ mode, values, min, max, default: sizeDefault(spec.default), ...bounds });
   switch (strategy) {
     case "single":
       return call(SIZE.single);
@@ -351,7 +388,7 @@ export function planLinkColors(spec: LinkColorSpec, ctx: StyleContext): ColorCal
       const v = needValues(spec.values, ctx.count, strategy);
       return kindOf(v) === "numbers"
         ? colorCall(LINK_COLOR.buckets, { ...common, values: toNumbers(v) })
-        : colorCall(LINK_COLOR.categories, { ...common, values: toIndices(v) });
+        : colorCall(LINK_COLOR.categories, { ...common, ...categoriesOf(v) });
     }
     default: {
       const fn = spec.fn;

@@ -5,7 +5,7 @@ import type { DomOverlay } from "./overlay.js";
 import { startFrameLoop } from "./frame-loop.js";
 import { OP_CODE } from "./pointer-engine.js";
 import { wirePointer } from "./pointer-wiring.js";
-import { observeCanvasSize } from "./resize.js";
+import { canvasPoint, observeCanvasSize } from "./resize.js";
 import { EventHub } from "./event-hub.js";
 import { DataMethods } from "./data-methods.js";
 import { checkLabels, checkWeights } from "./labels.js";
@@ -89,7 +89,7 @@ export class SociogramView extends DataMethods {
     this.#engine = engine;
     this.#maxPixelRatio = maxPixelRatio;
     this.#dragNodes = options.dragNodes ?? true;
-    this.#clickSelection = options.clickSelection ?? "node";
+    this.#clickSelection = options.clickSelection ?? "neighbours";
   }
 
   /** Create a view on `canvas`. Rejects with `WebGpuUnsupportedError` without WebGPU. */
@@ -140,6 +140,10 @@ export class SociogramView extends DataMethods {
     this.#hoverDirty = true; // a resting pointer may be on a new node, which wins over a link
     this.linkDataReplaced();
     this.#syncSimulation();
+  }
+
+  protected emitStyleChange(): void {
+    this.#events.emit("styleChange");
   }
 
   on<K extends keyof SociogramEvents>(event: K, listener: SociogramEvents[K]): () => void {
@@ -399,15 +403,6 @@ export class SociogramView extends DataMethods {
     this.#cleanup.push(() => target.removeEventListener(type, fn as EventListener, opts));
   }
 
-  /** Canvas pixel coordinates of a pointer event (physical pixels). */
-  #toCanvas(e: { clientX: number; clientY: number }): { x: number; y: number } {
-    const r = this.#canvas.getBoundingClientRect();
-    return {
-      x: ((e.clientX - r.left) * this.#canvas.width) / Math.max(r.width, 1),
-      y: ((e.clientY - r.top) * this.#canvas.height) / Math.max(r.height, 1),
-    };
-  }
-
   #attach(): void {
     const canvas = this.#canvas;
     observeCanvasSize(
@@ -438,7 +433,7 @@ export class SociogramView extends DataMethods {
         linkClick: (index, x, y) => this.linkClicked(index, x, y),
         selectionChanged: () => this.#emitSelection(),
       },
-      toCanvas: (e) => this.#toCanvas(e),
+      toCanvas: (e) => canvasPoint(this.#canvas, e),
       listen: (target, type, fn, options) => this.#listen(target, type, fn, options),
       onPointerMove: (pointer, gesture) => {
         this.#pointer = pointer;
@@ -454,10 +449,10 @@ export class SociogramView extends DataMethods {
     this.#machine = machine;
     this.#overlay = overlay;
 
-    const onWheel = wheelHandler(() => this.#engine, (e) => this.#toCanvas(e), () => this.#pointerStale());
+    const onWheel = wheelHandler(() => this.#engine, (e) => canvasPoint(this.#canvas, e), () => this.#pointerStale());
     this.#listen(canvas, "wheel", onWheel, { passive: false });
     this.#listen(canvas, "contextmenu", (e: MouseEvent) => {
-      if (this.#events.has("linkContextMenu") && this.linkContext(e, this.#toCanvas(e))) e.preventDefault();
+      if (this.#events.has("linkContextMenu") && this.linkContext(e, canvasPoint(this.#canvas, e))) e.preventDefault();
     });
 
     this.#stopLoop = startFrameLoop({

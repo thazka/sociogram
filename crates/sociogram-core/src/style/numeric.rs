@@ -17,28 +17,53 @@ pub fn percentile(values: &[f32], p: f32) -> Option<f32> {
     Some(finite[lo] + (finite[hi] - finite[lo]) * (pos - lo as f32))
 }
 
+/// The outlier bounds of the strategies that clamp by default, as quantiles.
+pub const DEFAULT_QUANTILES: [f32; 2] = [0.05, 0.95];
+
+/// The ends of a scale over the finite values: the smallest and the largest, or
+/// the values at two quantiles (0..=1). `None` when nothing is finite.
+pub fn extent(values: &[f32], quantiles: Option<[f32; 2]>) -> Option<[f32; 2]> {
+    if let Some([low, high]) = quantiles {
+        return Some([
+            percentile(values, low * 100.0)?,
+            percentile(values, high * 100.0)?,
+        ]);
+    }
+    let finite = || values.iter().copied().filter(|v| v.is_finite());
+    Some([
+        finite().min_by(f32::total_cmp)?,
+        finite().max_by(f32::total_cmp)?,
+    ])
+}
+
+/// `sign(v) * ln(1 + |v|)`, the compression of large values.
+pub fn symlog_of(v: f32) -> f32 {
+    v.signum() * v.abs().ln_1p()
+}
+
+/// The value that [`symlog_of`] maps to `v`.
+pub fn symlog_back(v: f32) -> f32 {
+    v.signum() * v.abs().exp_m1()
+}
+
 /// Map values to 0..=1 (`NaN` stays `NaN`). `symlog` compresses large values
 /// first, `clamp` cuts the outliers below the 5th and above the 95th percentile.
 /// When every value is the same the result is 0.5.
 pub fn normalise(values: &[f32], symlog: bool, clamp: bool) -> Vec<f32> {
+    normalise_within(values, symlog, clamp.then_some(DEFAULT_QUANTILES))
+}
+
+/// [`normalise`] with chosen outlier bounds.
+pub fn normalise_within(values: &[f32], symlog: bool, quantiles: Option<[f32; 2]>) -> Vec<f32> {
     let scaled: Vec<f32> = values
         .iter()
         .map(|&v| match (v.is_finite(), symlog) {
             (false, _) => f32::NAN,
-            (true, true) => v.signum() * v.abs().ln_1p(),
+            (true, true) => symlog_of(v),
             (true, false) => v,
         })
         .collect();
-    let (lo, hi) = if clamp {
-        (percentile(&scaled, 5.0), percentile(&scaled, 95.0))
-    } else {
-        let finite = || scaled.iter().copied().filter(|v| v.is_finite());
-        (
-            finite().min_by(f32::total_cmp),
-            finite().max_by(f32::total_cmp),
-        )
-    };
-    let (Some(lo), Some(hi)) = (lo, hi) else {
+    let Some([lo, hi]) = extent(&scaled, quantiles) else {
         return vec![f32::NAN; values.len()];
     };
     scaled

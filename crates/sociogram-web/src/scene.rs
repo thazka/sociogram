@@ -12,6 +12,7 @@ mod clusters;
 mod collision;
 mod interaction;
 mod labels;
+mod legend;
 mod link_hover;
 mod link_look;
 mod node_look;

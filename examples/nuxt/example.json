@@ -1,5 +1,6 @@
 {
   "search": true,
+  "legend": true,
   "ssr": true,
   "build": ["npm", "run", "build"],
   "start": ["npm", "run", "start"],

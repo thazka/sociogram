@@ -3,6 +3,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Sociogram } from "sociogram/react";
 import { SociogramSearch } from "sociogram/react/search";
+import { SociogramTypeColorLegend } from "sociogram/react/legend";
 import type { SociogramView } from "sociogram";
 import type { SociogramHandle } from "sociogram/react";
 import { communityGraph } from "./graph";
@@ -16,6 +17,7 @@ export function GraphDemo() {
   const [hover, setHover] = useState<number | null>(null);
   const [view, setView] = useState<SociogramView>();
   const [picked, setPicked] = useState<number>();
+  const [inLegend, setInLegend] = useState<number>();
 
   const toggle = () => {
     setStatus("loading");
@@ -31,7 +33,7 @@ export function GraphDemo() {
         <button id="fit" onClick={() => handle.current?.fitView()}>Fit</button>
         <button id="reheat" onClick={() => handle.current?.reheat()}>Reheat</button>
         <span id="status" data-status={shown ? status : "unmounted"}>{shown ? status : "unmounted"}</span>{" "}
-        clicks: <span id="clicks">{clicks}</span> hover: <span id="hover">{hover ?? "none"}</span> picked: <span id="picked">{picked ?? "none"}</span>
+        clicks: <span id="clicks">{clicks}</span> hover: <span id="hover">{hover ?? "none"}</span> picked: <span id="picked">{picked ?? "none"}</span> legend: <span id="legend">{inLegend ?? "none"}</span>
       </p>
       <SociogramSearch
         view={view}
@@ -54,6 +56,7 @@ export function GraphDemo() {
           />
         </div>
       )}
+      <SociogramTypeColorLegend view={view} label="Communities" style={{ width: 260, marginTop: 8 }} onSelect={({ nodes }) => setInLegend(nodes.length)} />
     </>
   );
 }

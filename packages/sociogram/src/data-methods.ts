@@ -70,6 +70,7 @@ export abstract class DataMethods extends LinkMethods {
     }
 
     this.cancelGesture();
+    this.keepScales();
     const hadSelection = engine.selection_active();
     const maps = engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks, clusters, impulse);
     // 0xFFFFFFFF, "removed", reads as -1.
@@ -80,7 +81,9 @@ export abstract class DataMethods extends LinkMethods {
     this.labelsRemap(nodeMap, nodeCount, labels);
     applyData(nodeMap, nodeCount);
     this.clustersChanged(nodes === 0 || nodeCount === 0);
-    this.restyle(engine, nodeMap, nodes === 0 || nodeCount === 0);
+    const rebuilt = nodes === 0 || nodeCount === 0;
+    this.carryScales(nodeMap, nodeCount, linkMap, linkCount, rebuilt);
+    this.restyle(engine, nodeMap, rebuilt);
     this.graphChanged(hadSelection);
     return { nodeMap, linkMap, nodeCount, linkCount, firstNewNode: nodeCount - count, firstNewLink: linkCount - addLinks.length / 2 };
   }

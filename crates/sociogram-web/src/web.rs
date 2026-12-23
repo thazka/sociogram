@@ -15,6 +15,7 @@ mod camera;
 mod capture;
 mod clusters;
 mod labels;
+mod legend;
 mod link_hover;
 mod links;
 mod node_look;

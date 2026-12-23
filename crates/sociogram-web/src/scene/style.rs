@@ -152,7 +152,7 @@ impl From<StyleError> for SceneError {
 }
 
 /// Four numbers per colour; an empty list is allowed (no colours).
-fn colors_from(flat: &[f32], what: &str) -> Result<Vec<Color>, SceneError> {
+pub(super) fn colors_from(flat: &[f32], what: &str) -> Result<Vec<Color>, SceneError> {
     if !flat.len().is_multiple_of(4) {
         return Err(invalid(format!(
             "{what} must be RGBA, four numbers per colour"
@@ -170,7 +170,7 @@ fn one_color(flat: &[f32], what: &str, fallback: Color) -> Result<Color, SceneEr
     }
 }
 
-fn range_or(min: f32, max: f32, fallback: [f32; 2]) -> [f32; 2] {
+pub(super) fn range_or(min: f32, max: f32, fallback: [f32; 2]) -> [f32; 2] {
     if min.is_nan() && max.is_nan() {
         fallback
     } else {
@@ -212,17 +212,31 @@ impl Scene {
         range: [f32; 2],
         default: Option<f32>,
     ) -> Result<(), SceneError> {
+        self.style_node_sizes_within(device, mode, values, range, default, None)
+    }
+
+    /// [`Scene::style_node_sizes`] with chosen outlier bounds (quantiles, 0..=1).
+    pub fn style_node_sizes_within(
+        &mut self,
+        device: &wgpu::Device,
+        mode: u8,
+        values: &[f32],
+        range: [f32; 2],
+        default: Option<f32>,
+        quantiles: Option<[f32; 2]>,
+    ) -> Result<(), SceneError> {
         let mode = SizeMode::from_code(mode).ok_or_else(|| invalid("unknown size strategy"))?;
         let Some(graph) = &self.graph else {
             return Ok(());
         };
         let range = range_or(range[0], range[1], DEFAULT_SIZE_RANGE);
-        let sizes = style::node_sizes(
+        let sizes = style::node_sizes_within(
             graph,
             mode,
             values,
             range,
             default.unwrap_or(FALLBACK_NODE_SIZE),
+            quantiles,
         )?;
         self.style.node_sizes = sizes;
         self.upload_nodes(device);
@@ -243,12 +257,30 @@ impl Scene {
         unknown: &[f32],
         default: &[f32],
     ) -> Result<(), SceneError> {
+        self.style_node_colors_within(
+            device, mode, values, direct, palette, unknown, default, None,
+        )
+    }
+
+    /// [`Scene::style_node_colors`] with chosen outlier bounds (quantiles, 0..=1).
+    #[allow(clippy::too_many_arguments)]
+    pub fn style_node_colors_within(
+        &mut self,
+        device: &wgpu::Device,
+        mode: u8,
+        values: &[f32],
+        direct: &[f32],
+        palette: &[f32],
+        unknown: &[f32],
+        default: &[f32],
+        quantiles: Option<[f32; 2]>,
+    ) -> Result<(), SceneError> {
         let mode =
             NodeColorMode::from_code(mode).ok_or_else(|| invalid("unknown colour strategy"))?;
         let Some(graph) = &self.graph else {
             return Ok(());
         };
-        let colors = style::node_colors(
+        let colors = style::node_colors_within(
             graph,
             mode,
             values,
@@ -256,6 +288,7 @@ impl Scene {
             &colors_from(palette, "palette")?,
             one_color(unknown, "unknown colour", UNKNOWN_COLOR)?,
             one_color(default, "default colour", FALLBACK_NODE_COLOR)?,
+            quantiles,
         )?;
         self.style.node_colors = colors;
         self.upload_nodes(device);

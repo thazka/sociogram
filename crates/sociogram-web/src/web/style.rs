@@ -12,6 +12,10 @@ fn given(v: f32) -> Option<f32> {
     (!v.is_nan()).then_some(v)
 }
 
+pub(super) fn quantiles_of(low: f32, high: f32) -> Option<[f32; 2]> {
+    (!(low.is_nan() && high.is_nan())).then_some([low, high])
+}
+
 #[wasm_bindgen]
 impl Sociogram {
     /// Number of links of the current graph (self-loops included).
@@ -21,6 +25,7 @@ impl Sociogram {
 
     /// Node sizes by strategy. `min` and `max` both `NaN` use the default range,
     /// `default` `NaN` the default size.
+    #[allow(clippy::too_many_arguments)]
     pub fn style_node_sizes(
         &mut self,
         mode: u8,
@@ -28,17 +33,27 @@ impl Sociogram {
         min: f32,
         max: f32,
         default: f32,
+        low: f32,
+        high: f32,
     ) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .style_node_sizes(&inner.ctx.device, mode, values, [min, max], given(default))
+            .style_node_sizes_within(
+                &inner.ctx.device,
+                mode,
+                values,
+                [min, max],
+                given(default),
+                quantiles_of(low, high),
+            )
             .map_err(js_error)
     }
 
     /// Node colours by strategy. `direct` is one RGBA per node, `palette` any
     /// number of RGBA colours (none: the built-in palette), `unknown` and
     /// `default` one RGBA colour or nothing.
+    #[allow(clippy::too_many_arguments)]
     pub fn style_node_colors(
         &mut self,
         mode: u8,
@@ -47,11 +62,13 @@ impl Sociogram {
         palette: &[f32],
         unknown: &[f32],
         default: &[f32],
+        low: f32,
+        high: f32,
     ) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .style_node_colors(
+            .style_node_colors_within(
                 &inner.ctx.device,
                 mode,
                 values,
@@ -59,6 +76,7 @@ impl Sociogram {
                 palette,
                 unknown,
                 default,
+                quantiles_of(low, high),
             )
             .map_err(js_error)
     }

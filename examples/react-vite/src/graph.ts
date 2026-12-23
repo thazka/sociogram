@@ -19,11 +19,7 @@ export function communityGraph(groups = 5, perGroup = 80): GraphData {
     for (let k = 0; k < 3; k++) edges.push(i, start + Math.floor(random() * perGroup));
   }
   for (let k = 0; k < 30; k++) edges.push(Math.floor(random() * n), Math.floor(random() * n));
-  const colors = new Float32Array(n * 4);
-  for (let i = 0; i < n; i++) {
-    const [r, g, b] = PALETTE[Math.floor(i / perGroup) % PALETTE.length]!;
-    colors.set([r, g, b, 1], i * 4);
-  }
+  const community = Array.from({ length: n }, (_, i) => `Community ${Math.floor(i / perGroup) + 1}`);
   const labels = Array.from({ length: n }, (_, i) => `Node ${i}`); // what the search box finds
-  return { nodeCount: n, edges: new Uint32Array(edges), colors, labels };
+  return { nodeCount: n, edges: new Uint32Array(edges), nodeColors: { values: community, palette: PALETTE }, labels }; // the legend names the communities
 }

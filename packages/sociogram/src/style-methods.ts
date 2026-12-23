@@ -3,7 +3,7 @@
 // turns what the host gives into the numbers it takes.
 
 import { carry } from "./carry.js";
-import { SearchMethods } from "./search-methods.js";
+import { LegendMethods } from "./legend-methods.js";
 import { browserRasterize, loadImages, planNodeImages } from "./node-images.js";
 import type { ImageLoad, ImagePlan, NodeImageSpec } from "./node-images.js";
 import { planNodeShapes } from "./node-shapes.js";
@@ -11,13 +11,21 @@ import type { NodeShapeSpec } from "./node-shapes.js";
 import { linkOptionsFromArray, linkOptionsToArray, mergeLinkOptions } from "./link-options.js";
 import type { LinkLookOptions, ResolvedLinkLook } from "./link-options.js";
 import { planLinkArrows, planLinkColors, planLinkStyles, planLinkWidths, planNodeColors, planNodeSizes } from "./style-spec.js";
-import type { LinkArrowSpec, LinkColorSpec, LinkStyleSpec, LinkWidthSpec, NodeColorSpec, NodeSizeSpec, StyleSpecs } from "./style-spec.js";
+import type { ColorCall, LinkArrowSpec, LinkColorSpec, LinkStyleSpec, LinkWidthSpec, NodeColorSpec, NodeSizeSpec, SizeCall, StyleSpecs } from "./style-spec.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
 /** A spec without anything per item applies to a graph of any size. */
 const fitsAny = (spec: object): boolean => !("values" in spec && spec.values !== undefined) && !("fn" in spec && spec.fn !== undefined);
 
-export abstract class StyleMethods extends SearchMethods {
+function sendNodeColors(engine: Sociogram, c: ColorCall): void {
+  engine.style_node_colors(c.mode, c.values, c.direct, c.palette, c.unknown, c.default, c.low ?? Number.NaN, c.high ?? Number.NaN);
+}
+
+function sendNodeSizes(engine: Sociogram, c: SizeCall): void {
+  engine.style_node_sizes(c.mode, c.values, c.min, c.max, c.default, c.low ?? Number.NaN, c.high ?? Number.NaN);
+}
+
+export abstract class StyleMethods extends LegendMethods {
   #shapes: Uint8Array | undefined;
   #images: NodeImageSpec | undefined;
   #loading: ImageLoad | undefined;
@@ -81,49 +89,57 @@ export abstract class StyleMethods extends SearchMethods {
    */
   setNodeColors(spec: NodeColorSpec | undefined): void {
     const engine = this.cameraEngine();
+    let call: ColorCall | undefined;
     if (spec === undefined) {
       engine.reset_node_colors();
     } else {
-      const c = planNodeColors(spec, { count: engine.node_count(), hasLinks: engine.edge_count() > 0 });
-      engine.style_node_colors(c.mode, c.values, c.direct, c.palette, c.unknown, c.default);
+      call = planNodeColors(spec, { count: engine.node_count(), hasLinks: engine.edge_count() > 0 });
+      sendNodeColors(engine, call);
     }
     this.#specs.nodeColors = spec;
+    this.recordStyle("nodeColor", call, spec);
   }
 
   /** Size the nodes by a strategy (see {@link NodeSizeSpec}); `undefined` goes back to the sizes of the data. */
   setNodeSizes(spec: NodeSizeSpec | undefined): void {
     const engine = this.cameraEngine();
+    let call: SizeCall | undefined;
     if (spec === undefined) {
       engine.reset_node_sizes();
     } else {
-      const c = planNodeSizes(spec, { count: engine.node_count(), hasLinks: engine.edge_count() > 0 });
-      engine.style_node_sizes(c.mode, c.values, c.min, c.max, c.default);
+      call = planNodeSizes(spec, { count: engine.node_count(), hasLinks: engine.edge_count() > 0 });
+      sendNodeSizes(engine, call);
     }
     this.#specs.nodeSizes = spec;
+    this.recordStyle("nodeSize", call, spec);
   }
 
   /** Colour the links by a strategy (see {@link LinkColorSpec}); `undefined` goes back to the default colour. */
   setLinkColors(spec: LinkColorSpec | undefined): void {
     const engine = this.cameraEngine();
+    let call: ColorCall | undefined;
     if (spec === undefined) {
       engine.reset_link_colors();
     } else {
-      const c = planLinkColors(spec, { count: engine.edge_count(), hasLinks: engine.edge_count() > 0 });
-      engine.style_link_colors(c.mode, c.values, c.direct, c.palette, c.unknown, c.default);
+      call = planLinkColors(spec, { count: engine.edge_count(), hasLinks: engine.edge_count() > 0 });
+      engine.style_link_colors(call.mode, call.values, call.direct, call.palette, call.unknown, call.default);
     }
     this.#specs.linkColors = spec;
+    this.recordStyle("linkColor", call, spec);
   }
 
   /** Set the link widths by a strategy (see {@link LinkWidthSpec}); `undefined` goes back to the default width. */
   setLinkWidths(spec: LinkWidthSpec | undefined): void {
     const engine = this.cameraEngine();
+    let call: SizeCall | undefined;
     if (spec === undefined) {
       engine.reset_link_widths();
     } else {
-      const c = planLinkWidths(spec, { count: engine.edge_count(), hasLinks: engine.edge_count() > 0 });
-      engine.style_link_widths(c.mode, c.values, c.min, c.max, c.default);
+      call = planLinkWidths(spec, { count: engine.edge_count(), hasLinks: engine.edge_count() > 0 });
+      engine.style_link_widths(call.mode, call.values, call.min, call.max, call.default);
     }
     this.#specs.linkWidths = spec;
+    this.recordStyle("linkWidth", call, spec);
   }
 
   /** Solid, dashed or dotted per link; `undefined` makes every link solid. */
@@ -208,12 +224,17 @@ export abstract class StyleMethods extends SearchMethods {
       if (images) this.#startImages(engine, specs.nodeImages, images);
       if (strokes) engine.set_link_patterns(strokes);
       if (arrows) engine.set_link_arrows(arrows);
-      if (colors) engine.style_node_colors(colors.mode, colors.values, colors.direct, colors.palette, colors.unknown, colors.default);
-      if (sizes) engine.style_node_sizes(sizes.mode, sizes.values, sizes.min, sizes.max, sizes.default);
+      if (colors) sendNodeColors(engine, colors);
+      if (sizes) sendNodeSizes(engine, sizes);
       if (linkColors) {
         engine.style_link_colors(linkColors.mode, linkColors.values, linkColors.direct, linkColors.palette, linkColors.unknown, linkColors.default);
       }
       if (widths) engine.style_link_widths(widths.mode, widths.values, widths.min, widths.max, widths.default);
+      this.forgetStyles();
+      this.recordStyle("nodeColor", colors, specs.nodeColors);
+      this.recordStyle("nodeSize", sizes, specs.nodeSizes);
+      this.recordStyle("linkColor", linkColors, specs.linkColors);
+      this.recordStyle("linkWidth", widths, specs.linkWidths);
     };
   }
 }

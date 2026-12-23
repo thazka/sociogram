@@ -102,6 +102,11 @@ export class LabelController {
     this.invalidate();
   }
 
+  /** The texts of the nodes, if any. */
+  get texts(): readonly string[] | undefined {
+    return this.#texts;
+  }
+
   setTexts(texts: readonly string[] | undefined): void {
     this.#texts = texts;
     this.invalidate();

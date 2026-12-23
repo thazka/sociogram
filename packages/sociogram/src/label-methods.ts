@@ -74,6 +74,11 @@ export abstract class LabelMethods extends CameraMethods {
     this.#controller().setClusters(clusters);
   }
 
+  /** The texts of the nodes as they are now. */
+  protected labelTexts(): readonly string[] | undefined {
+    return this.#labels?.texts;
+  }
+
   protected labelsHover(index: number): void {
     this.#labels?.setHovered(index);
   }

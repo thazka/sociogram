@@ -11,6 +11,9 @@ function setup(links = 4) {
     set_link_click_selection: vi.fn(),
   };
   class Probe extends LinkMethods {
+    get destroyed(): boolean {
+      return false;
+    }
     protected cameraEngine(): Sociogram {
       return engine as unknown as Sociogram;
     }

@@ -24,6 +24,9 @@ function setup(links = 10) {
   const canvas = { style: { cursor: "" } };
   const events: Array<[string, unknown]> = [];
   class Probe extends LinkMethods {
+    get destroyed(): boolean {
+      return false;
+    }
     protected cameraEngine(): Sociogram {
       return engine as unknown as Sociogram;
     }

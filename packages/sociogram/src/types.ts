@@ -6,6 +6,7 @@ import type { CameraChange } from "./camera.js";
 import type { ClusterSpec, ClusterValue } from "./cluster-spec.js";
 import type { LabelOptions } from "./labels.js";
 import type { LinkOptions } from "./link-options.js";
+import type { NodeData } from "./search.js";
 import type { StyleSpecs } from "./style-spec.js";
 import type { ClickSelection, SelectLinkOnClick } from "./pointer.js";
 import type { LayoutSettings } from "./simulation.js";
@@ -26,6 +27,8 @@ export interface GraphData extends StyleSpecs {
   labelWeights?: ArrayLike<number>;
   /** Pull nodes into clusters and name them (see `setClusters`). */
   clusters?: ClusterSpec;
+  /** Columns about the nodes, one entry per node, for search (see `setNodeData`). */
+  nodeData?: NodeData;
 }
 
 /** What `updateData` changes. All indices are those from before the call. */
@@ -42,6 +45,8 @@ export interface GraphChange {
     labelWeights?: ArrayLike<number>;
     /** The cluster of every added node, by the name of an existing cluster (see `setClusters`); left out: none. */
     clusters?: readonly ClusterValue[];
+    /** Values of the node columns for the added nodes; a column left out stays empty for them. */
+    data?: NodeData;
   };
   /** Flat `[source, target, ...]`; the k-th added node is `nodeCount + k`. */
   addLinks?: ArrayLike<number>;

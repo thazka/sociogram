@@ -8,7 +8,7 @@ import { LinkMethods } from "./link-methods.js";
 import type { GraphChange, GraphUpdate } from "./types.js";
 
 const KEYS = ["addNodes", "addLinks", "removeNodes", "removeLinks", "impulse"];
-const NODE_KEYS = ["count", "positions", "sizes", "colors", "labels", "labelWeights", "clusters"];
+const NODE_KEYS = ["count", "positions", "sizes", "colors", "labels", "labelWeights", "clusters", "data"];
 
 function known(value: object, keys: readonly string[], what: string): void {
   if (typeof value !== "object" || value === null) throw new RangeError(`${what} must be an object`);
@@ -63,6 +63,7 @@ export abstract class DataMethods extends LinkMethods {
     const weights = add.labelWeights === undefined ? new Float32Array(0) : checkWeights(add.labelWeights, count);
 
     const clusters = this.addedClusters(add.clusters, count);
+    const applyData = this.planAddedData(add.data, count);
     const impulse = change.impulse ?? Number.NaN; // NaN: the default
     if (change.impulse !== undefined && !(Number.isFinite(impulse) && impulse >= 0 && impulse <= 1)) {
       throw new RangeError("impulse must be a number from 0 to 1");
@@ -77,6 +78,7 @@ export abstract class DataMethods extends LinkMethods {
     const nodeCount = engine.node_count();
     const linkCount = engine.edge_count();
     this.labelsRemap(nodeMap, nodeCount, labels);
+    applyData(nodeMap, nodeCount);
     this.clustersChanged(nodes === 0 || nodeCount === 0);
     this.restyle(engine, nodeMap, nodes === 0 || nodeCount === 0);
     this.graphChanged(hadSelection);

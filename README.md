@@ -132,6 +132,7 @@ const { nodeMap, firstNewNode } = view.updateData({
   removeNodes: [3, 7],          // their links go with them
   removeLinks: [12],
   impulse: 0.3,                 // how hard the layout is warmed, 0 to 1 (default 0.3)
+  // addNodes.data: values of the node columns for the added nodes (see Search)
 });
 ```
 
@@ -350,6 +351,30 @@ view.setClusters(null); // remove them
 - **Changing the graph.** `setData` replaces the clusters with the ones in the new data (none if it has no `clusters`). `updateData` keeps them: added nodes go in the cluster named in `addNodes.clusters` (an existing name, else `RangeError`), or in none.
 - **Errors.** Bad input throws `RangeError` and changes nothing.
 - **Cost.** Native, 100,000 nodes and 300,000 links on an integrated GPU: 15.2 ms per layout step with no clusters, 15.1 ms with 20 and 15.2 ms with 5,000 (`cargo run --release -p sociogram-gpu --example bench_layout -- 100000 3 64 1 <clusters>`). In headless Chrome the frame rate at that size was unchanged (about 132 frames per second in all three cases, which is the display rate and does not isolate the layout) and `setData` took about 15 ms longer with clusters. Not measured: other GPUs, and clusters that cover millions of nodes.
+
+## Search
+
+```ts
+view.setData({
+  nodeCount, edges, labels,
+  nodeData: { team: people.map((p) => p.team), city: people.map((p) => p.city) },
+});
+
+const { rows, totalCount } = await view.searchNodes("ada", { limit: 8 }); // [{ index, label, team, city }]
+const indices = await view.findNodes("ada", { fields: ["team"] });        // every match
+await view.findNodes("Ada Lovelace", { match: "exact", reveal: true });   // and move the camera there
+view.setSelection(indices);                                               // search itself selects nothing
+```
+
+- **Data.** `nodeData` holds columns about the nodes, each with one entry per node; `labels` is the column `"label"`, so search works with labels alone. `setNodeData(columns)` replaces them, `updateData` keeps them (values for added nodes go in `addNodes.data`; a column left out stays empty), new data replaces them. Columns are not copied: do not change them afterwards, call `setNodeData` again. `label` and `index` cannot be column names.
+- **`searchNodes` and `findNodes`.** The first returns rows and `totalCount` (matches before `limit` and `offset`), at most 100 rows unless `limit` says otherwise; `returnFields` chooses the columns. The second returns node indices only, all of them unless `limit` says otherwise.
+- **Matching.** `fields` (default all), `match`: `"contains"` (default), `"startsWith"` or `"exact"`, and `caseSensitive` (default `false`). Numbers and booleans are matched as text, a `Date` as its ISO text; `null`, `undefined` and `NaN` never match. A blank query finds nothing.
+- **Order.** `orderBy: "relevance"` (default) puts whole values first, then values that start with the query, then ones where a word does, then the rest; equals stay in node order. `"index"` is node order.
+- **Camera.** `reveal: true` or `{ zoom, duration }` moves to the result: a single match is zoomed to (zoom 3 unless given), several are all fitted into the view, none leaves the camera alone. All matches count, not only the page returned. The selection is not changed.
+- **Giving up.** A search rejects with an `AbortError` when its `signal` aborts, when the data changes under it or when the view is destroyed. While someone types, abort the previous search before starting the next.
+- **Errors.** An unknown column or option, or a bad value, rejects with a `RangeError`.
+- **Cost.** The scan runs in slices of about 8 ms so the page keeps drawing. Measured with 3 columns in Node.js 24 on a laptop (`node web/search-bench.mjs`): at 100,000 nodes the first query takes about 110 ms and later ones 10 to 40 ms; at 1,000,000 nodes about 760 ms and 90 to 320 ms. The first query also prepares lower-cased text, and is the one that can stall: its longest block was about 40 ms at 100,000 nodes and 120 ms at 1,000,000, against 8 to 25 ms afterwards. The prepared text stays in memory until the data changes.
+- There is no ready-made search box yet, and no fuzzy matching.
 
 ## Use it in your framework
 

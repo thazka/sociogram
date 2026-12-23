@@ -27,6 +27,9 @@ function setup() {
     set_link_arrows: vi.fn(),
   };
   class Probe extends DataMethods {
+    get destroyed(): boolean {
+      return false;
+    }
     protected cameraEngine(): Sociogram {
       return engine as unknown as Sociogram;
     }
@@ -71,6 +74,15 @@ describe("updateData", () => {
     for (const impulse of [-0.1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
       expect(() => view.updateData({ impulse }), String(impulse)).toThrow(RangeError);
     }
+  });
+
+  it("moves the node columns with their nodes, and checks the new values first", () => {
+    const { view, calls } = setup();
+    view.setNodeData({ team: ["a", "b", "c"] });
+    expect(() => view.updateData({ addNodes: { count: 1, data: { city: ["x"] } } })).toThrow(RangeError);
+    expect(calls).toEqual([]);
+    view.updateData({ addNodes: { count: 1, data: { team: ["d"] } }, removeNodes: [1] });
+    expect(view.getNodeData()).toEqual({ team: ["a", "c", "d"] });
   });
 
   it("refuses bad input before the engine or a drag is touched", () => {

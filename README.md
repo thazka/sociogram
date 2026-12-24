@@ -484,6 +484,47 @@ A legend of your own can read the same data: `view.getLegend("nodeColor" | "node
 - Colours and sizes given directly (`direct`, `fn`, or the `colors` and `sizes` of the data) have no scale, so there is nothing to show unless you pass `overrideItems`.
 - The scale of a style with `values` stays as it was applied when nodes are added or removed, because the kept nodes keep their colours. Added nodes are not counted.
 
+## Histogram
+
+`<sociogram-histogram>` shows how a number is spread over the nodes, and picking a range on it selects the nodes in it.
+
+```ts
+import { defineSociogramHistogram } from "sociogram/histogram";
+defineSociogramHistogram();                  // once, in the browser
+
+histogram.view = view;
+histogram.accessor = "followers";            // a column of setNodeData; or metric = "degree"
+```
+
+```tsx
+import { SociogramHistogram } from "sociogram/react/histogram"; // Vue: "sociogram/vue/histogram"
+
+<SociogramHistogram view={view} accessor="followers" label="Followers" onSelection={({ selection }) => setRange(selection)} />
+```
+
+Drag to pick a range, drag it to move it, drag an edge to stretch it, click a bar to take it alone, click the range to drop it. With the chart focused, arrows move the range, Shift+arrows stretch it and Escape drops it.
+
+**Several histograms combine:** the selection is the nodes that are in every range. Selecting in any other way (a node, a legend, empty space, `setSelection`) drops all ranges. The same mechanism is open to filters of your own: `view.setFilter(name, nodes)`, `view.getFilters()` and the `filterChange` event.
+
+| Setting | Default | |
+| --- | --- | --- |
+| `accessor`, `values`, `metric` | | a node column, the numbers themselves, or `"degree"` |
+| `useLinksData` | `false` | `values` has one number per link; a range selects the nodes at their ends |
+| `barCount`, `dataStep` | `30` | number of bars, or their width in values |
+| `customExtent`, `useQuantiles` | `false` | ends of the axis; with quantiles the end bars hold the outliers, and their ends read `≤` / `≥` |
+| `allowSelection`, `stickySelection` | `true` | ranges can be picked; they snap to bar edges |
+| `initialSelection` | | `[start, end]` applied once the data is there |
+| `preserveSelectionOnUnmount` | `false` | keep the filter when the histogram is removed |
+| `highlightSelectedData` | `true` | draw the selected part of every bar |
+| `barPadding`, `barRadius`, `minBarHeight` | `0.1`, `1`, `2` | |
+| `formatter`, `label`, `noDataMessage`, `filterId` | | `noDataMessage: null` shows nothing |
+
+Events: `brush` while dragging and `selection` when done (`{ selection, manual }`), and `barhover` (`{ rangeStart, rangeEnd, count }`); `onBrush`, `onSelection`, `onBarHover` in React and Vue. Methods (also on a `ref`): `getCurrentSelection()`, `setSelection([start, end] | undefined)`, both in values. Style it with `--sociogram-histogram-background`, `-color`, `-border`, `-radius`, `-shadow`, `-padding`, `-height`, `-accent`, `-bar`, `-lit`, `-dim`, or `::part()`.
+
+- When there are fewer whole numbers than bars, each whole number gets its own bar.
+- A range is kept as values when nodes are added or removed, and dropped if the new numbers no longer reach it.
+- Only numbers are binned; dates and text are not.
+
 ## Load CSV and Excel files
 
 ```bash
@@ -641,7 +682,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in the benchmark harness and is not yet explained.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: histograms, timeline filters, 3D, and loaders for JSON, Parquet and Arrow.
+- Not implemented yet: timeline filters, 3D, and loaders for JSON, Parquet and Arrow.
 
 ## Contributing
 

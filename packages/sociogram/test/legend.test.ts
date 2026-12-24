@@ -112,8 +112,8 @@ describe("LegendMethods", () => {
       protected labelCanvas(): HTMLCanvasElement {
         return {} as HTMLCanvasElement;
       }
-      protected emitStyleChange(): void {
-        events.push("style");
+      protected notify(event: string, ..._args: unknown[]): void {
+        if (event === "styleChange") events.push("style");
       }
       record = (...args: Parameters<Probe["recordStyle"]>) => this.recordStyle(...args);
       keep = () => this.keepScales();

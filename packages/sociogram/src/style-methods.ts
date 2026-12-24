@@ -3,7 +3,7 @@
 // turns what the host gives into the numbers it takes.
 
 import { carry } from "./carry.js";
-import { LegendMethods } from "./legend-methods.js";
+import { FilterMethods } from "./filter-methods.js";
 import { browserRasterize, loadImages, planNodeImages } from "./node-images.js";
 import type { ImageLoad, ImagePlan, NodeImageSpec } from "./node-images.js";
 import { planNodeShapes } from "./node-shapes.js";
@@ -25,7 +25,7 @@ function sendNodeSizes(engine: Sociogram, c: SizeCall): void {
   engine.style_node_sizes(c.mode, c.values, c.min, c.max, c.default, c.low ?? Number.NaN, c.high ?? Number.NaN);
 }
 
-export abstract class StyleMethods extends LegendMethods {
+export abstract class StyleMethods extends FilterMethods {
   #shapes: Uint8Array | undefined;
   #images: NodeImageSpec | undefined;
   #loading: ImageLoad | undefined;

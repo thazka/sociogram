@@ -135,6 +135,7 @@ export class SociogramView extends DataMethods {
   }
 
   protected graphChanged(hadSelection: boolean): void {
+    this.filtersGraphChanged();
     if (hadSelection) this.#emitSelection();
     this.#setHover(-1); // the hovered index belonged to the old graph
     this.#hoverDirty = true; // a resting pointer may be on a new node, which wins over a link
@@ -142,8 +143,8 @@ export class SociogramView extends DataMethods {
     this.#syncSimulation();
   }
 
-  protected emitStyleChange(): void {
-    this.#events.emit("styleChange");
+  protected notify<K extends keyof SociogramEvents>(event: K, ...args: Parameters<SociogramEvents[K]>): void {
+    this.#events.emit(event, ...args);
   }
 
   on<K extends keyof SociogramEvents>(event: K, listener: SociogramEvents[K]): () => void {
@@ -392,6 +393,7 @@ export class SociogramView extends DataMethods {
     const engine = this.#engine;
     if (engine === undefined) return;
     this.labelsInvalidate();
+    this.selectionReplaced();
     this.#events.emit("selectionChange", {
       nodes: Uint32Array.from(engine.selected_nodes()),
       linkCount: engine.selected_link_count(),

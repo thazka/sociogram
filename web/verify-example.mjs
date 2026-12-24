@@ -16,6 +16,8 @@
 //   and #picked, the index of the node picked in it.
 //   With "legend": true, also a type legend of five categories of 80 nodes each
 //   and #legend, the number of nodes its last selection holds.
+//   With "histogram": true, also a histogram of the links per node and #brushed,
+//   the number of nodes selected after the last range picked on it.
 // and an `example.json` with { "build": [cmd...], "start": [cmd...] } where
 // "{port}" is replaced by a free port.
 import { spawn, spawnSync } from "node:child_process";
@@ -87,7 +89,7 @@ const packInfo = JSON.parse(packOut.slice(packOut.search(/\[\s*\{\s*"id"/)))[0];
 const tarball = join(packDir, packInfo.filename);
 const packedFiles = packInfo.files.map((f) => f.path);
 check("tarball contains the wasm engine", packedFiles.some((p) => p.endsWith("sociogram_web_bg.wasm")));
-check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend"].every((e) => packedFiles.includes(`dist/${e}.js`)));
+check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram"].every((e) => packedFiles.includes(`dist/${e}.js`)));
 check("tarball has no sources, tests or secrets", !packedFiles.some((p) => /^(src|test|scripts|node_modules)\//.test(p) || p.endsWith(".env")));
 check(
   "tarball includes both licenses and a README",
@@ -277,6 +279,31 @@ try {
     }
   };
   if (config.legend) check("the legend lists the categories and a click selects one", (await choose(80)) && (await choose(0)));
+  // A drag over the whole histogram takes every node; Escape drops the range.
+  const brush = async () => {
+    const at = () => page.evaluate(() => {
+      const chart = document.querySelector("sociogram-histogram").shadowRoot.querySelector(".chart");
+      chart.scrollIntoView({ block: "nearest" });
+      const r = chart.getBoundingClientRect();
+      return { left: r.left, width: r.width, y: r.top + r.height / 2 };
+    });
+    const shows = (n) => page.waitForFunction((v) => document.querySelector("#brushed").textContent === String(v), { timeout: 10000 }, n);
+    try {
+      const r = await at();
+      await page.mouse.move(r.left + 1, r.y);
+      await page.mouse.down();
+      await page.mouse.move(r.left + r.width - 1, r.y, { steps: 5 });
+      await page.mouse.up();
+      await shows(400);
+      await page.keyboard.press("Escape");
+      await shows(0);
+      await page.evaluate(() => window.scrollTo(0, 0));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (config.histogram) check("a range on the histogram selects nodes, and Escape drops it", await brush());
 
   // unmount and mount again, several times: the GPU must be released and re-acquired cleanly
   let remountOk = true;
@@ -292,6 +319,7 @@ try {
   check("the graph is drawn again after the remounts", (await lit()) > 400);
   if (config.search) check("the search box works with the view of the new mount", await pick(12));
   if (config.legend) check("the legend works with the view of the new mount", (await choose(80)) && (await choose(0)));
+  if (config.histogram) check("the histogram works with the view of the new mount", await brush());
 
   // Consumers' build tools should not warn about the package (for example a source map that points to files that are not shipped).
   const logWarnings = serverLog.split("\n").filter((l) => /points to missing source files|Failed to resolve|Module not found/i.test(l));

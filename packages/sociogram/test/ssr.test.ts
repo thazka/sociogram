@@ -73,6 +73,16 @@ describe("server rendering", () => {
     }
   });
 
+  it("imports the histogram on the server, and renders its wrappers to empty divs", async () => {
+    const { defineSociogramHistogram } = await import("../src/histogram-element.js");
+    expect(() => defineSociogramHistogram()).toThrow(/browser/);
+    const react = await import("../src/react-histogram.js");
+    expect(renderToString(createElement(react.SociogramHistogram, { className: "bars" }))).toBe('<div class="bars"></div>');
+    const vue = await import("../src/vue-histogram.js");
+    const app = createSSRApp({ render: () => h(vue.SociogramHistogram, { class: "bars" }) });
+    expect(await renderVue(app)).toBe('<div class="bars"></div>');
+  });
+
   it("imports the loaders on the server", async () => {
     expect(typeof (await import("../src/loaders/index.js")).loadGraph).toBe("function");
     expect(typeof (await import("../src/loaders/excel.js")).loadExcelGraph).toBe("function");

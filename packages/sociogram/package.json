@@ -72,6 +72,18 @@
     "./vue/legend": {
       "types": "./dist/vue-legend.d.ts",
       "default": "./dist/vue-legend.js"
+    },
+    "./histogram": {
+      "types": "./dist/histogram-element.d.ts",
+      "default": "./dist/histogram-element.js"
+    },
+    "./react/histogram": {
+      "types": "./dist/react-histogram.d.ts",
+      "default": "./dist/react-histogram.js"
+    },
+    "./vue/histogram": {
+      "types": "./dist/vue-histogram.d.ts",
+      "default": "./dist/vue-histogram.js"
     }
   },
   "files": [

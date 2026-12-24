@@ -3,6 +3,7 @@ import { ref, shallowRef } from "vue";
 import { Sociogram } from "sociogram/vue";
 import { SociogramSearch } from "sociogram/vue/search";
 import { SociogramTypeColorLegend } from "sociogram/vue/legend";
+import { SociogramHistogram } from "sociogram/vue/histogram";
 import type { SociogramView } from "sociogram";
 import type { SociogramHandle } from "sociogram/vue";
 import { communityGraph } from "./graph";
@@ -18,6 +19,7 @@ const hover = ref<number | null>(null);
 const view = shallowRef<SociogramView>();
 const picked = ref<number>();
 const inLegend = ref<number>();
+const brushed = ref<number>();
 
 function toggle() {
   status.value = "loading"; // a new mount starts from scratch
@@ -31,7 +33,7 @@ function toggle() {
     <button id="fit" @click="handle?.fitView()">Fit</button>
     <button id="reheat" @click="handle?.reheat()">Reheat</button>
     <span id="status" :data-status="shown ? status : 'unmounted'">{{ shown ? status : "unmounted" }}</span>
-    clicks: <span id="clicks">{{ clicks }}</span> hover: <span id="hover">{{ hover ?? "none" }}</span> picked: <span id="picked">{{ picked ?? "none" }}</span> legend: <span id="legend">{{ inLegend ?? "none" }}</span>
+    clicks: <span id="clicks">{{ clicks }}</span> hover: <span id="hover">{{ hover ?? "none" }}</span> picked: <span id="picked">{{ picked ?? "none" }}</span> legend: <span id="legend">{{ inLegend ?? "none" }}</span> brushed: <span id="brushed">{{ brushed ?? "none" }}</span>
   </p>
   <SociogramSearch :view="view" style="width: 260px; margin-bottom: 8px" @select="({ index }) => (picked = index)" />
   <div v-if="shown" class="graph">
@@ -49,4 +51,5 @@ function toggle() {
     </Sociogram>
   </div>
   <SociogramTypeColorLegend :view="view" label="Communities" style="width: 260px; margin-top: 8px" @select="({ nodes }) => (inLegend = nodes.length)" />
+  <SociogramHistogram :view="view" metric="degree" label="Links per node" style="width: 260px; margin-top: 8px" @selection="brushed = view?.getSelection().length" />
 </template>

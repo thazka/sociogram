@@ -46,7 +46,9 @@ function setup() {
     protected styleEngine(): Sociogram {
       return engine as unknown as Sociogram;
     }
-    protected emitStyleChange(): void {}
+    protected notify(): void {}
+    setSelection(): void {}
+    clearSelection(): void {}
     protected imageFailed(): void {}
     protected emitLink(): void {}
     protected cancelGesture(): void {

@@ -39,7 +39,9 @@ function setup(links = 10) {
     protected styleEngine(): Sociogram {
       return engine as unknown as Sociogram;
     }
-    protected emitStyleChange(): void {}
+    protected notify(): void {}
+    setSelection(): void {}
+    clearSelection(): void {}
     protected imageFailed(): void {}
     protected emitLink<K extends LinkEventName>(name: K, ...args: Parameters<SociogramEvents[K]>): void {
       events.push([name, args[0]]);

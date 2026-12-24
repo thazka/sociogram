@@ -32,6 +32,11 @@ impl Sociogram {
             .map_err(js_error)
     }
 
+    /// Links of every node.
+    pub fn degrees(&mut self) -> Result<Vec<u32>, JsError> {
+        Ok(self.inner_quiet()?.scene.degrees())
+    }
+
     /// The nodes at either end of these links.
     pub fn nodes_of_links(&mut self, links: &[u32]) -> Result<Vec<u32>, JsError> {
         self.inner_quiet()?

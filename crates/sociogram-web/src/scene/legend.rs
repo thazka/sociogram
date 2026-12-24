@@ -63,6 +63,15 @@ impl Scene {
         }))
     }
 
+    /// Links of every node, self-loops not counted.
+    pub fn degrees(&self) -> Vec<u32> {
+        self.graph.as_ref().map_or_else(Vec::new, |graph| {
+            (0..graph.node_count())
+                .map(|i| graph.degree(i) as u32)
+                .collect()
+        })
+    }
+
     /// The nodes at either end of these links, each once, in rising order.
     pub fn nodes_of_links(&self, links: &[u32]) -> Result<Vec<u32>, SceneError> {
         let Some(graph) = &self.graph else {

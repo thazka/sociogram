@@ -164,6 +164,13 @@ export interface SociogramEvents {
   linkContextMenu: (e: LinkEvent) => void;
   /** A colour or size style, or the graph under it, changed: read `getLegend` again. */
   styleChange: () => void;
+  /** The graph or its node columns changed. */
+  dataChange: () => void;
+  /**
+   * Filters were set (`"filter"`), or dropped because something else selected
+   * (`"selection"`) or the graph changed (`"data"`).
+   */
+  filterChange: (e: { filters: string[]; reason: "filter" | "selection" | "data" }) => void;
   /** A node picture could not be loaded (the node keeps its shape). */
   imageError: (e: { url: string; error: Error }) => void;
   /** Fired once if the render loop stopped because of an error. */

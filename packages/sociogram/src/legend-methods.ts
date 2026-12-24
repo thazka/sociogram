@@ -8,6 +8,7 @@ import { legendData, parseScale, pickedItems } from "./legend-data.js";
 import type { LegendChannel, LegendData, LegendPick, Scale, ScaleKind } from "./legend-data.js";
 import { SearchMethods } from "./search-methods.js";
 import type { ColorCall, SizeCall } from "./style-spec.js";
+import type { SociogramEvents } from "./types.js";
 
 const CHANNELS: readonly LegendChannel[] = ["nodeColor", "nodeSize", "linkColor", "linkWidth"];
 
@@ -37,8 +38,8 @@ export abstract class LegendMethods extends SearchMethods {
   readonly #records = new Map<LegendChannel, Record>();
   #pending = false;
 
-  /** Deliver the `styleChange` event. */
-  protected abstract emitStyleChange(): void;
+  /** Deliver an event. */
+  protected abstract notify<K extends keyof SociogramEvents>(event: K, ...args: Parameters<SociogramEvents[K]>): void;
 
   /**
    * What the legend of one style shows now. `{ type: "none" }` without a style,
@@ -100,7 +101,7 @@ export abstract class LegendMethods extends SearchMethods {
     this.#pending = true;
     queueMicrotask(() => {
       this.#pending = false;
-      if (!this.destroyed) this.emitStyleChange();
+      if (!this.destroyed) this.notify("styleChange");
     });
   }
 

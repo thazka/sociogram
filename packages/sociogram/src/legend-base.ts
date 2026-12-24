@@ -7,6 +7,7 @@ import type { LegendClickDetail, LegendCommonSettings, LegendHoverDetail, Legend
 import { sameSetting } from "./search-settings.js";
 import { LEGEND_STYLE } from "./legend-style.js";
 import type { SociogramView } from "./view.js";
+import { upgradeProperties, ViewLink } from "./view-link.js";
 
 /** What a legend draws with. */
 export interface LegendContext<S> {
@@ -45,16 +46,18 @@ export function defineLegend<S extends LegendCommonSettings>(tagName: string, ki
 
   class LegendElementClass extends HTMLElement {
     #settings: S = { ...kind.defaults };
-    #view: SociogramView | undefined;
-    /** The view listened to, and how to stop. */
-    #heard: SociogramView | undefined;
-    #unlisten: Array<() => void> = [];
-    /** Where the view element named by `for` is waited for. */
-    #root: Node | undefined;
-    // It may not be in the page yet: `ready` does not bubble, so it is caught on the way down.
-    readonly #ready = (e: Event): void => {
-      if ((e.target as Element).id === this.getAttribute("for")) this.#connect();
-    };
+    readonly #link = new ViewLink(
+      this,
+      (view) => [
+        view.on("styleChange", () => this.#schedule()),
+        view.on("selectionChange", () => {
+          if (this.#selecting || this.#active === undefined) return;
+          this.#active = undefined; // the selection is someone else's now
+          this.#press();
+        }),
+      ],
+      () => this.#schedule(),
+    );
     #body: HTMLDivElement;
     #pending = false;
     /** The pick whose selection is on screen, made by a click here. */
@@ -76,19 +79,12 @@ export function defineLegend<S extends LegendCommonSettings>(tagName: string, ki
     }
 
     attributeChangedCallback(): void {
-      if (this.isConnected) this.#connect();
+      if (this.isConnected) this.#link.connect();
     }
 
     connectedCallback(): void {
-      // A framework may have assigned properties before the class was registered.
-      for (const name of ["view", ...names]) {
-        if (!Object.hasOwn(this, name)) continue;
-        const own = this as unknown as Record<string, unknown>;
-        const value = own[name];
-        delete own[name];
-        own[name] = value;
-      }
-      this.#connect();
+      upgradeProperties(this, ["view", ...names]);
+      this.#link.connect();
     }
 
     disconnectedCallback(): void {
@@ -96,60 +92,21 @@ export function defineLegend<S extends LegendCommonSettings>(tagName: string, ki
       queueMicrotask(() => {
         if (this.isConnected) return;
         if (!this.#settings.preserveSelectionOnUnmount) this.#release(false);
-        this.#forget();
+        this.#link.forget();
       });
     }
 
     get view(): SociogramView | undefined {
-      const id = this.getAttribute("for");
-      if (this.#view !== undefined || id === null) return this.#view;
-      return (this.#find(id) as { view?: SociogramView } | null)?.view;
+      return this.#link.view;
     }
     set view(view: SociogramView | undefined) {
-      if (view === this.#view) return;
+      if (!this.#link.differs(view)) return;
       this.#release(false);
-      this.#view = view;
-      if (this.isConnected) this.#connect();
+      this.#link.view = view;
     }
 
     refresh(): void {
-      this.#connect();
-    }
-
-    #find(id: string): Element | null {
-      const root = this.getRootNode() as Document | ShadowRoot;
-      return root.getElementById?.(id) ?? null;
-    }
-
-    #forget(): void {
-      for (const undo of this.#unlisten.splice(0)) undo();
-      this.#heard = undefined;
-      this.#root?.removeEventListener("ready", this.#ready, true);
-      this.#root = undefined;
-    }
-
-    /** Listen to the view there is now, and draw. */
-    #connect(): void {
-      const root = this.getAttribute("for") === null || this.#view !== undefined ? undefined : this.getRootNode();
-      const found = this.view;
-      const view = found === undefined || found.destroyed ? undefined : found;
-      if (view !== this.#heard || root !== this.#root) {
-        this.#forget();
-        this.#root = root;
-        root?.addEventListener("ready", this.#ready, true);
-        this.#heard = view;
-        if (view !== undefined) {
-          this.#unlisten = [
-            view.on("styleChange", () => this.#schedule()),
-            view.on("selectionChange", () => {
-              if (this.#selecting || this.#active === undefined) return;
-              this.#active = undefined; // the selection is someone else's now
-              this.#press();
-            }),
-          ];
-        }
-      }
-      this.#schedule();
+      this.#link.connect();
     }
 
     #schedule(): void {
@@ -195,7 +152,7 @@ export function defineLegend<S extends LegendCommonSettings>(tagName: string, ki
     }
 
     #render(): void {
-      const view = this.#heard;
+      const view = this.#link.live;
       const settings = this.#settings;
       const channel = this.#channel;
       const data: LegendData = view === undefined || view.destroyed ? { type: "none" } : view.getLegend(channel);
@@ -275,7 +232,7 @@ export function defineLegend<S extends LegendCommonSettings>(tagName: string, ki
     }
 
     #click(pick: LegendPick): void {
-      const view = this.#heard;
+      const view = this.#link.live;
       if (!this.#settings.enableEvents || view === undefined || view.destroyed) return;
       this.#emit("legendclick", { pick } satisfies LegendClickDetail);
       if ("end" in pick) this.#emit(`${pick.end}click`, { pick } satisfies LegendClickDetail);

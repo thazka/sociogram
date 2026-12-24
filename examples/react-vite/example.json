@@ -1,6 +1,7 @@
 {
   "search": true,
   "legend": true,
+  "histogram": true,
   "ssr": false,
   "build": ["npm", "run", "build"],
   "start": ["npm", "run", "preview", "--", "--port", "{port}", "--strictPort", "--host", "127.0.0.1"],

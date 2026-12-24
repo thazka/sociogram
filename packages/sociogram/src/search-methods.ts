@@ -30,6 +30,8 @@ export abstract class SearchMethods extends ClusterMethods {
   #version = 0;
 
   abstract get destroyed(): boolean;
+  /** The graph or its columns changed. */
+  protected dataChanged(): void {}
 
   /** Changes whenever the graph's data does: node indices kept from before may then be wrong. */
   get dataVersion(): number {
@@ -96,6 +98,7 @@ export abstract class SearchMethods extends ClusterMethods {
     this.#data = data;
     this.#cache = new WeakMap();
     this.#version++;
+    this.dataChanged();
   }
 
   #columns(): Column[] {

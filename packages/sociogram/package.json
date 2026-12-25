@@ -117,7 +117,7 @@
   ],
   "scripts": {
     "build:wasm": "node scripts/build-wasm.mjs",
-    "build": "npm run build:wasm && tsc -p tsconfig.json && node scripts/copy-wasm.mjs",
+    "build": "npm run build:wasm && node scripts/clean.mjs && tsc -p tsconfig.json && node scripts/copy-wasm.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "prepack": "node scripts/prepack.mjs"

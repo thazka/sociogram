@@ -29,7 +29,7 @@ export type LoadedColumn = string[] | Float64Array;
 
 export interface LoadIssue {
   file: "nodes" | "links";
-  /** The row in the file, where the header is row 1; from JSON, the place in the list, from 1. */
+  /** The row in the file, where the header is row 1; from JSON, Parquet and Arrow, the place in the list, from 1. */
   row: number;
   /** The ID concerned, or `""`. */
   value: string;

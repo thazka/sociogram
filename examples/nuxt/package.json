@@ -11,5 +11,11 @@
     "nuxt": "^4.6.4",
     "sociogram": "*",
     "vue": "^3.5.46"
+  },
+  "overrides": {
+    "tar": "^8.0.2",
+    "readdir-glob": {
+      "minimatch": "^11.0.8"
+    }
   }
 }

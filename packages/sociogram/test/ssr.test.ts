@@ -97,6 +97,8 @@ describe("server rendering", () => {
     expect(typeof (await import("../src/loaders/index.js")).loadGraph).toBe("function");
     expect(typeof (await import("../src/loaders/json.js")).loadJsonGraph).toBe("function");
     expect(typeof (await import("../src/loaders/excel.js")).loadExcelGraph).toBe("function");
+    expect(typeof (await import("../src/loaders/parquet.js")).loadParquetGraph).toBe("function");
+    expect(typeof (await import("../src/loaders/arrow.js")).loadArrowGraph).toBe("function");
   });
 
   it("refuses to register the element outside a browser, with a clear message", async () => {

@@ -1,14 +1,14 @@
 // A list of objects to a table: every property a column, nested ones as
 // `outer.inner`.
 
-import type { Cell, Table } from "./columns.js";
+import type { Cell, RowTable } from "./columns.js";
 import type { Pause } from "./options.js";
 
-const MAX_COLUMNS = 1000;
+export const MAX_COLUMNS = 1000;
 /** Every column takes room for every row, also where most rows lack it. */
-const MAX_CELLS = 50_000_000;
+export const MAX_CELLS = 50_000_000;
 /** Objects nested deeper than this become JSON text. */
-const MAX_DEPTH = 8;
+export const MAX_DEPTH = 8;
 
 const QUOTE = 34;
 const BACKSLASH = 92;
@@ -59,16 +59,20 @@ export function parseJson(text: string, what: string): unknown {
   }
 }
 
-function toText(value: object): string {
+/** What JSON has no form for: long whole numbers, and lists of numbers of one type. */
+const plain = (_key: string, value: unknown): unknown =>
+  typeof value === "bigint" ? String(value) : ArrayBuffer.isView(value) && !(value instanceof DataView) ? Array.from(value as unknown as ArrayLike<unknown>) : value;
+
+export function toText(value: object): string {
   try {
-    return JSON.stringify(value) ?? "";
+    return JSON.stringify(value, plain) ?? "";
   } catch {
     return ""; // it holds itself, or something JSON has no form for
   }
 }
 
 /** `undefined`: a plain object, to be taken apart. */
-function cellOf(value: unknown): Cell | undefined {
+export function cellOf(value: unknown): Cell | undefined {
   if (typeof value === "string") return value;
   if (typeof value === "number") return Number.isFinite(value) ? value : "";
   if (typeof value === "boolean" || typeof value === "bigint") return String(value);
@@ -86,10 +90,10 @@ export interface ListOptions {
   maxRows: number;
 }
 
-export async function tableOf(list: readonly unknown[], { file, ids, nodeId, maxRows }: ListOptions, pause: Pause): Promise<Table> {
+export async function tableOf(list: readonly unknown[], { file, ids, nodeId, maxRows }: ListOptions, pause: Pause): Promise<RowTable> {
   if (list.length > maxRows) throw new RangeError(`${file} has more than ${maxRows} rows (maxRows)`);
   // An empty list has no columns to find.
-  if (list.length === 0) return { file, json: true, rows: [[...ids]] };
+  if (list.length === 0) return { file, typed: true, rows: [[...ids]] };
   const columns = new Map<string, number>();
   /** Properties without a value so far. */
   const blank = new Set<string>();
@@ -145,5 +149,5 @@ export async function tableOf(list: readonly unknown[], { file, ids, nodeId, max
   // An object that some rows lack is there as its `name.inner` columns.
   for (const name of blank) if (!columns.has(name) && !names.some((n) => n.startsWith(`${name}.`))) names.push(name);
   rows[0] = names;
-  return { file, json: true, rows };
+  return { file, typed: true, rows };
 }

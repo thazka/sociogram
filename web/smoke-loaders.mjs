@@ -1,6 +1,7 @@
 // Browser checks for `sociogram/loaders`: real CSV and .xlsx files, read in the
 // page by the built package, bundled the way an app's bundler would.
 
+import { readFileSync } from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,6 +51,11 @@ function bomb(megabytes, declared) {
   return zip.toString("base64");
 }
 
+const FIXTURES = [
+  "nodes-pyarrow-snappy.parquet", "nodes-pyarrow-gzip-v2.parquet", "nodes-polars-zstd.parquet", "nodes-duckdb.parquet", "links-pyarrow-plain.parquet",
+  "nodes-pyarrow.arrow", "nodes-pyarrow-zstd.arrow", "nodes-pyarrow-lz4.feather", "nodes-polars.arrow", "links-pyarrow.arrows",
+];
+
 /** Another origin than the page's, as an API usually is. */
 async function api(files) {
   const asked = [];
@@ -71,18 +77,28 @@ async function api(files) {
 
 export async function loaderChecks(page, check) {
   const main = await bundle(`import "./dist/index.js";`, { external: ["*.wasm"] });
-  const pulled = Object.keys(main.metafile.inputs).filter((f) => /papaparse|read-excel-file|dist\/loaders/.test(f));
+  const pulled = Object.keys(main.metafile.inputs).filter((f) => /papaparse|read-excel-file|hyparquet|flechette|dist\/loaders/.test(f));
   check("the main entry does not pull in the loaders or their dependencies", pulled.length === 0, pulled.join(", "));
 
   const json = await bundle(`import "./dist/loaders/json.js";`);
   const needs = Object.keys(json.metafile.inputs).filter((f) => /node_modules/.test(f));
   check("the JSON loader needs no other package", needs.length === 0, needs.join(", "));
 
+  const alone = [];
+  for (const [entry, own] of [["parquet", /node_modules\/hyparquet\//], ["arrow", /node_modules\/@uwdata\//]]) {
+    const built = await bundle(`import "./dist/loaders/${entry}.js";`);
+    alone.push(...Object.keys(built.metafile.inputs).filter((f) => /node_modules/.test(f) && !own.test(f)));
+  }
+  check("the Parquet and Arrow loaders need one package each", alone.length === 0, alone.join(", "));
+
   const code = await bundle(`
     import { loadGraph } from "./dist/loaders/index.js";
     import { loadExcelGraph } from "./dist/loaders/excel.js";
     import { loadJsonGraph } from "./dist/loaders/json.js";
-    window.__loaders = { loadGraph, loadExcelGraph, loadJsonGraph };
+    import { loadParquetGraph } from "./dist/loaders/parquet.js";
+    import { loadArrowGraph } from "./dist/loaders/arrow.js";
+    import { compressors } from "hyparquet-compressors";
+    window.__loaders = { loadGraph, loadExcelGraph, loadJsonGraph, loadParquetGraph, loadArrowGraph, compressors };
   `);
   await page.addScriptTag({ content: code.outputFiles[0].text });
 
@@ -121,6 +137,7 @@ export async function loaderChecks(page, check) {
     "/links.csv": "source,target\na,b\n",
     "/book.xlsx": Buffer.from(await workbook(), "base64"),
     "/endless": null,
+    ...Object.fromEntries(FIXTURES.map((name) => [`/${name}`, readFileSync(new URL(`../packages/sociogram/test/fixtures/${name}`, import.meta.url))])),
   });
   try {
     const fetched = await page.evaluate(`(async () => {
@@ -137,6 +154,21 @@ export async function loaderChecks(page, check) {
       JSON.stringify(fetched) === JSON.stringify({ ids: ["1234567890123456789", "1234567890123456788"], edges: [0, 1], at: ["2026-03-05"], found: [0], csv: ["a", "b"], excel: ["00123", "7"] }) &&
         server.asked.some((a) => a[0] === "GET" && a[1] === "/graph" && a[2] === "Bearer t") && server.asked.filter((a) => a[1] === "/book.xlsx").length === 1,
       JSON.stringify([fetched, server.asked]));
+    const typed = await page.evaluate(`(async () => {
+      const L = window.__loaders, at = (name) => "${server.base}/" + name, out = [];
+      for (const name of ${JSON.stringify(FIXTURES.filter((n) => n.startsWith("nodes")))}) {
+        const load = name.endsWith("parquet") ? L.loadParquetGraph : L.loadArrowGraph;
+        const links = at(name.endsWith("parquet") ? "links-pyarrow-plain.parquet" : "links-pyarrow.arrows");
+        const g = await load({ nodes: at(name), links, compressors: L.compressors });
+        window.__view.setData(g.data);
+        const found = await window.__view.searchNodes("bogor", { fields: ["profile.city"] });
+        out.push(JSON.stringify([g.ids, [...g.data.edges], [...g.data.nodeData["profile.geo.lat"]].map(String), found.rows.map((r) => r.index)]));
+      }
+      return out;
+    })()`);
+    const expected = JSON.stringify([["1234567890123456789", "1234567890123456788", "7"], [0, 1, 1, 2, 2, 0], ["-6.6", "NaN", "1"], [0]]);
+    check("Parquet and Arrow files of pyarrow, DuckDB and Polars become the same graph", typed.length === 8 && typed.every((t) => t === expected), JSON.stringify(typed));
+
     const count = (what) => server.asked.filter((a) => a === what || a[1] === what).length;
     const until = async (done) => {
       for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 50));

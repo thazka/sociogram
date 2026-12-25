@@ -4,6 +4,7 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
 import * as esbuild from "esbuild";
+import { parquetWriteBuffer } from "hyparquet-writer";
 import puppeteer from "puppeteer-core";
 import writeXlsxFile from "write-excel-file/node";
 import { chromePath } from "./chrome.mjs";
@@ -15,7 +16,7 @@ const PORT = 8791;
 
 const code = await esbuild.build({
   stdin: {
-    contents: `import { loadGraph } from "./dist/loaders/index.js"; import { loadExcelGraph } from "./dist/loaders/excel.js"; import { loadJsonGraph } from "./dist/loaders/json.js"; window.__loaders = { loadGraph, loadExcelGraph, loadJsonGraph };`,
+    contents: `import { loadGraph } from "./dist/loaders/index.js"; import { loadExcelGraph } from "./dist/loaders/excel.js"; import { loadJsonGraph } from "./dist/loaders/json.js"; import { loadParquetGraph } from "./dist/loaders/parquet.js"; import { loadArrowGraph } from "./dist/loaders/arrow.js"; import { tableFromArrays, tableToIPC, utf8, int64 } from "@uwdata/flechette"; window.__loaders = { loadGraph, loadExcelGraph, loadJsonGraph, loadParquetGraph, loadArrowGraph }; window.__arrow = { tableFromArrays, tableToIPC, utf8, int64 };`,
     resolveDir: pkg,
   },
   bundle: true, format: "iife", platform: "browser", write: false, logLevel: "error",
@@ -29,6 +30,9 @@ const csv = (rows) => rows.map((r) => r.join(",")).join("\n");
 const objects = ([head, ...rows]) => rows.map((r) => Object.fromEntries(head.map((name, i) => [name, r[i]])));
 const json = JSON.stringify({ nodes: objects(nodeRows), links: objects(linkRows) });
 const longIds = json.replace(/"user(\d+)"/g, (_, n) => String(1234567890000000000n + BigInt(n)));
+const parquet = ([head, ...rows]) =>
+  Buffer.from(parquetWriteBuffer({ columnData: head.map((name, i) => ({ name, data: rows.map((r) => (typeof r[i] === "number" ? BigInt(r[i]) : r[i])), type: typeof rows[0][i] === "number" ? "INT64" : "STRING" })) }));
+const parquets = [parquet(nodeRows), parquet(linkRows)];
 const cells = (rows) => rows.map((r) => r.map((value) => ({ value, type: typeof value === "number" ? Number : String })));
 const xlsx = await writeXlsxFile([{ sheet: "nodes", data: cells(nodeRows) }, { sheet: "links", data: cells(linkRows) }]).toBuffer();
 
@@ -39,13 +43,23 @@ try {
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${PORT}/web/blank.html`);
   await page.addScriptTag({ content: code.outputFiles[0].text });
-  await page.evaluate(`
+  await page.evaluate(`(async () => {
     window.__files = {
       csv: { nodes: new Blob([${JSON.stringify(csv(nodeRows))}]), links: new Blob([${JSON.stringify(csv(linkRows))}]) },
       json: new Blob([${JSON.stringify(json)}]),
       longIds: new Blob([${JSON.stringify(longIds)}]),
       xlsx: new Blob([Uint8Array.from(atob("${xlsx.toString("base64")}"), (c) => c.charCodeAt(0))]),
+      parquet: ${JSON.stringify(parquets.map((b) => b.toString("base64")))}.map((b) => new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))])),
     };
+    {
+      const { nodes, links } = JSON.parse(await window.__files.json.text());
+      const { tableFromArrays, tableToIPC, utf8, int64 } = window.__arrow;
+      window.__files.arrow = [nodes, links].map((rows) => {
+        const names = Object.keys(rows[0]), isText = (name) => typeof rows[0][name] === "string";
+        const columns = Object.fromEntries(names.map((name) => [name, rows.map((r) => (isText(name) ? r[name] : BigInt(r[name])))]));
+        return new Blob([tableToIPC(tableFromArrays(columns, { types: Object.fromEntries(names.map((name) => [name, isText(name) ? utf8() : int64()])) }), { format: "file" })]);
+      });
+    }
     window.__measure = async (load) => {
       let longest = 0, last = performance.now(), done = false;
       // The longest time the page could not run a task of its own.
@@ -61,11 +75,14 @@ try {
       done = true;
       return { ms: Math.round(total), longestBlockMs: Math.round(longest), nodes: graph.data.nodeCount, links: graph.data.edges.length / 2 };
     };
-  `);
+  })()`);
   const size = await page.evaluate(`({ csvMB: (window.__files.csv.nodes.size + window.__files.csv.links.size) / 1e6, jsonMB: window.__files.json.size / 1e6, xlsxMB: window.__files.xlsx.size / 1e6 })`);
   console.log(`${NODES} nodes, ${LINKS} links; CSV ${size.csvMB.toFixed(1)} MB, JSON ${size.jsonMB.toFixed(1)} MB, xlsx ${size.xlsxMB.toFixed(1)} MB`);
   for (let run = 1; run <= 2; run++) {
     console.log("CSV  ", await page.evaluate(`window.__measure(() => window.__loaders.loadGraph(window.__files.csv))`));
+    for (const [name, load] of [["parquet", "loadParquetGraph"], ["arrow", "loadArrowGraph"]]) {
+      console.log(name, await page.evaluate(`(async () => { const [nodes, links] = window.__files.${name}; return { MB: +((nodes.size + links.size) / 1e6).toFixed(1), ...(await window.__measure(() => window.__loaders.${load}({ nodes, links }))) }; })()`));
+    }
     console.log("JSON ", await page.evaluate(`window.__measure(() => window.__loaders.loadJsonGraph(window.__files.json))`));
     console.log("JSON, IDs of 19 digits", await page.evaluate(`window.__measure(() => window.__loaders.loadJsonGraph(window.__files.longIds))`));
     console.log("JSON, objects", await page.evaluate(`(async () => { const parsed = JSON.parse(await window.__files.json.text()); return window.__measure(() => window.__loaders.loadJsonGraph(parsed)); })()`));

@@ -567,18 +567,22 @@ Methods (also on a `ref`): `getCurrentSelection()` and `setSelection([start, end
 - Without a range, `play()` starts with a tenth of the axis. Picking a range, or selecting anything elsewhere, stops the animation.
 - With `useLinksData`, links outside the range are greyed even between two selected nodes; this holds for the histogram as well. For filters of your own: `view.setFilter(name, nodes, links)`.
 
-## Load JSON, CSV and Excel files
+## Load JSON, CSV, Excel, Parquet and Arrow files
 
 ```bash
                                # sociogram/loaders/json needs nothing
 npm install papaparse          # for sociogram/loaders (CSV, TSV)
 npm install read-excel-file    # for sociogram/loaders/excel (.xlsx)
+npm install hyparquet          # for sociogram/loaders/parquet
+npm install @uwdata/flechette  # for sociogram/loaders/arrow (Arrow, Feather)
 ```
 
 ```ts
 import { loadGraph } from "sociogram/loaders";
 import { loadExcelGraph } from "sociogram/loaders/excel";
 import { loadJsonGraph } from "sociogram/loaders/json";
+import { loadParquetGraph } from "sociogram/loaders/parquet";
+import { loadArrowGraph } from "sociogram/loaders/arrow";
 
 const { data, ids, linkData, report } = await loadGraph({
   links: linksFile,                 // a File or Blob, one row per link
@@ -594,18 +598,24 @@ await loadExcelGraph({ nodes: { file, sheet: "accounts" }, links: { file, sheet:
 // JSON: a file, an address, or objects you already have.
 await loadJsonGraph("/api/graph", { request: { headers: { authorization: `Bearer ${token}` } } });
 await loadJsonGraph({ nodes: [{ id: "a", profile: { city: "Bogor" } }, { id: "b" }], links: [{ source: "a", target: "b" }] });
+
+// Parquet and Arrow: the same input as CSV.
+await loadParquetGraph({ nodes: "/accounts.parquet", links: "/follows.parquet" });
+await loadArrowGraph({ nodes: accountsFile, links: linksFile });
 ```
 
-Both libraries are optional: nothing of them is installed or bundled unless you import the entry that uses it.
+The libraries are optional: nothing of them is installed or bundled unless you import the entry that uses it.
 
 - **JSON.** Takes `{ nodes, links }` (or `edges`), or a list of links alone; `nodes` and `links` may each be a list, a file or an address. Nested objects become columns such as `profile.city`, lists become JSON text, and types stay as the JSON has them. Whole numbers too long for JavaScript (an ID of 19 digits) are kept exactly, as texts. In objects that were already parsed such an ID has been rounded, so it is refused: let the loader read the response, or send IDs as texts. At most 1,000 columns and 50 million cells. Not read: one object per line (`.ndjson`), and lists deeper in the file, such as `{ data: { nodes } }`.
+- **Parquet and Arrow.** Tested with files made by pyarrow, DuckDB and Polars. Types stay as the file has them: texts are never turned into numbers, 64-bit IDs are kept exactly, dates become ISO texts, nested columns become `profile.city`, and lists become JSON text. IDs stored as floating point numbers above 2^53 are refused, because they are rounded already. Arrow means IPC files, streams and Feather version 2.
+- **Compression.** Snappy (Parquet), LZ4 (Arrow) and uncompressed files need nothing more. For the others, such as the zstd that Polars writes by default, install `hyparquet-compressors` and pass it on; it serves both loaders: `import { compressors } from "hyparquet-compressors"; loadParquetGraph({ links, compressors })`.
 - **Addresses.** Every loader also takes a URL (text or `URL`) where it takes a file; `request` holds what `fetch` should send with it. Another origin has to allow the page (CORS). An address found inside a JSON file is not followed. To pass content as text, use `new Blob([text])`.
 - **Columns.** In CSV and Excel the first row is the header. `columns` defaults to `id`, `source`, `target` and `label` (or the ID where there is no label column). The other columns of the node file become `nodeData` (see [Search](#search)); those of the link file are returned as `linkData`.
 - **Types in CSV and Excel.** A column becomes numbers (`Float64Array`, empty is `NaN`) only if every filled value can be one without loss. IDs, values with a leading zero (`00123`, phone numbers) and whole numbers of more than 15 digits stay texts. For CSV written with a decimal comma pass `decimal: ","`; the delimiter (`,` `;` tab, `|`) is found from the header line.
 - **What is left out.** Repeated IDs (the first row wins), links to an ID the node file does not have, rows without an ID and rows with more values than the header are counted in `report`, with the row numbers of the first 20. Without a node file the nodes are the IDs found in the links.
-- **Untrusted files.** `maxBytes` (CSV and JSON 100 MB, Excel 20 MB), `maxRows` (2,000,000) and, for Excel, `maxUnzippedBytes` (200 MB, because a small file can unpack to gigabytes) limit what is read; `signal` gives up. A CSV file that is not UTF-8 is refused rather than garbled; pass `encoding`.
+- **Untrusted files.** `maxBytes` (100 MB, Excel 20 MB), `maxRows` (2,000,000) and `maxUnzippedBytes` (Excel 200 MB, Parquet and Arrow 500 MB, because a small file can unpack to gigabytes) limit what is read; `signal` gives up. The readers of Parquet and Arrow trust the counts a file gives, so every count is checked before they see it, and a broken file is refused with a `RangeError`. Tested with files made to do harm and with tens of thousands of randomly damaged ones: none froze the page. A file that says it has 2,000,000 rows can still take a few seconds; lower `maxRows` for files from strangers. Not supported, because a small file could stand for endless data: Parquet's VARIANT type and ALP encoding, and Arrow's dense unions and run-end encoding. A CSV file that is not UTF-8 is refused rather than garbled; pass `encoding`.
 - **Excel.** Only `.xlsx`, not the old `.xls`. A formula is read as the value saved with it. If Excel already stored `00123` as the number `123`, the zeros are gone from the file: format ID columns as text.
-- **Cost.** Measured in Chrome on a laptop (`node web/loaders-bench.mjs`): 10,000 nodes and 30,000 links load in about 0.1 s from CSV and 0.35 s from Excel; 100,000 and 300,000 in about 0.6 s and 2.7 s, and from JSON in about 0.5 s (0.8 s with IDs of 19 digits). CSV is read in pieces and holds the page for under 20 ms at a time. JSON is parsed in one go, which holds the page for about 0.13 s at the larger size (0.4 s with IDs of 19 digits). **Reading a workbook holds the page**: about 0.25 s at the smaller size and 2 s at the larger. Prefer CSV for large data.
+- **Cost.** Measured in Chrome on a laptop (`node web/loaders-bench.mjs`): 10,000 nodes and 30,000 links load in about 0.1 s from CSV and 0.35 s from Excel; 100,000 and 300,000 in about 0.6 s and 2.7 s, and from JSON in about 0.5 s (0.8 s with IDs of 19 digits). CSV is read in pieces and holds the page for under 20 ms at a time. JSON is parsed in one go, which holds the page for about 0.13 s at the larger size (0.4 s with IDs of 19 digits). Parquet and Arrow take about as long as CSV, 0.65 s and 0.5 s at the larger size, and hold the page for about 0.07 s and 0.12 s; the Parquet file is 3.9 MB where the CSV is 9.8 MB. **Reading a workbook holds the page**: about 0.25 s at the smaller size and 2 s at the larger. Prefer CSV for large data.
 - The workbook reader unpacks large files in workers it creates from `blob:` URLs; a strict Content Security Policy may block that (not tested).
 
 ## Use it in your framework
@@ -732,7 +742,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in an early benchmark and never explained. It did not come back in about 50 later starts at 1,000 to 100,000 nodes (first layout step within 0.2 s); a first start with an empty shader cache was not measured.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: 3D, and loaders for Parquet and Arrow.
+- Not implemented yet: 3D.
 
 ## Contributing
 

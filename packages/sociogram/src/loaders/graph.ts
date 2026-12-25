@@ -1,6 +1,6 @@
 // Tables to a graph: IDs become node indices, the other columns go along.
 
-import { column, header, type Header, type Table } from "./columns.js";
+import { cellAt, column, header, lastRow, rawNames, type Cell, type Header, type Table } from "./columns.js";
 import { knownKeys, type Pause } from "./options.js";
 import type { LoadColumns, LoadedColumn, LoadedGraph, LoadIssue, LoadProblem, LoadReport } from "./types.js";
 
@@ -38,16 +38,25 @@ function need(head: Header, name: string, file: "nodes" | "links"): number {
 }
 
 /** A row as the user counts it, from 1: in a file the header is row 1. */
-const rowOf = (table: Table, r: number): number => (table.json ? r : r + 1);
+const rowOf = (table: Table, r: number): number => (table.typed ? r : r + 1);
+
+const isBlank = (cell: Cell): boolean => cell === "" || (typeof cell === "string" && cell.trim() === "");
 
 /** The rows to use: blank ones are passed over, over-long ones reported. */
 async function dataRows(table: Table, width: number, report: LoadReport, pause: Pause): Promise<{ rows: number[]; read: number }> {
   const rows: number[] = [];
   let read = 0;
-  for (let r = 1; r < table.rows.length; r++) {
+  const last = lastRow(table);
+  for (let r = 1; r <= last; r++) {
     await pause(r);
-    const cells = table.rows[r] as Table["rows"][number];
-    if (cells.every((c) => c === "" || (typeof c === "string" && c.trim() === ""))) continue;
+    if ("columns" in table) {
+      if (table.columns.every((values) => isBlank(values[r - 1] ?? ""))) continue;
+      read++;
+      rows.push(r);
+      continue;
+    }
+    const cells = table.rows[r] as Cell[];
+    if (cells.every(isBlank)) continue;
     read++;
     if (cells.length > width && cells.slice(width).some((c) => c !== "")) {
       note(report.badRows, { file: table.file, row: rowOf(table, r), value: "" });
@@ -58,7 +67,17 @@ async function dataRows(table: Table, width: number, report: LoadReport, pause: 
   return { rows, read };
 }
 
-const id = (table: Table, row: number, at: number): string => String(table.rows[row]?.[at] ?? "").trim();
+function id(table: Table, row: number, at: number): string {
+  const cell = cellAt(table, row, at);
+  if (typeof cell === "number" && Number.isInteger(cell) && !Number.isSafeInteger(cell)) {
+    throw new RangeError(`${table.file} row ${rowOf(table, row)}: the ID ${cell} is a rounded number, so accounts could be mixed up; store IDs as texts or whole numbers of 64 bits`);
+  }
+  return String(cell).trim();
+}
+
+/** Without a name and without values, such as a row number column cut empty. */
+const isUnused = (table: Table, at: number, values: LoadedColumn): boolean =>
+  String(rawNames(table)[at] ?? "").trim() === "" && Array.isArray(values) && values.every((v) => v === "");
 
 /** Set an own property, also for a column called `__proto__`. */
 function put(into: Record<string, LoadedColumn>, name: string, values: LoadedColumn): void {
@@ -101,7 +120,7 @@ export async function buildGraph(nodes: Table | undefined, links: Table, options
         kept.push(row);
       }
     }
-    if (labelAt !== undefined) labels = kept.map((row) => String(nodes.rows[row]?.[labelAt] ?? ""));
+    if (labelAt !== undefined) labels = kept.map((row) => String(cellAt(nodes, row, labelAt)));
     const names = new Set(head.names);
     for (let at = 0; at < head.names.length; at++) {
       let name = head.names[at] as string;
@@ -109,7 +128,7 @@ export async function buildGraph(nodes: Table | undefined, links: Table, options
       if (at === labelAt && at !== idAt) continue;
       // IDs stay texts, whatever they look like.
       const values = at === idAt ? ids.slice() : await column(nodes, at, kept, decimal, pause);
-      if (String(nodes.rows[0]?.[at] ?? "").trim() === "" && Array.isArray(values) && values.every((v) => v === "")) continue;
+      if (isUnused(nodes, at, values)) continue;
       if (RESERVED.includes(name)) {
         let n = 2;
         while (names.has(`${name}_${n}`)) n++;
@@ -160,7 +179,7 @@ export async function buildGraph(nodes: Table | undefined, links: Table, options
   for (let at = 0; at < head.names.length; at++) {
     if (at === sourceAt || at === targetAt) continue;
     const values = await column(links, at, kept, decimal, pause);
-    if (String(links.rows[0]?.[at] ?? "").trim() === "" && Array.isArray(values) && values.every((v) => v === "")) continue;
+    if (isUnused(links, at, values)) continue;
     put(linkData, head.names[at] as string, values);
   }
   if (nodes === undefined) put(nodeData, "id", ids.slice());

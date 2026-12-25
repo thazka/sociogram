@@ -167,12 +167,13 @@ impl Sociogram {
 
     /// Run layout steps and draw one frame, but only when the picture changes:
     /// something was changed through this API, or the layout is moving nodes.
-    /// A still graph costs no GPU work and leaves the canvas as it is. Returns
+    /// A still graph costs no GPU work and leaves the canvas as it is, and so
+    /// does a layout step that is not finished (see `awaits_layout`). Returns
     /// whether a frame was presented. `now` is a monotonic time in milliseconds
     /// (the `requestAnimationFrame` timestamp) that drives camera animations.
     pub fn frame(&mut self, now: f64) -> Result<bool, JsError> {
         let inner = self.inner_quiet()?;
-        if !inner.dirty && !inner.scene.is_animating() {
+        if !inner.dirty && (!inner.scene.is_animating() || inner.scene.awaits_layout()) {
             return Ok(false);
         }
         inner.scene.advance_camera(now);
@@ -198,6 +199,12 @@ impl Sociogram {
                 Ok(false)
             }
         }
+    }
+
+    /// After a `frame` that drew nothing: true while the layout is running and
+    /// its step is still on the GPU, false when the picture is still.
+    pub fn awaits_layout(&self) -> bool {
+        self.inner.as_ref().is_some_and(|i| i.scene.awaits_layout())
     }
 
     pub fn pan_by(&mut self, dx: f32, dy: f32) -> Result<(), JsError> {
@@ -330,8 +337,10 @@ impl Sociogram {
             .map_or(-1, |i| i as i32))
     }
 
+    /// Move the dragged node. Asks for no frame of its own: the node moves with
+    /// the next layout step, and a held node keeps those coming.
     pub fn drag_to(&mut self, x: f32, y: f32) -> Result<(), JsError> {
-        self.inner_mut()?.scene.drag_to(x, y);
+        self.inner_quiet()?.scene.drag_to(x, y);
         Ok(())
     }
 

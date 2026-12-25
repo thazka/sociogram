@@ -1,0 +1,51 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startFrameLoop } from "../src/frame-loop.js";
+import type { Sociogram } from "../src/wasm/sociogram_web.js";
+
+let next: FrameRequestCallback | undefined;
+
+beforeEach(() => {
+  vi.stubGlobal("requestAnimationFrame", (f: FrameRequestCallback) => ((next = f), 1));
+  vi.stubGlobal("cancelAnimationFrame", () => (next = undefined));
+});
+afterEach(() => void vi.unstubAllGlobals());
+
+/** Runs one frame per outcome, 10 ms apart; what the engine was told. */
+function play(outcomes: ("drawn" | "waiting" | "still")[]) {
+  let now = 0;
+  const times: number[] = [];
+  const snapshots: number[] = [];
+  const engine = {
+    frame: () => outcomes[now / 10] === "drawn",
+    awaits_layout: () => outcomes[now / 10] === "waiting",
+    report_frame_time: (ms: number) => void times.push(ms),
+    request_snapshot: () => (snapshots.push(now / 10), true),
+    poll_snapshot: () => false,
+  } as unknown as Sociogram;
+  const stop = startFrameLoop({
+    engine: () => engine,
+    afterFrame: () => {},
+    snapshotEvery: () => 100,
+    afterSnapshot: () => {},
+    failed: (e) => {
+      throw e;
+    },
+  });
+  for (; now / 10 < outcomes.length; now += 10) next?.(now);
+  stop();
+  return { times, snapshots };
+}
+
+describe("startFrameLoop", () => {
+  it("counts the frames skipped for a layout step as part of the frame time", () => {
+    expect(play(["drawn", "waiting", "waiting", "drawn", "drawn"]).times).toEqual([30, 10]);
+  });
+
+  it("does not count a still period as a slow frame", () => {
+    expect(play(["drawn", "still", "still", "drawn", "drawn"]).times).toEqual([10]);
+  });
+
+  it("copies the positions once the picture is still, not while it waits", () => {
+    expect(play(["drawn", "waiting", "drawn", "waiting", "still", "still"]).snapshots).toEqual([0, 4]);
+  });
+});

@@ -1,6 +1,7 @@
 import { updateChecks } from "./smoke-update.mjs";
 import { clusterChecks } from "./smoke-clusters.mjs";
 import { collisionChecks } from "./smoke-collision.mjs";
+import { frameChecks } from "./smoke-frames.mjs";
 import { searchChecks } from "./smoke-search.mjs";
 import { hoverChecks } from "./smoke-hover.mjs";
 import { loaderChecks } from "./smoke-loaders.mjs";
@@ -1005,6 +1006,7 @@ try {
   await updateChecks(page, check, sleep);
   await clusterChecks(page, check, sleep);
   await collisionChecks(page, check, sleep);
+  await frameChecks(page, check, sleep);
   await searchChecks(page, check, sleep);
   await hoverChecks(page, check, sleep);
   await loaderChecks(page, check);

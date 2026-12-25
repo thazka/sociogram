@@ -258,6 +258,15 @@ impl Scene {
         self.camera_move.is_some() || self.step_plan() != StepPlan::Idle
     }
 
+    /// Whether the picture only waits for a layout step the GPU is still working
+    /// on. Drawing now would repeat the last frame, and the next step would have
+    /// to queue behind it: on a large graph that slows the layout many times.
+    pub fn awaits_layout(&self) -> bool {
+        self.camera_move.is_none()
+            && self.step_plan() != StepPlan::Idle
+            && self.layout_busy.load(Ordering::Acquire)
+    }
+
     pub(super) fn step_plan(&self) -> StepPlan {
         let Some(layout) = &self.layout else {
             return StepPlan::Idle;
@@ -325,5 +334,40 @@ impl Scene {
         let busy = Arc::clone(&self.layout_busy);
         queue.on_submitted_work_done(move || busy.store(false, Ordering::Release));
         self.steps_taken(ticks);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::SceneOptions;
+    use sociogram_core::GraphData;
+
+    #[test]
+    fn a_running_step_leaves_nothing_new_to_draw_unless_the_camera_moves() {
+        let Some(ctx) = pollster::block_on(sociogram_gpu::testing::test_context()) else {
+            return;
+        };
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut s = Scene::new(&ctx.device, format, [200.0, 100.0], SceneOptions::default());
+        let data = GraphData {
+            node_count: 2,
+            edges: vec![[0, 1]],
+            ..Default::default()
+        };
+        s.set_data(&ctx.device, data).unwrap();
+        assert!(!s.awaits_layout(), "no step was started yet");
+        // Set by hand: the GPU may finish so small a step before we look.
+        s.layout_busy.store(true, Ordering::Release);
+        assert!(s.awaits_layout());
+        s.fit_view(200.0, 0.1).unwrap();
+        assert!(!s.awaits_layout(), "a moving camera changes the picture");
+        s.camera_move = None;
+        s.stop();
+        assert!(!s.awaits_layout(), "a still picture waits for nothing");
+        s.set_drag_heat(0.0).unwrap();
+        let at = s.node_screen_position(0).unwrap();
+        assert!(s.begin_drag(at[0], at[1]).is_some());
+        assert!(s.awaits_layout(), "a held node moves with its next step");
     }
 }

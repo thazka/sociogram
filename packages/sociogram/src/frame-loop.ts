@@ -38,15 +38,16 @@ export function startFrameLoop(host: FrameLoopHost): () => void {
         if (lastDrawAt !== undefined) engine.report_frame_time(now - lastDrawAt);
         lastDrawAt = now;
         snapshotDue = true;
-      } else {
-        lastDrawAt = undefined;
       }
+      // Skipped until the GPU finishes a layout step: neither drawn nor still.
+      const waiting = !drew && engine.awaits_layout();
+      if (!drew && !waiting) lastDrawAt = undefined;
       host.afterFrame();
       if (host.engine() === undefined) return;
       // While drawing, a snapshot every few frames; once the picture is still,
       // one more after the last change (a copy already in flight may predate it,
       // so keep asking until one starts).
-      if (drew ? frames % host.snapshotEvery() === 0 : snapshotDue) {
+      if (!waiting && (drew ? frames % host.snapshotEvery() === 0 : snapshotDue)) {
         if (engine.request_snapshot() && !drew) snapshotDue = false;
       }
       const updated = engine.poll_snapshot();

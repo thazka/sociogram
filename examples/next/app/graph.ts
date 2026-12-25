@@ -21,5 +21,6 @@ export function communityGraph(groups = 5, perGroup = 80): GraphData {
   for (let k = 0; k < 30; k++) edges.push(Math.floor(random() * n), Math.floor(random() * n));
   const community = Array.from({ length: n }, (_, i) => `Community ${Math.floor(i / perGroup) + 1}`);
   const labels = Array.from({ length: n }, (_, i) => `Node ${i}`); // what the search box finds
-  return { nodeCount: n, edges: new Uint32Array(edges), nodeColors: { values: community, palette: PALETTE }, labels }; // the legend names the communities
+  const joined = Array.from({ length: n }, (_, i) => new Date(Date.UTC(2026, 0, 1 + Math.floor(i / 4)))); // four a day, for the timeline
+  return { nodeCount: n, edges: new Uint32Array(edges), nodeColors: { values: community, palette: PALETTE }, labels, nodeData: { joined } }; // the legend names the communities
 }

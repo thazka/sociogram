@@ -504,18 +504,19 @@ import { SociogramHistogram } from "sociogram/react/histogram"; // Vue: "sociogr
 
 Drag to pick a range, drag it to move it, drag an edge to stretch it, click a bar to take it alone, click the range to drop it. With the chart focused, arrows move the range, Shift+arrows stretch it and Escape drops it.
 
-**Several histograms combine:** the selection is the nodes that are in every range. Selecting in any other way (a node, a legend, empty space, `setSelection`) drops all ranges. The same mechanism is open to filters of your own: `view.setFilter(name, nodes)`, `view.getFilters()` and the `filterChange` event.
+**Several histograms combine:** the selection is the nodes that are in every range. Selecting in any other way (a node, a legend, empty space, `setSelection`) drops all ranges. The same mechanism is open to filters of your own: `view.setFilter(name, nodes, links?)`, `view.getFilters()` and the `filterChange` event.
 
 | Setting | Default | |
 | --- | --- | --- |
 | `accessor`, `values`, `metric` | | a node column, the numbers themselves, or `"degree"` |
-| `useLinksData` | `false` | `values` has one number per link; a range selects the nodes at their ends |
+| `useLinksData` | `false` | `values` has one number per link; a range selects the nodes at their ends and greys the other links |
 | `barCount`, `dataStep` | `30` | number of bars, or their width in values |
 | `customExtent`, `useQuantiles` | `false` | ends of the axis; with quantiles the end bars hold the outliers, and their ends read `≤` / `≥` |
 | `allowSelection`, `stickySelection` | `true` | ranges can be picked; they snap to bar edges |
 | `initialSelection` | | `[start, end]` applied once the data is there |
 | `preserveSelectionOnUnmount` | `false` | keep the filter when the histogram is removed |
 | `highlightSelectedData` | `true` | draw the selected part of every bar |
+| `useSymlogScale` | `false` | logarithmic bar heights, so small bars stay visible beside a large one |
 | `barPadding`, `barRadius`, `minBarHeight` | `0.1`, `1`, `2` | |
 | `formatter`, `label`, `noDataMessage`, `filterId` | | `noDataMessage: null` shows nothing |
 
@@ -523,7 +524,48 @@ Events: `brush` while dragging and `selection` when done (`{ selection, manual }
 
 - When there are fewer whole numbers than bars, each whole number gets its own bar.
 - A range is kept as values when nodes are added or removed, and dropped if the new numbers no longer reach it.
-- Only numbers are binned; dates and text are not.
+- Only numbers are binned; for dates there is the [timeline](#timeline), and text is not binned.
+
+## Timeline
+
+`<sociogram-timeline>` shows when nodes or links came about. A range of time picked on it selects what is in it, and the play button moves that range along, so the network can be watched changing.
+
+```ts
+import { defineSociogramTimeline } from "sociogram/timeline";
+defineSociogramTimeline();                   // once, in the browser
+
+timeline.view = view;
+timeline.accessor = "joinedAt";              // a column of setNodeData
+
+// or a time per link, such as when each interaction took place:
+timeline.useLinksData = true;
+timeline.values = interactionTimes;
+```
+
+```tsx
+import { SociogramTimeline } from "sociogram/react/timeline"; // Vue: "sociogram/vue/timeline"
+
+<SociogramTimeline view={view} accessor="joinedAt" label="Joined" onSelection={({ selection }) => setPeriod(selection)} />
+```
+
+It is used like the [histogram](#histogram), shares its settings, and combines with histograms: the selection is what is in every range. These settings differ or are new:
+
+| Setting | Default | |
+| --- | --- | --- |
+| `mode` | | `"time"` or `"number"` (years, steps); left out, `Date`s and text are times and numbers are numbers |
+| `barCount` | `250` | at most this many bars; for times the bars get a round length (an hour, a day, a week, ...) |
+| `dataStep` | | length of a bar, for times in milliseconds |
+| `customExtent`, `initialSelection` | | take times too: `["2026-01-01", "2026-03-31"]`, both days included |
+| `showAnimationControls` | `true` | the play/pause button |
+| `animationSpeed` | `50` | milliseconds per step; a step is one bar |
+| `animationMode` | `"window"` | `"window"`: the range moves; `"cumulative"`: its start stays and it grows |
+
+Methods (also on a `ref`): `getCurrentSelection()` and `setSelection([start, end] | undefined)`, in `Date`s for times, and `play()`, `pause()`, `stop()` (back to the range before `play`) and `isPlaying()`. Events: `brush`, `selection` and `barhover` as on the histogram, and `animationplay`, `animationpause`, `animationtick` (`{ selection, playing }`); `onAnimationPlay` and so on in React and Vue. Style it with `--sociogram-timeline-background` and the other variables of the histogram.
+
+- **Times** are `Date`s, milliseconds since 1970 (with `mode="time"`), or ISO 8601 text such as `2026-03-05` or `2026-03-05T14:30Z`, which is also what the Excel loader makes of dates. Text like `01/02/2026` is left out rather than guessed at: is it January or February?
+- Everything is in UTC: text without a zone is read as UTC, and labels are shown in UTC, in the language of the browser.
+- Without a range, `play()` starts with a tenth of the axis. Picking a range, or selecting anything elsewhere, stops the animation.
+- With `useLinksData`, links outside the range are greyed even between two selected nodes; this holds for the histogram as well. For filters of your own: `view.setFilter(name, nodes, links)`.
 
 ## Load CSV and Excel files
 
@@ -682,7 +724,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - A one-time stall of several seconds was seen at startup in the benchmark harness and is not yet explained.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: timeline filters, 3D, and loaders for JSON, Parquet and Arrow.
+- Not implemented yet: 3D, and loaders for JSON, Parquet and Arrow.
 
 ## Contributing
 

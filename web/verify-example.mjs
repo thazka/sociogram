@@ -18,6 +18,8 @@
 //   and #legend, the number of nodes its last selection holds.
 //   With "histogram": true, also a histogram of the links per node and #brushed,
 //   the number of nodes selected after the last range picked on it.
+//   With "timeline": true, also a timeline of nodes that joined four a day for
+//   100 days, and #played, the number of nodes selected when its animation ended.
 // and an `example.json` with { "build": [cmd...], "start": [cmd...] } where
 // "{port}" is replaced by a free port.
 import { spawn, spawnSync } from "node:child_process";
@@ -89,7 +91,7 @@ const packInfo = JSON.parse(packOut.slice(packOut.search(/\[\s*\{\s*"id"/)))[0];
 const tarball = join(packDir, packInfo.filename);
 const packedFiles = packInfo.files.map((f) => f.path);
 check("tarball contains the wasm engine", packedFiles.some((p) => p.endsWith("sociogram_web_bg.wasm")));
-check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram"].every((e) => packedFiles.includes(`dist/${e}.js`)));
+check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline"].every((e) => packedFiles.includes(`dist/${e}.js`)));
 check("tarball has no sources, tests or secrets", !packedFiles.some((p) => /^(src|test|scripts|node_modules)\//.test(p) || p.endsWith(".env")));
 check(
   "tarball includes both licenses and a README",
@@ -304,6 +306,23 @@ try {
     }
   };
   if (config.histogram) check("a range on the histogram selects nodes, and Escape drops it", await brush());
+  // The animation ends on the last tenth of the days.
+  const film = async () => {
+    try {
+      const started = await page.evaluate(() => {
+        const timeline = document.querySelector("sociogram-timeline");
+        timeline.shadowRoot.querySelector(".play").click();
+        return timeline.isPlaying();
+      });
+      // #played may still say 40 from before, so the end of this animation counts.
+      await page.waitForFunction(() => !document.querySelector("sociogram-timeline").isPlaying() && document.querySelector("#played").textContent === "40", { timeout: 20000 });
+      const at = await page.evaluate(() => document.querySelector("sociogram-timeline").getCurrentSelection()[1].toISOString());
+      return started && at === "2026-04-10T23:59:59.999Z";
+    } catch {
+      return false;
+    }
+  };
+  if (config.timeline) check("the timeline plays to its end and selects the nodes there", await film());
 
   // unmount and mount again, several times: the GPU must be released and re-acquired cleanly
   let remountOk = true;
@@ -320,6 +339,7 @@ try {
   if (config.search) check("the search box works with the view of the new mount", await pick(12));
   if (config.legend) check("the legend works with the view of the new mount", (await choose(80)) && (await choose(0)));
   if (config.histogram) check("the histogram works with the view of the new mount", await brush());
+  if (config.timeline) check("the timeline works with the view of the new mount", await film());
 
   // Consumers' build tools should not warn about the package (for example a source map that points to files that are not shipped).
   const logWarnings = serverLog.split("\n").filter((l) => /points to missing source files|Failed to resolve|Module not found/i.test(l));

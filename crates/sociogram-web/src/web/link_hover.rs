@@ -89,6 +89,24 @@ impl Sociogram {
             .map_err(js_error)
     }
 
+    /// Grey out every link the filters do not leave.
+    pub fn set_link_filter(&mut self, links: &[u32]) -> Result<(), JsError> {
+        let inner = self.inner_mut()?;
+        inner
+            .scene
+            .set_link_filter(&inner.ctx.device, &inner.ctx.queue, Some(links))
+            .map_err(js_error)
+    }
+
+    /// No filter is about links.
+    pub fn clear_link_filter(&mut self) -> Result<(), JsError> {
+        let inner = self.inner_mut()?;
+        inner
+            .scene
+            .set_link_filter(&inner.ctx.device, &inner.ctx.queue, None)
+            .map_err(js_error)
+    }
+
     /// What a click on a link selects: 0 = the link and its nodes, 1 = the
     /// link alone, 2 = nothing.
     pub fn set_link_click_selection(&mut self, mode: u8) -> Result<(), JsError> {

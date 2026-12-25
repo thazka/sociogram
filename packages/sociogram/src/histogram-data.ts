@@ -1,5 +1,5 @@
-// The bars of a histogram and the ranges picked on it. Pure functions: no view
-// and no DOM.
+// The bars of a histogram or timeline and the ranges picked on them. Pure
+// functions: no view and no DOM.
 
 export interface BinSettings {
   customExtent?: readonly [number, number] | undefined;
@@ -14,8 +14,13 @@ export interface Bins {
   hi: number;
   /** Width of a bar in values. */
   width: number;
-  /** One bar per whole number: ranges then include their end. */
+  /**
+   * The values and `width` are whole: ranges then include their end, and `hi`
+   * is the last value of the last bar.
+   */
   integer: boolean;
+  /** The values are times (milliseconds since 1970). */
+  time?: true;
   /** Values beyond the ends are counted in the end bars. */
   open: boolean;
   /** The first or last bar does hold values beyond its end of the axis. */
@@ -35,9 +40,9 @@ export interface Range {
   exclusive: boolean;
 }
 
-const MAX_BARS = 1000;
+export const MAX_BARS = 1000;
 
-function quantile(sorted: Float64Array, q: number): number {
+export function quantile(sorted: Float64Array, q: number): number {
   const at = q * (sorted.length - 1);
   const low = Math.floor(at);
   return (sorted[low] as number) + ((sorted[Math.ceil(at)] as number) - (sorted[low] as number)) * (at - low);
@@ -83,6 +88,13 @@ export function makeBins(input: ArrayLike<unknown>, settings: BinSettings = {}):
     width = step === undefined || count === MAX_BARS ? (hi - lo) / count : step;
   }
 
+  const ends = [sorted[0] as number, sorted[sorted.length - 1] as number] as const;
+  return fillBins(values, ends, { lo, hi, width, integer, open }, count);
+}
+
+/** Count the values (`NaN`: none) into bars; `ends` are the smallest and largest. */
+export function fillBins(values: Float64Array, ends: readonly [number, number], axis: Pick<Bins, "lo" | "hi" | "width" | "integer" | "open">, count: number): Bins {
+  const { lo, hi, width, open } = axis;
   const counts = new Array<number>(count).fill(0);
   const bar = new Int32Array(values.length).fill(-1);
   values.forEach((v, i) => {
@@ -91,16 +103,14 @@ export function makeBins(input: ArrayLike<unknown>, settings: BinSettings = {}):
     bar[i] = at;
     counts[at] = (counts[at] as number) + 1;
   });
-  const below = open && (sorted[0] as number) < lo;
-  const above = open && (sorted[sorted.length - 1] as number) > hi;
-  return { lo, hi, width, integer, open, below, above, counts, values, bar };
+  return { ...axis, below: open && ends[0] < lo, above: open && ends[1] > hi, counts, values, bar };
 }
 
 /** The range of the bars `a` to `b`, both included. */
 export function barRange(bins: Bins, a: number, b: number): Range {
   const [first, last] = a <= b ? [a, b] : [b, a];
   const start = bins.lo + first * bins.width;
-  if (bins.integer) return { start, end: bins.lo + last, exclusive: false };
+  if (bins.integer) return { start, end: bins.lo + (last + 1) * bins.width - 1, exclusive: false };
   const top = last >= bins.counts.length - 1;
   return { start, end: top ? bins.hi : bins.lo + (last + 1) * bins.width, exclusive: !top };
 }
@@ -114,7 +124,7 @@ export function spellRange(bins: Bins, range: Range, text: (value: number) => st
 }
 
 /** Length of the axis in values. */
-const span = (bins: Bins): number => (bins.integer ? bins.counts.length : bins.hi - bins.lo);
+export const span = (bins: Bins): number => (bins.integer ? bins.counts.length * bins.width : bins.hi - bins.lo);
 
 /** Where a range is on the axis, both 0 to 1. */
 export function rangeSpan(bins: Bins, range: Range): [number, number] {
@@ -122,6 +132,14 @@ export function rangeSpan(bins: Bins, range: Range): [number, number] {
   if (length === 0) return [0, 1];
   const clamp = (x: number): number => Math.min(1, Math.max(0, x));
   return [clamp((range.start - bins.lo) / length), clamp((range.end + (bins.integer ? 1 : 0) - bins.lo) / length)];
+}
+
+/** The first and last bar of a range. */
+export function barsOf(bins: Bins, range: Range): [number, number] {
+  const [a, b] = rangeSpan(bins, range);
+  const half = 0.5 / bins.counts.length;
+  const first = barAt(bins, a + half);
+  return [first, Math.max(first, barAt(bins, b - half))];
 }
 
 /** The value at `x` (0 to 1) of the axis. */

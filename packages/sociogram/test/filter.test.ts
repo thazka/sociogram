@@ -5,7 +5,13 @@ import type { Sociogram } from "../src/wasm/sociogram_web.js";
 function setup() {
   let selected: number[] | undefined;
   const events: string[] = [];
-  const engine = { node_count: () => 5 };
+  let links: number[] | undefined;
+  const engine = {
+    node_count: () => 5,
+    edge_count: () => 6,
+    set_link_filter: (l: Uint32Array) => void (links = [...l]),
+    clear_link_filter: () => void (links = undefined),
+  };
   class Probe extends FilterMethods {
     get destroyed(): boolean {
       return false;
@@ -34,7 +40,7 @@ function setup() {
     graph = () => this.filtersGraphChanged();
     columns = () => this.dataChanged();
   }
-  return { view: new Probe(), events, selected: () => selected };
+  return { view: new Probe(), events, selected: () => selected, links: () => links };
 }
 
 describe("filters", () => {
@@ -72,6 +78,25 @@ describe("filters", () => {
     expect(() => view.setFilter("", [0])).toThrow(RangeError);
     expect(() => view.setFilter("a", [9])).toThrow(RangeError);
     expect(view.getFilters()).toEqual([]);
+  });
+
+  it("greys the links outside every filter that is about links", () => {
+    const { view, selected, links } = setup();
+    view.setFilter("nodes", [0, 1, 2]);
+    expect(links()).toBeUndefined();
+    view.setFilter("a", [0, 1], [5, 3, 1]);
+    expect([selected(), links()]).toEqual([[0, 1], [5, 3, 1]]);
+    view.setFilter("b", [1, 2], [1, 2, 3]);
+    expect([selected(), links()]).toEqual([[1], [1, 3]]);
+    view.setFilter("a", undefined);
+    expect(links()).toEqual([1, 2, 3]);
+    expect(() => view.setFilter("b", [1], [6])).toThrow(/link/);
+    view.setSelection([4]);
+    expect(links()).toBeUndefined();
+    view.setFilter("a", [], []);
+    expect(links()).toEqual([]);
+    view.graph();
+    expect(links()).toBeUndefined();
   });
 
   it("tells once after a run of data changes", async () => {

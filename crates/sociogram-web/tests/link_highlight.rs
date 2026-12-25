@@ -111,6 +111,38 @@ fn a_link_stays_bright_only_if_selection_and_highlight_both_keep_it() {
 }
 
 #[test]
+fn a_link_filter_works_beside_the_highlight_and_follows_the_dimming() {
+    let Some(ctx) = context() else { return };
+    let mut s = scene(&ctx);
+    let filter = |s: &mut Scene, links: Option<&[u32]>| {
+        s.set_link_filter(&ctx.device, &ctx.queue, links).unwrap();
+    };
+    // All nodes selected, so only the filter can grey a link.
+    s.select_nodes(&ctx.device, &ctx.queue, &[0, 1, 2, 3], SelectOp::Replace)
+        .unwrap();
+    filter(&mut s, Some(&[1]));
+    let [first, second] = greens(&ctx, &mut s);
+    assert!(first < 80, "the link outside the filter is greyed: {first}");
+    assert_eq!(second, 255);
+
+    highlight(&ctx, &mut s, Some(&[0]));
+    let both = greens(&ctx, &mut s);
+    assert!(both[0] < 80 && both[1] < 80, "{both:?}");
+    filter(&mut s, None);
+    let [first, second] = greens(&ctx, &mut s);
+    assert_eq!(first, 255, "the highlight outlives the filter");
+    assert!(second < 80);
+    highlight(&ctx, &mut s, None);
+
+    filter(&mut s, Some(&[1]));
+    s.set_dim_unselected(&ctx.device, &ctx.queue, false);
+    assert_eq!(greens(&ctx, &mut s), [255, 255]);
+    assert!(s
+        .set_link_filter(&ctx.device, &ctx.queue, Some(&[2]))
+        .is_err());
+}
+
+#[test]
 fn a_hovered_link_is_not_greyed() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);

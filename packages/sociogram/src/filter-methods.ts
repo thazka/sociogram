@@ -1,13 +1,21 @@
 // Filters of the view: each names a set of nodes, and the selection is the
-// nodes that are in all of them. Histograms use one filter each.
+// nodes that are in all of them. A filter about links names those as well, and
+// the other links are greyed. Histograms and timelines use one filter each.
 
 import { toIndices } from "./indices.js";
 import { LegendMethods } from "./legend-methods.js";
 import type { SelectOp } from "./pointer.js";
 import type { SociogramEvents } from "./types.js";
 
+interface Filter {
+  nodes: Uint32Array;
+  links: Uint32Array | undefined;
+}
+
 export abstract class FilterMethods extends LegendMethods {
-  readonly #filters = new Map<string, Uint32Array>();
+  readonly #filters = new Map<string, Filter>();
+  /** The engine greys links for the filters. */
+  #linksFiltered = false;
   /** The next selection change is the filters' own. */
   #applying = false;
   #dataPending = false;
@@ -19,18 +27,25 @@ export abstract class FilterMethods extends LegendMethods {
    * Keep only these nodes (under the name `id`); `undefined` removes the
    * filter. The selection becomes the nodes that pass every filter. A selection
    * made in any other way, or a change of the graph, drops all filters.
+   *
+   * With `links`, links that are not listed are greyed even between two
+   * selected nodes; with several such filters a link has to be in all of them.
    */
-  setFilter(id: string, nodes: ArrayLike<number> | undefined): void {
+  setFilter(id: string, nodes: ArrayLike<number> | undefined, links?: ArrayLike<number>): void {
     if (typeof id !== "string" || id === "") throw new RangeError("a filter needs a name");
-    const count = this.cameraEngine().node_count();
+    const engine = this.cameraEngine();
+    const count = engine.node_count();
     if (nodes === undefined) {
       if (!this.#filters.delete(id)) return;
     } else {
-      this.#filters.set(id, toIndices(nodes, count));
+      this.#filters.set(id, { nodes: toIndices(nodes, count), links: links === undefined ? undefined : toIndices(links, engine.edge_count(), "link") });
     }
+    const filters = [...this.#filters.values()];
+    // Before the selection: its listeners find everything in place.
+    this.#filterLinks(filters.flatMap((f) => (f.links === undefined ? [] : [f.links])));
     this.#applying = true;
-    if (this.#filters.size === 0) this.clearSelection();
-    else this.setSelection(passing([...this.#filters.values()], count));
+    if (filters.length === 0) this.clearSelection();
+    else this.setSelection(passing(filters.map((f) => f.nodes), count));
     this.#tell("filter");
   }
 
@@ -77,7 +92,16 @@ export abstract class FilterMethods extends LegendMethods {
   #drop(reason: "selection" | "data"): void {
     if (this.#filters.size === 0) return;
     this.#filters.clear();
+    this.#filterLinks([]);
     this.#tell(reason);
+  }
+
+  #filterLinks(lists: Uint32Array[]): void {
+    if (lists.length === 0 && !this.#linksFiltered) return;
+    const engine = this.cameraEngine();
+    this.#linksFiltered = lists.length > 0;
+    if (lists.length === 0) engine.clear_link_filter();
+    else engine.set_link_filter(lists.length === 1 ? (lists[0] as Uint32Array) : passing(lists, engine.edge_count()));
   }
 
   #tell(reason: "filter" | "selection" | "data"): void {
@@ -85,14 +109,14 @@ export abstract class FilterMethods extends LegendMethods {
   }
 }
 
-/** The nodes that are in every list. */
+/** The items, of `count`, that are in every list. */
 function passing(lists: Uint32Array[], count: number): Uint32Array {
   const hits = new Uint32Array(count);
-  // A node counts once per list, even if the list names it twice.
+  // An item counts once per list, even if the list names it twice.
   lists.forEach((list, i) => {
-    for (const node of list) if (hits[node] === i) hits[node] = i + 1;
+    for (const item of list) if (hits[item] === i) hits[item] = i + 1;
   });
   const out: number[] = [];
-  for (let node = 0; node < count; node++) if (hits[node] === lists.length) out.push(node);
+  for (let item = 0; item < count; item++) if (hits[item] === lists.length) out.push(item);
   return Uint32Array.from(out);
 }

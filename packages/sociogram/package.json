@@ -84,6 +84,18 @@
     "./vue/histogram": {
       "types": "./dist/vue-histogram.d.ts",
       "default": "./dist/vue-histogram.js"
+    },
+    "./timeline": {
+      "types": "./dist/timeline-element.d.ts",
+      "default": "./dist/timeline-element.js"
+    },
+    "./react/timeline": {
+      "types": "./dist/react-timeline.d.ts",
+      "default": "./dist/react-timeline.js"
+    },
+    "./vue/timeline": {
+      "types": "./dist/vue-timeline.d.ts",
+      "default": "./dist/vue-timeline.js"
     }
   },
   "files": [

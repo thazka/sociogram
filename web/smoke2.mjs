@@ -7,6 +7,7 @@ import { loaderChecks } from "./smoke-loaders.mjs";
 import { searchBoxChecks } from "./smoke-search-box.mjs";
 import { legendChecks } from "./smoke-legend.mjs";
 import { histogramChecks } from "./smoke-histogram.mjs";
+import { timelineChecks } from "./smoke-timeline.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -1010,6 +1011,7 @@ try {
   await searchBoxChecks(page, check, sleep);
   await legendChecks(page, check, sleep);
   await histogramChecks(page, check, sleep);
+  await timelineChecks(page, check, sleep);
 
   // invalid data is rejected and does not break the view
   const bad = await page.evaluate(`(() => { try { window.__view.setData({ nodeCount: 2, edges: [0, 9] }); return "no error"; } catch (e) { return e.message; } })()`);

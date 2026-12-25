@@ -68,6 +68,9 @@ pub(super) struct InteractionState {
     link_click: LinkClickSelection,
     /// One flag per edge while links are highlighted.
     highlight: Option<Vec<bool>>,
+    /// One flag per edge while a filter is about links. Apart from the
+    /// highlight, which belongs to the host.
+    link_filter: Option<Vec<bool>>,
 }
 
 impl Default for InteractionState {
@@ -82,6 +85,7 @@ impl Default for InteractionState {
             dim: true,
             link_click: LinkClickSelection::default(),
             highlight: None,
+            link_filter: None,
         }
     }
 }
@@ -197,7 +201,8 @@ impl Scene {
         }
     }
 
-    /// The graph changed: pins, selection and highlight follow their items.
+    /// The graph changed: pins, selection and highlight follow their items. The
+    /// link filter goes: whoever set it works it out again.
     pub(super) fn remap_interaction(
         &mut self,
         plan: &ChangePlan,
@@ -212,6 +217,7 @@ impl Scene {
         if let Some(h) = &mut state.highlight {
             *h = carry(h, &plan.edge_map, edges, |_| false);
         }
+        state.link_filter = None;
         state.pinned = state
             .pinned
             .iter()
@@ -232,7 +238,7 @@ impl Scene {
     }
 
     /// Upload what is dimmed: nodes outside the selection, and links outside
-    /// the selection or outside the highlight.
+    /// the selection, the highlight or the link filter.
     pub(super) fn push_dimming(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         let state = &self.interaction;
         let sel = &state.selection;
@@ -241,11 +247,14 @@ impl Scene {
             .then(|| sel.node_flags().iter().map(|&f| f as u32).collect());
         let by_selection = sel.is_active() && state.dim;
         let highlight = state.highlight.as_deref();
-        let links = (by_selection || highlight.is_some()).then(|| {
+        // Like the selection, a filter only greys while greying is on.
+        let filter = state.link_filter.as_deref().filter(|_| state.dim);
+        let links = (by_selection || highlight.is_some() || filter.is_some()).then(|| {
             let mut links = vec![0u32; self.link_count];
             for (edge, &instance) in state.edge_instance.iter().enumerate() {
                 let bright = (!by_selection || sel.link_flags()[edge])
-                    && !highlight.is_some_and(|h| !h[edge]);
+                    && highlight.is_none_or(|h| h[edge])
+                    && filter.is_none_or(|f| f[edge]);
                 if instance != u32::MAX && bright {
                     links[instance as usize] = 1;
                 }
@@ -264,25 +273,40 @@ impl Scene {
         queue: &wgpu::Queue,
         links: Option<&[u32]>,
     ) -> Result<(), SceneError> {
-        let count = self.edge_count();
-        let highlight = match links {
-            None => None,
-            Some(links) => {
-                if links.len() > MAX_INDEX_LIST {
-                    return Err(too_many(links.len()));
-                }
-                let mut flags = vec![false; count];
-                for &link in links {
-                    *flags.get_mut(link as usize).ok_or_else(|| {
-                        invalid(format!("link {link} is out of range ({count} links)"))
-                    })? = true;
-                }
-                Some(flags)
-            }
-        };
-        self.interaction.highlight = highlight;
+        self.interaction.highlight = links.map(|l| self.link_flags(l)).transpose()?;
         self.push_dimming(device, queue);
         Ok(())
+    }
+
+    /// Grey out every link the filters do not leave; `None` when no filter is
+    /// about links. The highlight stays as it is.
+    pub fn set_link_filter(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        links: Option<&[u32]>,
+    ) -> Result<(), SceneError> {
+        if links.is_none() && self.interaction.link_filter.is_none() {
+            return Ok(());
+        }
+        self.interaction.link_filter = links.map(|l| self.link_flags(l)).transpose()?;
+        self.push_dimming(device, queue);
+        Ok(())
+    }
+
+    fn link_flags(&self, links: &[u32]) -> Result<Vec<bool>, SceneError> {
+        if links.len() > MAX_INDEX_LIST {
+            return Err(too_many(links.len()));
+        }
+        let count = self.edge_count();
+        let mut flags = vec![false; count];
+        for &link in links {
+            *flags
+                .get_mut(link as usize)
+                .ok_or_else(|| invalid(format!("link {link} is out of range ({count} links)")))? =
+                true;
+        }
+        Ok(flags)
     }
 
     pub fn set_link_click_selection(&mut self, mode: LinkClickSelection) {

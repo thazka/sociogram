@@ -83,6 +83,16 @@ describe("server rendering", () => {
     expect(await renderVue(app)).toBe('<div class="bars"></div>');
   });
 
+  it("imports the timeline on the server, and renders its wrappers to empty divs", async () => {
+    const { defineSociogramTimeline } = await import("../src/timeline-element.js");
+    expect(() => defineSociogramTimeline()).toThrow(/browser/);
+    const react = await import("../src/react-timeline.js");
+    expect(renderToString(createElement(react.SociogramTimeline, { className: "time" }))).toBe('<div class="time"></div>');
+    const vue = await import("../src/vue-timeline.js");
+    const app = createSSRApp({ render: () => h(vue.SociogramTimeline, { class: "time" }) });
+    expect(await renderVue(app)).toBe('<div class="time"></div>');
+  });
+
   it("imports the loaders on the server", async () => {
     expect(typeof (await import("../src/loaders/index.js")).loadGraph).toBe("function");
     expect(typeof (await import("../src/loaders/excel.js")).loadExcelGraph).toBe("function");

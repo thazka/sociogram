@@ -39,6 +39,8 @@ export interface MountCallbacks {
   onReady?: (view: SociogramView) => void;
   onError?: (error: Error, phase: MountErrorPhase) => void;
   onNodeHover?: (index: number | null) => void;
+  /** The keyboard came to another node (`null`: it left). */
+  onNodeFocus?: (index: number | null) => void;
   onNodeClick?: (index: number) => void;
   onNodeDragStart?: (e: NodeDragEvent) => void;
   onNodeDrag?: (e: NodeDragEvent) => void;
@@ -249,6 +251,7 @@ export function mountSociogram(
       view = created;
       unsubscribe.push(
         created.on("nodeHover", (i) => callbacks().onNodeHover?.(i)),
+        created.on("nodeFocus", (i) => callbacks().onNodeFocus?.(i)),
         created.on("nodeClick", (i) => callbacks().onNodeClick?.(i)),
         created.on("nodeDragStart", (e) => callbacks().onNodeDragStart?.(e)),
         created.on("nodeDrag", (e) => callbacks().onNodeDrag?.(e)),

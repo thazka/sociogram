@@ -13,6 +13,7 @@ export type { LayoutSettings, SimulationState } from "./simulation.js";
 export type { CameraChange, CameraMoveOptions, FitViewOptions, ZoomToNodeOptions } from "./camera.js";
 export type { ScreenshotOptions } from "./screenshot.js";
 export type { LabelAnnotation, LabelOptions } from "./labels.js";
+export type { KeyboardOptions, NodeDescription } from "./keyboard.js";
 export type { Color } from "./color.js";
 export type { LinkEvent } from "./types.js";
 export type { LinkHoverOptions, LinkLookOptions, LinkOptions, ResolvedLinkOptions } from "./link-options.js";

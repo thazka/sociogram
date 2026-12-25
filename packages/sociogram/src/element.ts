@@ -9,7 +9,7 @@
 //   el.addEventListener("nodeclick", (e) => console.log(e.detail));
 //
 // Events (all `CustomEvent`): `ready` (detail: the view), `nodehover` (detail:
-// index or null), `nodeclick` (detail: index), `error` (detail: `{ error, phase }`).
+// index or null), `nodefocus` (the same, for the keyboard), `nodeclick` (detail: index), `error` (detail: `{ error, phase }`).
 // Also `nodedragstart`, `nodedrag`, `nodedragend` (detail: `{ index, x, y }`, world
 // coordinates) and `selectionchange` (detail: `{ nodes, linkCount }`).
 // And `simulationstart`, `simulationpause`, `simulationresume`, `simulationend`
@@ -45,6 +45,8 @@ export interface SociogramElementEventMap {
   ready: CustomEvent<SociogramView>;
   /** The node under the pointer changed (`null` = none). */
   nodehover: CustomEvent<number | null>;
+  /** The keyboard came to another node (`null`: it left). */
+  nodefocus: CustomEvent<number | null>;
   /** A node was clicked (not dragged). */
   nodeclick: CustomEvent<number>;
   /** A node drag started, moved or ended (world coordinates). */
@@ -276,6 +278,7 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
         callbacks: () => ({
           onReady: (view) => this.#emit("ready", view),
           onNodeHover: (index) => this.#emit("nodehover", index),
+          onNodeFocus: (index) => this.#emit("nodefocus", index),
           onNodeClick: (index) => this.#emit("nodeclick", index),
           onNodeDragStart: (e) => this.#emit("nodedragstart", e),
           onNodeDrag: (e) => this.#emit("nodedrag", e),

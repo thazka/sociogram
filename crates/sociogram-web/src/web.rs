@@ -14,6 +14,7 @@ use web_sys::HtmlCanvasElement;
 mod camera;
 mod capture;
 mod clusters;
+mod keyboard;
 mod labels;
 mod legend;
 mod link_hover;

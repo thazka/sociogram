@@ -10,6 +10,7 @@ import { legendChecks } from "./smoke-legend.mjs";
 import { histogramChecks } from "./smoke-histogram.mjs";
 import { timelineChecks } from "./smoke-timeline.mjs";
 import { touchChecks } from "./smoke-touch.mjs";
+import { keyboardChecks } from "./smoke-keyboard.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -1009,6 +1010,7 @@ try {
   await collisionChecks(page, check, sleep);
   await frameChecks(page, check, sleep);
   await touchChecks(page, check, sleep);
+  await keyboardChecks(page, check, sleep);
   await searchChecks(page, check, sleep);
   await hoverChecks(page, check, sleep);
   await loaderChecks(page, check);

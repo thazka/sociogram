@@ -60,6 +60,7 @@ export const Sociogram = defineComponent({
     ready: (_view: SociogramView) => true,
     error: (_error: Error, _phase: MountErrorPhase) => true,
     nodeHover: (_index: number | null) => true,
+    nodeFocus: (_index: number | null) => true,
     nodeClick: (_index: number) => true,
     nodeDragStart: (_e: NodeDragEvent) => true,
     nodeDrag: (_e: NodeDragEvent) => true,
@@ -96,6 +97,7 @@ export const Sociogram = defineComponent({
       if (given?.layout !== undefined) options.layout = given.layout;
       if (given?.labels !== undefined) options.labels = given.labels;
       if (given?.links !== undefined) options.links = given.links;
+      if (given?.keyboard !== undefined) options.keyboard = given.keyboard;
       mounted = mountSociogram(element, {
         options,
         initial: {
@@ -111,6 +113,7 @@ export const Sociogram = defineComponent({
         callbacks: () => ({
           onReady: (view) => emit("ready", view),
           onNodeHover: (i) => emit("nodeHover", i),
+          onNodeFocus: (i) => emit("nodeFocus", i),
           onNodeClick: (i) => emit("nodeClick", i),
           onNodeDragStart: (e) => emit("nodeDragStart", e),
           onNodeDrag: (e) => emit("nodeDrag", e),

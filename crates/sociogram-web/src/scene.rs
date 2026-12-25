@@ -11,6 +11,7 @@ mod capture;
 mod clusters;
 mod collision;
 mod interaction;
+mod keyboard;
 mod labels;
 mod legend;
 mod link_hover;

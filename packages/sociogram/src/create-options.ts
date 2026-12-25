@@ -2,6 +2,7 @@
 // `SociogramView`. Bad options throw `RangeError` and free the engine again.
 
 import { WebGpuUnsupportedError } from "./errors.js";
+import { resolveKeyboard } from "./keyboard.js";
 import { linkClickCode } from "./link-click.js";
 import { DEFAULT_LABEL_OPTIONS, resolveLabelOptions } from "./labels.js";
 import { DEFAULT_LINK_HOVER, linkOptionsFromArray, linkOptionsToArray, mergeLinkHover, mergeLinkOptions, splitLinkOptions } from "./link-options.js";
@@ -27,7 +28,9 @@ function applyCreateOptions(engine: Sociogram, options: SociogramOptions): void 
     mergeLinkHover(DEFAULT_LINK_HOVER, hover);
     engine.set_link_look(linkOptionsToArray(mergeLinkOptions(linkOptionsFromArray(engine.link_look()), look)));
   }
-  resolveLabelOptions(DEFAULT_LABEL_OPTIONS, options.labels); // fail now, not after the view exists
+  // Fail now, not after the view exists.
+  resolveLabelOptions(DEFAULT_LABEL_OPTIONS, options.labels);
+  resolveKeyboard(options.keyboard);
 }
 
 /** The WebAssembly module must be loaded. Rejects with `WebGpuUnsupportedError` when there is no usable GPU. */

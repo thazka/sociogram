@@ -37,6 +37,8 @@ export interface SociogramProps {
   /** Creation failed, data was rejected, or rendering stopped. `phase` tells which. */
   onError?: (error: Error, phase: MountErrorPhase) => void;
   onNodeHover?: (index: number | null) => void;
+  /** The keyboard came to another node (`null`: it left). */
+  onNodeFocus?: (index: number | null) => void;
   onNodeClick?: (index: number) => void;
   /** Drag nodes with the pointer. Default `true`. */
   dragNodes?: boolean;
@@ -108,6 +110,7 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
     if (given?.layout !== undefined) options.layout = given.layout;
     if (given?.labels !== undefined) options.labels = given.labels;
     if (given?.links !== undefined) options.links = given.links;
+    if (given?.keyboard !== undefined) options.keyboard = given.keyboard;
     const mounted = mountSociogram(host, {
       options,
       initial: {
@@ -123,6 +126,7 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
       callbacks: () => ({
         onReady: (view) => latest.current.onReady?.(view),
         onNodeHover: (i) => latest.current.onNodeHover?.(i),
+        onNodeFocus: (i) => latest.current.onNodeFocus?.(i),
         onNodeClick: (i) => latest.current.onNodeClick?.(i),
         onNodeDragStart: (e) => latest.current.onNodeDragStart?.(e),
         onNodeDrag: (e) => latest.current.onNodeDrag?.(e),

@@ -97,7 +97,7 @@ view.on("nodeDragEnd", ({ index, x, y }) => console.log(index, x, y)); // world 
 - A selection with nothing in it still dims everything. `clearSelection()` removes the dimming.
 - Index lists are validated: an unknown, fractional or negative index throws a `RangeError` and changes nothing. New data (`setData`) clears pins and selection.
 - In the wrappers: `dragNodes`, `pinnedNodes` and `selectionTool` are props (keep the `pinnedNodes` array reference stable; a new array re-applies the pins), and `selectionChange`, `nodeDragStart`, `nodeDrag`, `nodeDragEnd` are events (`onSelectionChange` and so on in React, lower case on the Web Component). `dragHeat`, `clickSelection` and `dimUnselected` go in `options` and are read when the view is created.
-- Limits: picking and selection use a position snapshot that can lag the GPU by a few frames while the layout is running, so a node can jump slightly when a drag starts; "single" variants of area selection are not exposed; keyboard selection is not implemented.
+- Limits: picking and selection use a position snapshot that can lag the GPU by a few frames while the layout is running, so a node can jump slightly when a drag starts; "single" variants of area selection are not exposed.
 
 ## Touch screens and touchpads
 
@@ -106,6 +106,32 @@ view.on("nodeDragEnd", ({ index, x, y }) => console.log(index, x, y)); // world 
 - A pinch on a touchpad zooms the graph, not the page.
 - **The page does not scroll from the canvas.** The view sets `touch-action: none` on its canvas and puts the old value back in `destroy()`. If your CSS gives the canvas another `touch-action`, the view leaves it alone: with `pan-y`, a finger that moves up or down scrolls the page past the graph.
 - Tested with simulated fingers in desktop Chrome, not on a real phone or tablet.
+
+## Keyboard and screen readers
+
+Tab reaches the graph and leaves it again. The current node has a ring:
+
+| Key | What it does |
+|---|---|
+| Arrows | go to the next node in that direction on the screen |
+| N, Shift+N | go round the nodes linked to the one last clicked or reached with an arrow |
+| Enter, Space | click the node, as the mouse does; with Shift it is added to the selection, Alt+Enter removes it |
+| Escape | clear the selection (without one the key is left to the page) |
+| Shift + arrows | move the view |
+| `+`, `-`, `0` | zoom in, zoom out, show everything |
+
+```ts
+view.on("nodeFocus", (index) => console.log(index)); // null when the keyboard leaves the graph
+SociogramView.create(canvas, {
+  keyboard: { label: "Graf", describe: ({ index, label, neighbors, selected }) => `${label ?? index}, ${neighbors} sambungan` },
+}); // or `keyboard: false` for none of this
+```
+
+- It begins at a selected node, or the one closest to the middle, and goes on from a node clicked with the mouse. A node outside the view, or close to its edge, is brought to the middle, without an animation when the system asks for less motion.
+- The canvas gets `tabindex`, `role="application"` and an `aria-label`, unless the page has set its own, and a screen reader is told the text of the node (`labels`), how many nodes it is linked to and whether it is selected. `keyboard.label` and `keyboard.describe` change the words.
+- The CSS variable `--sociogram-focus-color` sets the colour of the ring (default white, with a dark edge). It is not part of a screenshot.
+- In the wrappers: `keyboard` goes in `options` and is read when the view is created; the event is `onNodeFocus` in React, `@node-focus` in Vue and `nodefocus` on the Web Component.
+- Nodes in exactly the same place cannot be told apart by the arrows; use N or the search box. The texts were checked, but not with a real screen reader.
 
 ## Controlling the simulation
 
@@ -293,7 +319,7 @@ view.setLinkOptions({ hover: false });               // do not look for the link
 - **Clicks.** `linkClick` fires for a click (not a drag) that is not on a node. Clicking a link still selects it with its two nodes, as before. A tap on a touch screen is a click: touch has no hover, so use `linkClick` there. `linkContextMenu` suppresses the browser menu only when it is on a link and someone listens.
 - **Focus.** `setFocusedLink(index)` throws a `RangeError` for an index that is not a link of the current data; new data clears the focus and any hover. Both are drawn on top of the other links, wider, and are not dimmed by a selection.
 - **Cost.** The search looks at every link. To keep that cheap, the engine uses grids over the links when it has seen a search take longer than 12 ms on this machine and the layout is not moving the nodes. A grid is built once for a set of positions (about 0.1 s for 300,000 links, 0.2 s for 1,000,000; several times that on a slow CPU, once) and then finds the link in a fraction of a millisecond. If grids turn out not to be at least 30% faster, as with links that run across the whole picture, they are given up for that data. Measured in headless Chrome on an integrated GPU machine, per search, with the CPU slowed 4 times (a rough stand-in for a weak laptop) in brackets: 300,000 short links 3.3 ms (27 ms) scanning, 0.1 ms (0.4 ms) with grids; 1,000,000 short links 14 ms (83 ms) scanning, 0.2 ms (1.4 ms) with grids; 300,000 links up to a whole row long 6.5 ms (41 ms), 2.4 ms (12 ms) with grids; 300,000 links between random positions 9 ms (128 ms), where grids do not help and are given up. Curved links cost more (short ones: 6.8 ms and 46 ms scanning). Building a grid once holds the page for the times above, longer for curves: 1.2 s for 300,000 curved links on the slowed CPU. `hover: false` switches the search off.
-- Hover is mouse only. There is no keyboard way to hover; `setFocusedLink` and the `linkClick` data cover that from your own controls.
+- Links can only be hovered with a mouse; the keyboard goes from node to node, not to links; `setFocusedLink` and the `linkClick` data cover that from your own controls.
 
 ### Highlighting links, and what a click selects
 

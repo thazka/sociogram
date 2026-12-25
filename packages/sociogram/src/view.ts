@@ -7,7 +7,7 @@ import { OP_CODE } from "./pointer-engine.js";
 import { wirePointer } from "./pointer-wiring.js";
 import { canvasPoint, observeCanvasSize } from "./resize.js";
 import { EventHub } from "./event-hub.js";
-import { DataMethods } from "./data-methods.js";
+import { KeyboardMethods } from "./keyboard-methods.js";
 import { checkLabels, checkWeights } from "./labels.js";
 import { waitForIdle } from "./idle.js";
 import { wheelHandler } from "./wheel.js";
@@ -59,7 +59,7 @@ function loadWasm(url: string | URL | undefined): Promise<unknown> {
 
 export { WasmLoadError, WebGpuUnsupportedError };
 
-export class SociogramView extends DataMethods {
+export class SociogramView extends KeyboardMethods {
   readonly #canvas: HTMLCanvasElement;
   readonly #maxPixelRatio: number;
   readonly #events = new EventHub<SociogramEvents>();
@@ -101,6 +101,7 @@ export class SociogramView extends DataMethods {
     const engine = await createEngine(canvas, options);
     const view = new SociogramView(canvas, engine, options.maxPixelRatio ?? Infinity, options);
     view.#attach();
+    view.attachKeyboard(options.keyboard, view.#cleanup, () => view.#clickSelection);
     if (options.labels !== undefined) view.setLabels(options.labels);
     if (options.links !== undefined) view.setLinkOptions(options.links); // checked in `createEngine`
     return view;
@@ -140,6 +141,7 @@ export class SociogramView extends DataMethods {
     this.#setHover(-1); // the hovered index belonged to the old graph
     this.#hoverDirty = true; // a resting pointer may be on a new node, which wins over a link
     this.linkDataReplaced();
+    this.keyboardGraphChanged();
     this.#syncSimulation();
   }
 
@@ -431,7 +433,7 @@ export class SociogramView extends DataMethods {
         },
         drag: (index, x, y) => this.#events.emit("nodeDrag", { index, x, y }),
         dragEnd: (index, x, y) => this.#events.emit("nodeDragEnd", { index, x, y }),
-        click: (index) => this.#events.emit("nodeClick", index),
+        click: (index) => this.nodeClicked(index),
         linkClick: (index, x, y) => this.linkClicked(index, x, y),
         selectionChanged: () => this.#emitSelection(),
       },
@@ -469,6 +471,7 @@ export class SociogramView extends DataMethods {
       snapshotEvery: () => this.snapshotEvery,
       afterSnapshot: (engine, updated) => {
         this.updateLabels(engine, updated);
+        this.updateKeyboard(engine);
         if (this.#hoverDirty && this.#pointer !== undefined && !machine.busy) {
           this.#hoverDirty = false;
           this.#setHover(engine.pick(this.#pointer.x, this.#pointer.y));

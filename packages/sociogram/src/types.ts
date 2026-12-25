@@ -4,6 +4,7 @@
 
 import type { CameraChange } from "./camera.js";
 import type { ClusterSpec, ClusterValue } from "./cluster-spec.js";
+import type { KeyboardOptions } from "./keyboard.js";
 import type { LabelOptions } from "./labels.js";
 import type { LinkOptions } from "./link-options.js";
 import type { NodeData } from "./search.js";
@@ -98,6 +99,11 @@ export interface SociogramOptions {
    * the link alone (`"single"`) or nothing (`false`). No effect with `clickSelection: "none"`.
    */
   selectLinkOnClick?: SelectLinkOnClick;
+  /**
+   * Reach the graph with Tab and use it with the keyboard. Default `true`; an
+   * object changes what screen readers say.
+   */
+  keyboard?: boolean | KeyboardOptions;
   /** Dim everything outside the selection. Default `true`. */
   dimUnselected?: boolean;
   /** Run the force simulation. Omit for automatic: on when there are links or the data has no positions. */
@@ -137,7 +143,9 @@ export interface LinkEvent {
 export interface SociogramEvents {
   /** Fired when the node under the pointer changes (`null` = none). */
   nodeHover: (index: number | null) => void;
-  /** Fired for a click (not a drag) on a node. */
+  /** The keyboard came to another node (`null`: it left the graph, or the mouse took over). */
+  nodeFocus: (index: number | null) => void;
+  /** Fired for a click (not a drag) on a node, or Enter with the keyboard. */
   nodeClick: (index: number) => void;
   nodeDragStart: (e: NodeDragEvent) => void;
   nodeDrag: (e: NodeDragEvent) => void;

@@ -34,7 +34,8 @@ For every example, in headless Chrome with WebGPU:
 - server-rendered HTML (Next, Nuxt) already contains the page but no canvas;
 - the view becomes ready, there is exactly one canvas, and the graph is drawn;
 - hovering a node reports its index and clicking it is reported;
+- an Excel file is opened, read in a web worker (not in the page) and drawn;
 - unmounting and mounting three times leaves one working canvas (no GPU leak, no StrictMode leftovers);
 - no console errors, no failed requests, no package warnings in the server log.
 
-Each example follows one contract so a single script can test them all: a `#toggle` button, a `#status` element with `data-status="ready"` when the view is ready, `#clicks` and `#hover` readouts, a `.graph` container, and an `example.json` with the build and start commands.
+Each example follows one contract so a single script can test them all: a `#toggle` button, a `#status` element with `data-status="ready"` when the view is ready, `#clicks` and `#hover` readouts, a `.graph` container, a `#workbook` file input with a `#loaded` readout, and an `example.json` with the build and start commands.

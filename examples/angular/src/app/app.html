@@ -5,10 +5,14 @@
     <span id="status" [attr.data-status]="shown() ? status() : 'unmounted'">{{ shown() ? status() : 'unmounted' }}</span>
     clicks: <span id="clicks">{{ clicks() }}</span> hover: <span id="hover">{{ hover() ?? 'none' }}</span>
   </p>
+  <p>
+    <label>Open links from Excel: <input id="workbook" type="file" accept=".xlsx" (change)="open($event)" /></label>
+    loaded: <span id="loaded">{{ loaded() }}</span>
+  </p>
   @if (shown()) {
     <div class="graph">
       <sociogram-view
-        [data]="graph"
+        [data]="graph()"
         (ready)="status.set('ready')"
         (nodeclick)="clicks.update(count => count + 1)"
         (nodehover)="onHover($event)"

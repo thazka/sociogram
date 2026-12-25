@@ -1,6 +1,7 @@
 import { Component, CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { defineSociogramElement } from 'sociogram/element';
 import type { SociogramErrorDetail } from 'sociogram/element';
+import { loadExcelGraph } from 'sociogram/loaders/excel';
 import { communityGraph } from './graph';
 
 // Register <sociogram-view> once, in the browser. (With server-side rendering,
@@ -15,7 +16,8 @@ defineSociogramElement();
   templateUrl: './app.html',
 })
 export class App {
-  protected readonly graph = communityGraph();
+  protected readonly graph = signal(communityGraph());
+  protected readonly loaded = signal('none');
   protected readonly shown = signal(true);
   protected readonly status = signal('loading');
   protected readonly clicks = signal(0);
@@ -24,6 +26,23 @@ export class App {
   protected toggle(): void {
     this.status.set('loading'); // a new mount starts from scratch
     this.shown.update((shown) => !shown);
+  }
+
+  // A sheet with the columns "source" and "target" replaces the graph.
+  protected async open(event: Event): Promise<void> {
+    const file = (event.target as HTMLInputElement).files?.[0];
+    if (!file) return;
+    try {
+      const { data } = await loadExcelGraph({
+        links: file,
+        // Angular bundles only workers that the app itself starts.
+        worker: () => new Worker(new URL('./excel.worker', import.meta.url), { type: 'module' }),
+      });
+      this.graph.set(data);
+      this.loaded.set(`${data.nodeCount} nodes`);
+    } catch (error) {
+      this.loaded.set(String(error));
+    }
   }
 
   protected onHover(event: Event): void {

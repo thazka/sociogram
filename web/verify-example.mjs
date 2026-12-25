@@ -12,6 +12,7 @@
 //   #status  element with data-status="ready" once the view is ready
 //   #clicks  number of node clicks, #hover  hovered node index or "none"
 //   .graph   the box that contains the graph
+//   #workbook  file input for an .xlsx of links, #loaded  "<n> nodes" once it is drawn
 //   With "search": true in example.json, also a search box over labels "Node <i>"
 //   and #picked, the index of the node picked in it.
 //   With "legend": true, also a type legend of five categories of 80 nodes each
@@ -30,6 +31,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { PNG } from "pngjs";
+import writeXlsxFile from "write-excel-file/node";
 import { chromePath } from "./chrome.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -102,7 +104,7 @@ const packInfo = JSON.parse(packOut.slice(packOut.search(/\[\s*\{\s*"id"/)))[0];
 const tarball = join(packDir, packInfo.filename);
 const packedFiles = packInfo.files.map((f) => f.path);
 check("tarball contains the wasm engine", packedFiles.some((p) => p.endsWith("sociogram_web_bg.wasm")));
-check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline", "loaders/index", "loaders/excel", "loaders/json", "loaders/parquet", "loaders/arrow"].every((e) => packedFiles.includes(`dist/${e}.js`)));
+check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline", "loaders/index", "loaders/excel", "loaders/excel-worker", "loaders/json", "loaders/parquet", "loaders/arrow"].every((e) => packedFiles.includes(`dist/${e}.js`)));
 check("tarball has no sources, tests or secrets", !packedFiles.some((p) => /^(src|test|scripts|node_modules)\//.test(p) || p.endsWith(".env")));
 check(
   "tarball includes both licenses and a README",
@@ -178,6 +180,8 @@ try {
   const page = await browser.newPage();
   await page.setViewport({ width: 1000, height: 800, deviceScaleFactor: 1 });
   const problems = [];
+  const workers = [];
+  page.on("workercreated", (w) => workers.push(w.url()));
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   page.on("console", (m) => {
     if (["error", "warning"].includes(m.type()) && !/favicon|DevTools|Download the (React|Vue)/i.test(m.text())) {
@@ -350,6 +354,14 @@ try {
   if (config.legend) check("the legend works with the view of the new mount", (await choose(80)) && (await choose(0)));
   if (config.histogram) check("the histogram works with the view of the new mount", await brush());
   if (config.timeline) check("the timeline works with the view of the new mount", await film());
+
+  // Last, because it replaces the graph.
+  const book = join(workDir, "links.xlsx");
+  writeFileSync(book, await writeXlsxFile([["source", "target"], ["a", "b"], ["b", "c"], ["c", "d"]].map((row) => row.map((value) => ({ value, type: String })))).toBuffer());
+  await (await page.$("#workbook")).uploadFile(book);
+  const drawn = await page.waitForFunction(() => document.querySelector("#loaded").textContent !== "none", { timeout: 30000 }).then(() => page.$eval("#loaded", (e) => e.textContent), String);
+  check("an Excel file is opened, and read in a worker", drawn === "4 nodes" && workers.some((url) => !url.startsWith("blob:")), `${drawn}; workers: ${workers.join(", ")}`);
+  await sleep(1000);
 
   // Consumers' build tools should not warn about the package (for example a source map that points to files that are not shipped).
   const logWarnings = serverLog.split("\n").filter((l) => /points to missing source files|Failed to resolve|Module not found/i.test(l));

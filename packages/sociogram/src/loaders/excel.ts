@@ -1,9 +1,9 @@
 // `sociogram/loaders/excel`: a graph from .xlsx files. Needs `read-excel-file`.
 
-import readXlsxFile from "read-excel-file/browser";
-import { MAX_DIGITS, type Cell, type Table } from "./columns.js";
-import { buildGraph, checkBuildOptions } from "./graph.js";
-import { DEFAULT_MAX_ROWS, knownKeys, limit, pacer, type Pause } from "./options.js";
+import type { ExcelJob, SheetRef } from "./excel-read.js";
+import { readInWorker, WorkerUnavailable } from "./excel-remote.js";
+import { checkBuildOptions } from "./graph.js";
+import { DEFAULT_MAX_ROWS, knownKeys, limit, pacer } from "./options.js";
 import { bytesOf, isAddress, type FetchOptions, type FileSource } from "./source.js";
 import type { LoadedGraph, LoadOptions } from "./types.js";
 import { unzippedBytes } from "./zip-size.js";
@@ -11,7 +11,7 @@ import { unzippedBytes } from "./zip-size.js";
 export type { LoadColumns, LoadedColumn, LoadedGraph, LoadIssue, LoadOptions, LoadProblem, LoadReport } from "./types.js";
 export type { FetchOptions, FileSource } from "./source.js";
 
-const KEYS = ["links", "nodes", "columns", "decimal", "maxBytes", "maxUnzippedBytes", "maxRows", "request", "signal"];
+const KEYS = ["links", "nodes", "columns", "decimal", "maxBytes", "maxUnzippedBytes", "maxRows", "request", "signal", "worker"];
 const DEFAULT_MAX_BYTES = 20 * 1024 * 1024;
 const DEFAULT_MAX_UNZIPPED = 200 * 1024 * 1024;
 
@@ -25,84 +25,79 @@ export interface LoadExcelInput extends LoadOptions {
   maxUnzippedBytes?: number;
   /** For addresses: `headers`, `credentials` and so on, as `fetch` takes them. */
   request?: FetchOptions;
-}
-
-/** A number as the file writes it, so long ones can be kept to the last digit. */
-interface Raw {
-  raw: string;
-}
-
-function cellOf(value: unknown): Cell {
-  if (value === null || value === undefined) return "";
-  if (value instanceof Date) return Number.isNaN(value.getTime()) ? "" : value.toISOString().replace("T00:00:00.000Z", "");
-  if (typeof value === "object") {
-    const { raw } = value as Raw;
-    const n = Number(raw);
-    // A long whole number (a NIK, an account number) is an ID: it stays as written, as from CSV.
-    return !Number.isFinite(n) || (Number.isInteger(n) && Math.abs(n) >= 10 ** MAX_DIGITS) ? raw : n;
-  }
-  return String(value);
+  /**
+   * The workbook is read in a web worker, so the page stays responsive.
+   * `false` reads it in the page. A function makes the worker, for a bundler
+   * that does not find the package's own (Angular): it is called for each load,
+   * and the worker is ended afterwards. Its script is
+   * `import "sociogram/loaders/excel-worker"`.
+   */
+  worker?: false | (() => Worker);
 }
 
 function source(value: ExcelSource, what: string): { file: FileSource; sheet: string | number } {
   if (value instanceof Blob || isAddress(value)) return { file: value, sheet: 1 };
   knownKeys(value, ["file", "sheet"], what);
-  return { file: value.file, sheet: value.sheet ?? 1 };
+  const { file, sheet = 1 } = value;
+  if (typeof sheet !== "string" && typeof sheet !== "number") throw new RangeError(`${what}: sheet must be a name or a number`);
+  return { file, sheet };
+}
+
+let warned = false;
+
+/** Say once that workbooks hold the page here, and what to do about it. */
+function warn(reason: string): void {
+  if (warned) return;
+  warned = true;
+  console.warn(`sociogram: the worker that reads Excel files could not be started (${reason}), so they are read in the page, which stands still meanwhile. Pass \`worker\` to loadExcelGraph: a function that starts it, or false to accept this.`);
 }
 
 /**
  * Read a graph from Excel (.xlsx) files. Rows that cannot be used are left out
  * and counted in `report`. Rejects with a `RangeError` for bad input,
- * and with an `Error` when an address cannot be read. A workbook being read cannot be interrupted: `signal` takes effect before and after.
+ * and with an `Error` when an address cannot be read.
  */
 export async function loadExcelGraph(input: LoadExcelInput): Promise<LoadedGraph> {
   knownKeys(input, KEYS, "loadExcelGraph");
   checkBuildOptions(input);
-  const { signal, request } = input;
+  const { signal, request, worker } = input;
+  if (worker !== undefined && worker !== false && typeof worker !== "function") throw new RangeError("worker must be false or a function that returns a Worker");
   const maxBytes = limit(input.maxBytes, DEFAULT_MAX_BYTES, "maxBytes");
   const maxUnzipped = limit(input.maxUnzippedBytes, DEFAULT_MAX_UNZIPPED, "maxUnzippedBytes");
   const maxRows = limit(input.maxRows, DEFAULT_MAX_ROWS, "maxRows");
   signal?.throwIfAborted();
-  const pause: Pause = pacer(signal);
 
-  const open = async (file: FileSource, what: string) => {
+  // One workbook for both tables is fetched, sent and read once.
+  const files: (Blob | string)[] = [];
+  const books: ExcelJob["books"] = [];
+  const refer = async (value: ExcelSource, what: "nodes" | "links"): Promise<SheetRef> => {
+    const { file: given, sheet } = source(value, what);
+    const file = given instanceof URL ? given.href : given;
+    const known = files.indexOf(file);
+    if (known >= 0) return { book: known, sheet };
     const bytes = await bytesOf(file, what, { maxBytes, signal, request });
     const size = unzippedBytes(new DataView(bytes.buffer));
     if (size !== undefined && size > maxUnzipped) {
       throw new RangeError(`${what} unpacks to more than ${maxUnzipped} bytes (maxUnzippedBytes)`);
     }
-    signal?.throwIfAborted();
+    files.push(file);
+    return { book: books.push(bytes) - 1, sheet };
+  };
+  const nodes = input.nodes === undefined ? undefined : await refer(input.nodes, "nodes");
+  const links = await refer(input.links, "links");
+  // `columns` is copied because a framework's reactive object cannot be sent.
+  const job: ExcelJob = { books, nodes, links, maxRows, columns: { ...input.columns }, decimal: input.decimal };
+
+  signal?.throwIfAborted();
+  if (worker !== false && (worker !== undefined || typeof Worker !== "undefined")) {
     try {
-      return await readXlsxFile<Raw>(file instanceof Blob ? file : new Blob([bytes]), { parseNumber: (raw) => ({ raw }) });
-    } catch (cause) {
-      throw new RangeError(`${what} cannot be read as an .xlsx file (the old .xls format is not supported)`, { cause });
+      return await readInWorker(job, worker, signal);
+    } catch (error) {
+      if (!(error instanceof WorkerUnavailable)) throw error;
+      warn(error.message);
     }
-  };
-  // One workbook for both tables is read once.
-  const books = new Map<Blob | string, ReturnType<typeof open>>();
-  const read = async (value: ExcelSource, what: "nodes" | "links"): Promise<{ table: Table; key: unknown[] }> => {
-    const { file: given, sheet } = source(value, what);
-    const file = given instanceof URL ? given.href : given;
-    let book = books.get(file);
-    if (book === undefined) books.set(file, (book = open(file, what)));
-    const sheets = await book;
-    signal?.throwIfAborted();
-    const found = typeof sheet === "number" ? sheets[sheet - 1] : sheets.find((s) => s.sheet === sheet);
-    if (found === undefined) {
-      throw new RangeError(`${what}: there is no sheet "${sheet}"; the file has: ${sheets.map((s) => s.sheet).join(", ")}`);
-    }
-    if (found.data.length > maxRows + 1) throw new RangeError(`${what} has more than ${maxRows} rows (maxRows)`);
-    const rows: Cell[][] = [];
-    for (let r = 0; r < found.data.length; r++) {
-      await pause(r);
-      rows.push((found.data[r] as unknown[]).map(cellOf));
-    }
-    return { table: { file: what, rows }, key: [file, found.sheet] };
-  };
-  const nodes = input.nodes === undefined ? undefined : await read(input.nodes, "nodes");
-  const links = await read(input.links, "links");
-  if (nodes !== undefined && nodes.key[0] === links.key[0] && nodes.key[1] === links.key[1]) {
-    throw new RangeError("nodes and links are the same sheet; name one with { file, sheet }");
   }
-  return buildGraph(nodes?.table, links.table, input, pause);
+  // Only fetched where it is needed: the worker has a copy of its own.
+  const { readExcelJob } = await import("./excel-read.js");
+  return readExcelJob(job, pacer(signal));
 }

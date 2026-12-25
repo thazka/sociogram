@@ -21,7 +21,9 @@
   ],
   "license": "MIT OR Apache-2.0",
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/loaders/excel-worker.js"
+  ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -52,6 +54,10 @@
     "./loaders/excel": {
       "types": "./dist/loaders/excel.d.ts",
       "default": "./dist/loaders/excel.js"
+    },
+    "./loaders/excel-worker": {
+      "types": "./dist/loaders/excel-worker.d.ts",
+      "default": "./dist/loaders/excel-worker.js"
     },
     "./loaders/parquet": {
       "types": "./dist/loaders/parquet.d.ts",
@@ -144,7 +150,7 @@
     "hyparquet": "^1.35",
     "papaparse": "^5.4",
     "react": ">=18",
-    "read-excel-file": "^9",
+    "read-excel-file": "^9.3.21",
     "vue": ">=3.4"
   },
   "peerDependenciesMeta": {

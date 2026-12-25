@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref, shallowRef } from "vue";
+import { loadExcelGraph } from "sociogram/loaders/excel";
 import { Sociogram } from "sociogram/vue";
 import { SociogramSearch } from "sociogram/vue/search";
 import { SociogramTypeColorLegend } from "sociogram/vue/legend";
@@ -23,6 +24,20 @@ const picked = ref<number>();
 const inLegend = ref<number>();
 const brushed = ref<number>();
 const played = ref<number>();
+const loaded = ref("none");
+
+// A sheet with the columns "source" and "target" replaces the graph. It is read in a web worker.
+async function open(event: Event) {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  try {
+    const { data } = await loadExcelGraph({ links: file });
+    graph.value = data;
+    loaded.value = `${data.nodeCount} nodes`;
+  } catch (error) {
+    loaded.value = String(error);
+  }
+}
 
 function toggle() {
   status.value = "loading";
@@ -39,6 +54,10 @@ function toggle() {
       <button id="reheat" @click="handle?.reheat()">Reheat</button>
       <span id="status" :data-status="shown ? status : 'unmounted'">{{ shown ? status : "unmounted" }}</span>
       clicks: <span id="clicks">{{ clicks }}</span> hover: <span id="hover">{{ hover ?? "none" }}</span> picked: <span id="picked">{{ picked ?? "none" }}</span> legend: <span id="legend">{{ inLegend ?? "none" }}</span> brushed: <span id="brushed">{{ brushed ?? "none" }}</span> played: <span id="played">{{ played ?? "none" }}</span>
+    </p>
+    <p>
+      <label>Open links from Excel: <input id="workbook" type="file" accept=".xlsx" @change="open" /></label>
+      loaded: <span id="loaded">{{ loaded }}</span>
     </p>
     <SociogramSearch :view="view" style="width: 260px; margin-bottom: 8px" @select="({ index }) => (picked = index)" />
     <div v-if="shown" class="graph">

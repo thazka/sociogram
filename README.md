@@ -606,7 +606,7 @@ Methods (also on a `ref`): `getCurrentSelection()` and `setSelection([start, end
 ```bash
                                # sociogram/loaders/json needs nothing
 npm install papaparse          # for sociogram/loaders (CSV, TSV)
-npm install read-excel-file    # for sociogram/loaders/excel (.xlsx)
+npm install read-excel-file    # for sociogram/loaders/excel (.xlsx), 9.3.21 or later
 npm install hyparquet          # for sociogram/loaders/parquet
 npm install @uwdata/flechette  # for sociogram/loaders/arrow (Arrow, Feather)
 ```
@@ -649,8 +649,19 @@ The libraries are optional: nothing of them is installed or bundled unless you i
 - **What is left out.** Repeated IDs (the first row wins), links to an ID the node file does not have, rows without an ID and rows with more values than the header are counted in `report`, with the row numbers of the first 20. Without a node file the nodes are the IDs found in the links.
 - **Untrusted files.** `maxBytes` (100 MB, Excel 20 MB), `maxRows` (2,000,000) and `maxUnzippedBytes` (Excel 200 MB, Parquet and Arrow 500 MB, because a small file can unpack to gigabytes) limit what is read; `signal` gives up. The readers of Parquet and Arrow trust the counts a file gives, so every count is checked before they see it, and a broken file is refused with a `RangeError`. Tested with files made to do harm and with tens of thousands of randomly damaged ones: none froze the page. A file that says it has 2,000,000 rows can still take a few seconds; lower `maxRows` for files from strangers. Not supported, because a small file could stand for endless data: Parquet's VARIANT type and ALP encoding, and Arrow's dense unions and run-end encoding. A CSV file that is not UTF-8 is refused rather than garbled; pass `encoding`.
 - **Excel.** Only `.xlsx`, not the old `.xls`. A formula is read as the value saved with it. If Excel already stored `00123` as the number `123`, the zeros are gone from the file: format ID columns as text.
-- **Cost.** Measured in Chrome on a laptop (`node web/loaders-bench.mjs`): 10,000 nodes and 30,000 links load in about 0.1 s from CSV and 0.35 s from Excel; 100,000 and 300,000 in about 0.6 s and 2.7 s, and from JSON in about 0.5 s (0.8 s with IDs of 19 digits). CSV is read in pieces and holds the page for under 20 ms at a time. JSON is parsed in one go, which holds the page for about 0.13 s at the larger size (0.4 s with IDs of 19 digits). Parquet and Arrow take about as long as CSV, 0.65 s and 0.5 s at the larger size, and hold the page for about 0.07 s and 0.12 s; the Parquet file is 3.9 MB where the CSV is 9.8 MB. **Reading a workbook holds the page**: about 0.25 s at the smaller size and 2 s at the larger. Prefer CSV for large data.
-- The workbook reader unpacks large files in workers it creates from `blob:` URLs; a strict Content Security Policy may block that (not tested).
+- **Cost.** Measured in Chrome on a laptop (`node web/loaders-bench.mjs`): 10,000 nodes and 30,000 links load in about 0.1 s from CSV and 0.35 s from Excel; 100,000 and 300,000 in about 0.6 s and 2.5 s, and from JSON in about 0.5 s (0.8 s with IDs of 19 digits). CSV is read in pieces and holds the page for under 20 ms at a time. JSON is parsed in one go, which holds the page for about 0.13 s at the larger size (0.4 s with IDs of 19 digits). Parquet and Arrow take about as long as CSV, 0.65 s and 0.5 s at the larger size, and hold the page for about 0.07 s and 0.12 s; the Parquet file is 3.9 MB where the CSV is 9.8 MB. A workbook is read in a web worker, which holds the page for a few milliseconds (57 ms at most, in the first load at the larger size); in the page itself it would be 0.3 s and 2 s. The worker makes the whole load 0.2 to 0.5 s longer at the larger size, and takes no more memory (a peak of about 360 MB for the tab either way). Prefer CSV for large data.
+- **The Excel worker.** Vite, Next.js (webpack and Turbopack) and Nuxt find its script without any configuration, and it runs under a Content Security Policy of `default-src 'self'`. `signal` ends it at once. Where it cannot start, the workbook is read in the page instead, with one warning in the console; `worker: false` chooses that without the warning. Angular bundles only workers that the app starts itself, so give it one there:
+
+  ```ts
+  // excel.worker.ts
+  import "sociogram/loaders/excel-worker";
+
+  // where you load; the function is called for each load, and the worker is ended afterwards
+  await loadExcelGraph({
+    links: file,
+    worker: () => new Worker(new URL("./excel.worker", import.meta.url), { type: "module" }),
+  });
+  ```
 
 ## Use it in your framework
 

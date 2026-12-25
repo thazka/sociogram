@@ -1,15 +1,18 @@
 import { defineSociogramElement } from "sociogram/element";
 import type { SociogramElement } from "sociogram/element";
+import { loadExcelGraph } from "sociogram/loaders/excel";
 import { communityGraph } from "./graph";
 
 defineSociogramElement(); // registers <sociogram-view>, once
 
-const graph = communityGraph();
+let graph = communityGraph();
 const host = document.getElementById("host")!;
 const toggle = document.getElementById("toggle")!;
 const status = document.getElementById("status")!;
 const clicks = document.getElementById("clicks")!;
 const hover = document.getElementById("hover")!;
+const workbook = document.getElementById("workbook") as HTMLInputElement;
+const loaded = document.getElementById("loaded")!;
 
 let element: SociogramElement | undefined;
 let clickCount = 0;
@@ -46,6 +49,19 @@ function unmount(): void {
   setStatus("unmounted");
   toggle.textContent = "Mount";
 }
+
+// A sheet with the columns "source" and "target" replaces the graph. It is read in a web worker.
+workbook.addEventListener("change", async () => {
+  const file = workbook.files?.[0];
+  if (!file) return;
+  try {
+    graph = (await loadExcelGraph({ links: file })).data;
+    if (element) element.data = graph;
+    loaded.textContent = `${graph.nodeCount} nodes`;
+  } catch (error) {
+    loaded.textContent = String(error);
+  }
+});
 
 toggle.addEventListener("click", () => (element ? unmount() : mount()));
 mount();

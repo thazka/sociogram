@@ -8,6 +8,7 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "read-excel-file": "^9.3.21",
     "sociogram": "*"
   },
   "devDependencies": {

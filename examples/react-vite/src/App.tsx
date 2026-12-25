@@ -1,4 +1,6 @@
-import { useMemo, useRef, useState } from "react";
+import { useRef, useState } from "react";
+import type { ChangeEvent } from "react";
+import { loadExcelGraph } from "sociogram/loaders/excel";
 import { Sociogram } from "sociogram/react";
 import { SociogramSearch } from "sociogram/react/search";
 import { SociogramTypeColorLegend } from "sociogram/react/legend";
@@ -10,7 +12,8 @@ import { communityGraph } from "./graph";
 
 export function App() {
   // Create the graph once; a new object would replace it on screen.
-  const graph = useMemo(() => communityGraph(), []);
+  const [graph, setGraph] = useState(() => communityGraph());
+  const [loaded, setLoaded] = useState("none");
   const handle = useRef<SociogramHandle>(null);
   const [shown, setShown] = useState(true);
   const [status, setStatus] = useState("loading");
@@ -27,6 +30,19 @@ export function App() {
     setShown((s) => !s);
   };
 
+  // A sheet with the columns "source" and "target" replaces the graph. It is read in a web worker.
+  const open = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      const { data } = await loadExcelGraph({ links: file });
+      setGraph(data);
+      setLoaded(`${data.nodeCount} nodes`);
+    } catch (error) {
+      setLoaded(String(error));
+    }
+  };
+
   return (
     <>
       <p>
@@ -37,6 +53,12 @@ export function App() {
         <button id="reheat" onClick={() => handle.current?.reheat()}>Reheat</button>
         <span id="status" data-status={shown ? status : "unmounted"}>{shown ? status : "unmounted"}</span>{" "}
         clicks: <span id="clicks">{clicks}</span> hover: <span id="hover">{hover ?? "none"}</span> picked: <span id="picked">{picked ?? "none"}</span> legend: <span id="legend">{inLegend ?? "none"}</span> brushed: <span id="brushed">{brushed ?? "none"}</span> played: <span id="played">{played ?? "none"}</span>
+      </p>
+      <p>
+        <label>
+          Open links from Excel: <input id="workbook" type="file" accept=".xlsx" onChange={open} />
+        </label>{" "}
+        loaded: <span id="loaded">{loaded}</span>
       </p>
       <SociogramSearch
         view={view}

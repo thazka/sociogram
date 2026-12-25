@@ -85,6 +85,17 @@ async function freePort() {
 
 // ---- 1. pack the package exactly as it would be published
 const packDir = mkdtempSync(join(tmp, "sociogram-pack-"));
+const workDir = mkdtempSync(join(tmp, "sociogram-example-"));
+// However this ends: a copy with its node_modules takes hundreds of megabytes.
+process.on("exit", () => {
+  for (const dir of [packDir, workDir]) {
+    try {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      console.log(`could not remove ${dir}: ${error.message}`);
+    }
+  }
+});
 const packOut = run("npm", ["pack", "--pack-destination", packDir, "--json"], join(repo, "packages/sociogram"), "npm pack");
 // Lifecycle scripts may print before the JSON; take the JSON block at the end.
 const packInfo = JSON.parse(packOut.slice(packOut.search(/\[\s*\{\s*"id"/)))[0];
@@ -99,7 +110,7 @@ check(
 );
 
 // ---- 2. copy the example, install deps and the tarball
-const work = join(mkdtempSync(join(tmp, "sociogram-example-")), name);
+const work = join(workDir, name);
 cpSync(exampleDir, work, {
   recursive: true,
   filter: (src) => !/[\\/](node_modules|dist|\.next|\.nuxt|\.output|\.angular)([\\/]|$)/.test(src),
@@ -114,7 +125,6 @@ if (!dev && config.build) run(config.build[0], sub(config.build.slice(1)), work,
 
 // `--build-only`: stop after a successful build. Needs no GPU, so CI can run it.
 if (process.argv.includes("--build-only")) {
-  rmSync(packDir, { recursive: true, force: true });
   const failedChecks = results.filter((r) => !r).length;
   console.log(failedChecks === 0 ? `\n${name}: built from the packed package, ${results.length} checks passed` : `\n${name}: ${failedChecks} of ${results.length} CHECKS FAILED`);
   process.exit(failedChecks === 0 ? 0 : 1);
@@ -352,7 +362,6 @@ try {
   await browser.close();
   stopServer();
   await sleep(300);
-  rmSync(packDir, { recursive: true, force: true });
 }
 
 const failed = results.filter((r) => !r).length;

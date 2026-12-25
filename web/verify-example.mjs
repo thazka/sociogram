@@ -91,7 +91,7 @@ const packInfo = JSON.parse(packOut.slice(packOut.search(/\[\s*\{\s*"id"/)))[0];
 const tarball = join(packDir, packInfo.filename);
 const packedFiles = packInfo.files.map((f) => f.path);
 check("tarball contains the wasm engine", packedFiles.some((p) => p.endsWith("sociogram_web_bg.wasm")));
-check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline"].every((e) => packedFiles.includes(`dist/${e}.js`)));
+check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline", "loaders/index", "loaders/excel", "loaders/json"].every((e) => packedFiles.includes(`dist/${e}.js`)));
 check("tarball has no sources, tests or secrets", !packedFiles.some((p) => /^(src|test|scripts|node_modules)\//.test(p) || p.endsWith(".env")));
 check(
   "tarball includes both licenses and a README",

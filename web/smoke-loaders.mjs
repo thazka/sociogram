@@ -1,6 +1,7 @@
 // Browser checks for `sociogram/loaders`: real CSV and .xlsx files, read in the
 // page by the built package, bundled the way an app's bundler would.
 
+import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as esbuild from "esbuild";
@@ -49,15 +50,39 @@ function bomb(megabytes, declared) {
   return zip.toString("base64");
 }
 
+/** Another origin than the page's, as an API usually is. */
+async function api(files) {
+  const asked = [];
+  const server = http.createServer((req, res) => {
+    asked.push([req.method, req.url, req.headers.authorization ?? null]);
+    const allow = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization" };
+    if (req.method === "OPTIONS") return res.writeHead(204, allow).end();
+    const body = files[req.url];
+    if (body === undefined) return res.writeHead(404, allow).end();
+    if (body !== null) return res.writeHead(200, allow).end(body);
+    // Without end and without a length.
+    res.writeHead(200, allow);
+    const more = setInterval(() => res.write(Buffer.alloc(100_000, 32)), 5);
+    res.on("close", () => (clearInterval(more), asked.push("closed")));
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  return { base: `http://127.0.0.1:${server.address().port}`, asked, close: () => (server.closeAllConnections(), server.close()) };
+}
+
 export async function loaderChecks(page, check) {
   const main = await bundle(`import "./dist/index.js";`, { external: ["*.wasm"] });
   const pulled = Object.keys(main.metafile.inputs).filter((f) => /papaparse|read-excel-file|dist\/loaders/.test(f));
   check("the main entry does not pull in the loaders or their dependencies", pulled.length === 0, pulled.join(", "));
 
+  const json = await bundle(`import "./dist/loaders/json.js";`);
+  const needs = Object.keys(json.metafile.inputs).filter((f) => /node_modules/.test(f));
+  check("the JSON loader needs no other package", needs.length === 0, needs.join(", "));
+
   const code = await bundle(`
     import { loadGraph } from "./dist/loaders/index.js";
     import { loadExcelGraph } from "./dist/loaders/excel.js";
-    window.__loaders = { loadGraph, loadExcelGraph };
+    import { loadJsonGraph } from "./dist/loaders/json.js";
+    window.__loaders = { loadGraph, loadExcelGraph, loadJsonGraph };
   `);
   await page.addScriptTag({ content: code.outputFiles[0].text });
 
@@ -90,6 +115,50 @@ export async function loaderChecks(page, check) {
     unknown: [{ file: "links", row: 3, value: "ghost" }],
   };
   check("a real .xlsx with two sheets becomes a graph, IDs and long numbers intact", JSON.stringify(excel) === JSON.stringify(expected), JSON.stringify(excel));
+
+  const server = await api({
+    "/graph": '{"nodes":[{"id":1234567890123456789,"label":"Siti","city":{"name":"Bogor"}},{"id":1234567890123456788,"label":"Joko"}],"edges":[{"source":1234567890123456789,"target":1234567890123456788,"at":"2026-03-05"}]}',
+    "/links.csv": "source,target\na,b\n",
+    "/book.xlsx": Buffer.from(await workbook(), "base64"),
+    "/endless": null,
+  });
+  try {
+    const fetched = await page.evaluate(`(async () => {
+      const L = window.__loaders, base = "${server.base}";
+      const g = await L.loadJsonGraph(base + "/graph", { request: { headers: { authorization: "Bearer t" } } });
+      window.__view.setData(g.data);
+      const found = await window.__view.searchNodes("bogor", { fields: ["city.name"] });
+      const csv = await L.loadGraph({ links: new URL("/links.csv", base) });
+      const book = base + "/book.xlsx";
+      const excel = await L.loadExcelGraph({ nodes: { file: book, sheet: "akun" }, links: { file: book, sheet: "relasi" } });
+      return { ids: g.ids, edges: [...g.data.edges], at: g.linkData.at, found: found.rows.map((r) => r.index), csv: csv.ids, excel: excel.ids };
+    })()`);
+    check("JSON, CSV and Excel are read from an address, with the headers given, and IDs of 19 digits stay apart",
+      JSON.stringify(fetched) === JSON.stringify({ ids: ["1234567890123456789", "1234567890123456788"], edges: [0, 1], at: ["2026-03-05"], found: [0], csv: ["a", "b"], excel: ["00123", "7"] }) &&
+        server.asked.some((a) => a[0] === "GET" && a[1] === "/graph" && a[2] === "Bearer t") && server.asked.filter((a) => a[1] === "/book.xlsx").length === 1,
+      JSON.stringify([fetched, server.asked]));
+    const count = (what) => server.asked.filter((a) => a === what || a[1] === what).length;
+    const until = async (done) => {
+      for (let i = 0; i < 200 && !done(); i++) await new Promise((r) => setTimeout(r, 50));
+    };
+    const failing = page.evaluate(`(async () => {
+      const out = [];
+      const stop = (window.__stop = new AbortController());
+      for (const [path, options] of [["/gone", {}], ["/endless", { maxBytes: 1e6 }], ["/endless", { signal: stop.signal }]]) {
+        try { await window.__loaders.loadJsonGraph("${server.base}" + path, options); out.push("loaded"); } catch (e) { out.push(e.message); }
+      }
+      return out;
+    })()`);
+    // Give up only once the server is sending the second one.
+    await until(() => count("/endless") === 2);
+    await page.evaluate(`window.__stop.abort(new Error("enough"))`);
+    const failed = await failing;
+    await until(() => count("closed") === 2);
+    check("a failed answer is reported, and an endless one is cut off by maxBytes or the signal",
+      /404/.test(failed[0]) && /maxBytes/.test(failed[1]) && failed[2] === "enough" && count("closed") === 2, JSON.stringify([failed, server.asked]));
+  } finally {
+    server.close();
+  }
 
   const refused = await page.evaluate(`(async () => {
     const out = [];

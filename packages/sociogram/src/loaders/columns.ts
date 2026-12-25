@@ -9,6 +9,8 @@ export type Cell = string | number;
 /** `rows[0]` is the header. */
 export interface Table {
   file: "nodes" | "links";
+  /** From JSON: a text is meant as one, and no row of the source is a header. */
+  json?: true;
   rows: Cell[][];
 }
 
@@ -46,10 +48,11 @@ const PLAIN = { ".": /^-?(0|[1-9]\d*)(\.\d+)?$/, ",": /^-?(0|[1-9]\d*)(,\d+)?$/ 
 /** More digits than this do not survive as a number. */
 export const MAX_DIGITS = 15;
 
-function toNumber(cell: Cell, decimal: "." | ","): number | undefined {
+function toNumber(cell: Cell, decimal: "." | ",", json: boolean): number | undefined {
   if (typeof cell === "number") return cell;
   const text = cell.trim();
   if (text === "") return Number.NaN;
+  if (json) return undefined;
   if (!PLAIN[decimal].test(text)) return undefined;
   const digits = text.replace(/\D/g, "").replace(/^0+/, "");
   if (digits.length > MAX_DIGITS) return undefined;
@@ -63,7 +66,7 @@ export async function column(table: Table, at: number, rows: readonly number[], 
   let i = 0;
   for (; i < rows.length; i++) {
     await pause(i);
-    const n = toNumber(table.rows[rows[i] as number]?.[at] ?? "", decimal);
+    const n = toNumber(table.rows[rows[i] as number]?.[at] ?? "", decimal, table.json === true);
     if (n === undefined) break;
     numbers[i] = n;
     filled ||= !Number.isNaN(n);

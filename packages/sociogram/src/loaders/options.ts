@@ -21,7 +21,7 @@ export function limit(value: number | undefined, fallback: number, name: string)
 }
 
 export function checkSize(file: unknown, maxBytes: number, what: string): asserts file is Blob {
-  if (!(file instanceof Blob)) throw new RangeError(`${what} must be a File or Blob`);
+  if (!(file instanceof Blob)) throw new RangeError(`${what} must be a File or Blob, or an address`);
   if (file.size > maxBytes) throw new RangeError(`${what} is ${file.size} bytes, more than the ${maxBytes} allowed (maxBytes)`);
 }
 

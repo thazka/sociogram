@@ -95,7 +95,8 @@ describe("loadGraph", () => {
       await expect(load).rejects.toBeInstanceOf(RangeError);
       await expect(loadGraph(input as never)).rejects.toThrow(message);
     };
-    await fails({ links: "a.csv" }, /File or Blob/);
+    await fails({ links: 5 }, /File or Blob/);
+    await fails({ links: "source,target\na,b" }, /new Blob/);
     await fails({ links: ok, colums: {} }, /unknown loadGraph field "colums"/);
     await fails({ links: ok, columns: { from: "a" } }, /unknown columns field/);
     await fails({ links: ok, columns: { source: "dari" } }, /no column "dari"; it has: source, target/);

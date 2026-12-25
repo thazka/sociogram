@@ -95,6 +95,7 @@ describe("server rendering", () => {
 
   it("imports the loaders on the server", async () => {
     expect(typeof (await import("../src/loaders/index.js")).loadGraph).toBe("function");
+    expect(typeof (await import("../src/loaders/json.js")).loadJsonGraph).toBe("function");
     expect(typeof (await import("../src/loaders/excel.js")).loadExcelGraph).toBe("function");
   });
 

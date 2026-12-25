@@ -45,6 +45,10 @@
       "types": "./dist/loaders/index.d.ts",
       "default": "./dist/loaders/index.js"
     },
+    "./loaders/json": {
+      "types": "./dist/loaders/json.d.ts",
+      "default": "./dist/loaders/json.js"
+    },
     "./loaders/excel": {
       "types": "./dist/loaders/excel.d.ts",
       "default": "./dist/loaders/excel.js"

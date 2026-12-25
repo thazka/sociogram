@@ -15,7 +15,7 @@ const PORT = 8791;
 
 const code = await esbuild.build({
   stdin: {
-    contents: `import { loadGraph } from "./dist/loaders/index.js"; import { loadExcelGraph } from "./dist/loaders/excel.js"; window.__loaders = { loadGraph, loadExcelGraph };`,
+    contents: `import { loadGraph } from "./dist/loaders/index.js"; import { loadExcelGraph } from "./dist/loaders/excel.js"; import { loadJsonGraph } from "./dist/loaders/json.js"; window.__loaders = { loadGraph, loadExcelGraph, loadJsonGraph };`,
     resolveDir: pkg,
   },
   bundle: true, format: "iife", platform: "browser", write: false, logLevel: "error",
@@ -26,6 +26,9 @@ for (let i = 0; i < NODES; i++) nodeRows.push([`user${i}`, `User number ${i}`, i
 const linkRows = [["source", "target", "weight"]];
 for (let i = 0; i < LINKS; i++) linkRows.push([`user${i % NODES}`, `user${(i * 7 + 1) % NODES}`, (i % 9) + 1]);
 const csv = (rows) => rows.map((r) => r.join(",")).join("\n");
+const objects = ([head, ...rows]) => rows.map((r) => Object.fromEntries(head.map((name, i) => [name, r[i]])));
+const json = JSON.stringify({ nodes: objects(nodeRows), links: objects(linkRows) });
+const longIds = json.replace(/"user(\d+)"/g, (_, n) => String(1234567890000000000n + BigInt(n)));
 const cells = (rows) => rows.map((r) => r.map((value) => ({ value, type: typeof value === "number" ? Number : String })));
 const xlsx = await writeXlsxFile([{ sheet: "nodes", data: cells(nodeRows) }, { sheet: "links", data: cells(linkRows) }]).toBuffer();
 
@@ -39,6 +42,8 @@ try {
   await page.evaluate(`
     window.__files = {
       csv: { nodes: new Blob([${JSON.stringify(csv(nodeRows))}]), links: new Blob([${JSON.stringify(csv(linkRows))}]) },
+      json: new Blob([${JSON.stringify(json)}]),
+      longIds: new Blob([${JSON.stringify(longIds)}]),
       xlsx: new Blob([Uint8Array.from(atob("${xlsx.toString("base64")}"), (c) => c.charCodeAt(0))]),
     };
     window.__measure = async (load) => {
@@ -57,11 +62,14 @@ try {
       return { ms: Math.round(total), longestBlockMs: Math.round(longest), nodes: graph.data.nodeCount, links: graph.data.edges.length / 2 };
     };
   `);
-  const size = await page.evaluate(`({ csvMB: (window.__files.csv.nodes.size + window.__files.csv.links.size) / 1e6, xlsxMB: window.__files.xlsx.size / 1e6 })`);
-  console.log(`${NODES} nodes, ${LINKS} links; CSV ${size.csvMB.toFixed(1)} MB, xlsx ${size.xlsxMB.toFixed(1)} MB`);
+  const size = await page.evaluate(`({ csvMB: (window.__files.csv.nodes.size + window.__files.csv.links.size) / 1e6, jsonMB: window.__files.json.size / 1e6, xlsxMB: window.__files.xlsx.size / 1e6 })`);
+  console.log(`${NODES} nodes, ${LINKS} links; CSV ${size.csvMB.toFixed(1)} MB, JSON ${size.jsonMB.toFixed(1)} MB, xlsx ${size.xlsxMB.toFixed(1)} MB`);
   for (let run = 1; run <= 2; run++) {
     console.log("CSV  ", await page.evaluate(`window.__measure(() => window.__loaders.loadGraph(window.__files.csv))`));
-    console.log("Excel", await page.evaluate(`window.__measure(() => window.__loaders.loadExcelGraph({ nodes: { file: window.__files.xlsx, sheet: "nodes" }, links: { file: window.__files.xlsx, sheet: "links" } }))`));
+    console.log("JSON ", await page.evaluate(`window.__measure(() => window.__loaders.loadJsonGraph(window.__files.json))`));
+    console.log("JSON, IDs of 19 digits", await page.evaluate(`window.__measure(() => window.__loaders.loadJsonGraph(window.__files.longIds))`));
+    console.log("JSON, objects", await page.evaluate(`(async () => { const parsed = JSON.parse(await window.__files.json.text()); return window.__measure(() => window.__loaders.loadJsonGraph(parsed)); })()`));
+    if (!process.argv.includes("--no-excel")) console.log("Excel", await page.evaluate(`window.__measure(() => window.__loaders.loadExcelGraph({ nodes: { file: window.__files.xlsx, sheet: "nodes" }, links: { file: window.__files.xlsx, sheet: "links" } }))`));
   }
 } finally {
   await browser.close();

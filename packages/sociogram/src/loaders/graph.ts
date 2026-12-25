@@ -37,6 +37,9 @@ function need(head: Header, name: string, file: "nodes" | "links"): number {
   return at;
 }
 
+/** A row as the user counts it, from 1: in a file the header is row 1. */
+const rowOf = (table: Table, r: number): number => (table.json ? r : r + 1);
+
 /** The rows to use: blank ones are passed over, over-long ones reported. */
 async function dataRows(table: Table, width: number, report: LoadReport, pause: Pause): Promise<{ rows: number[]; read: number }> {
   const rows: number[] = [];
@@ -47,7 +50,7 @@ async function dataRows(table: Table, width: number, report: LoadReport, pause: 
     if (cells.every((c) => c === "" || (typeof c === "string" && c.trim() === ""))) continue;
     read++;
     if (cells.length > width && cells.slice(width).some((c) => c !== "")) {
-      note(report.badRows, { file: table.file, row: r + 1, value: "" });
+      note(report.badRows, { file: table.file, row: rowOf(table, r), value: "" });
     } else {
       rows.push(r);
     }
@@ -90,8 +93,8 @@ export async function buildGraph(nodes: Table | undefined, links: Table, options
       await pause(i);
       const row = rows[i] as number;
       const value = id(nodes, row, idAt);
-      if (value === "") note(report.emptyIds, { file: "nodes", row: row + 1, value });
-      else if (index.has(value)) note(report.duplicateIds, { file: "nodes", row: row + 1, value });
+      if (value === "") note(report.emptyIds, { file: "nodes", row: rowOf(nodes, row), value });
+      else if (index.has(value)) note(report.duplicateIds, { file: "nodes", row: rowOf(nodes, row), value });
       else {
         index.set(value, ids.length);
         ids.push(value);
@@ -140,13 +143,13 @@ export async function buildGraph(nodes: Table | undefined, links: Table, options
     const from = id(links, row, sourceAt);
     const to = id(links, row, targetAt);
     if (from === "" || to === "") {
-      note(report.emptyIds, { file: "links", row: row + 1, value: from || to });
+      note(report.emptyIds, { file: "links", row: rowOf(links, row), value: from || to });
       continue;
     }
     const source = node(from);
     const target = node(to);
     if (source === undefined || target === undefined) {
-      note(report.unknownIds, { file: "links", row: row + 1, value: source === undefined ? from : to });
+      note(report.unknownIds, { file: "links", row: rowOf(links, row), value: source === undefined ? from : to });
       continue;
     }
     edges[kept.length * 2] = source;

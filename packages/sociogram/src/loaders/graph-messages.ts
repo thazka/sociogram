@@ -1,8 +1,8 @@
-// What the Excel worker and the page say to each other.
+// What a reading worker and the page say to each other.
 
 import type { LoadedGraph } from "./types.js";
 
-export type ExcelAnswer =
+export type WorkerAnswer =
   /** The worker is there. A worker whose script is empty or was left out by a bundler never says so. */
   | { kind: "ready" }
   /** The graph, with its lists of texts still empty. */
@@ -21,7 +21,7 @@ function textLists({ ids, data, linkData }: LoadedGraph): string[][] {
 }
 
 /** Send a graph in pieces. It is used up: its lists are emptied and its numbers moved. */
-export function sendGraph(graph: LoadedGraph, post: (answer: ExcelAnswer, move: ArrayBuffer[]) => void): void {
+export function sendGraph(graph: LoadedGraph, post: (answer: WorkerAnswer, move: ArrayBuffer[]) => void): void {
   const full = textLists(graph).map((list) => list.splice(0));
   const numbers = [graph.data.edges, ...Object.values(graph.data.nodeData), ...Object.values(graph.linkData)].filter((values) => ArrayBuffer.isView(values));
   post({ kind: "graph", graph }, numbers.map((values) => values.buffer as ArrayBuffer));
@@ -32,7 +32,7 @@ export function sendGraph(graph: LoadedGraph, post: (answer: ExcelAnswer, move: 
 }
 
 /** The other end of `sendGraph`: takes the pieces, and returns the graph with the last one. */
-export function graphReceiver(): (answer: ExcelAnswer) => LoadedGraph | undefined {
+export function graphReceiver(): (answer: WorkerAnswer) => LoadedGraph | undefined {
   let graph: LoadedGraph | undefined;
   let lists: string[][] = [];
   return (answer) => {

@@ -1,6 +1,7 @@
 import { defineSociogramElement } from "sociogram/element";
 import type { SociogramElement } from "sociogram/element";
 import { loadExcelGraph } from "sociogram/loaders/excel";
+import { loadJsonGraph } from "sociogram/loaders/json";
 import { communityGraph } from "./graph";
 
 defineSociogramElement(); // registers <sociogram-view>, once
@@ -11,7 +12,7 @@ const toggle = document.getElementById("toggle")!;
 const status = document.getElementById("status")!;
 const clicks = document.getElementById("clicks")!;
 const hover = document.getElementById("hover")!;
-const workbook = document.getElementById("workbook") as HTMLInputElement;
+const input = document.getElementById("file") as HTMLInputElement;
 const loaded = document.getElementById("loaded")!;
 
 let element: SociogramElement | undefined;
@@ -50,12 +51,12 @@ function unmount(): void {
   toggle.textContent = "Mount";
 }
 
-// A sheet with the columns "source" and "target" replaces the graph. It is read in a web worker.
-workbook.addEventListener("change", async () => {
-  const file = workbook.files?.[0];
+// Links with a "source" and a "target" replace the graph. Excel and large JSON files are read in a web worker.
+input.addEventListener("change", async () => {
+  const file = input.files?.[0];
   if (!file) return;
   try {
-    graph = (await loadExcelGraph({ links: file })).data;
+    graph = (file.name.endsWith(".json") ? await loadJsonGraph(file) : await loadExcelGraph({ links: file })).data;
     if (element) element.data = graph;
     loaded.textContent = `${graph.nodeCount} nodes`;
   } catch (error) {

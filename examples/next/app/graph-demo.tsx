@@ -3,6 +3,7 @@
 import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 import { loadExcelGraph } from "sociogram/loaders/excel";
+import { loadJsonGraph } from "sociogram/loaders/json";
 import { Sociogram } from "sociogram/react";
 import { SociogramSearch } from "sociogram/react/search";
 import { SociogramTypeColorLegend } from "sociogram/react/legend";
@@ -31,12 +32,12 @@ export function GraphDemo() {
     setShown((s) => !s);
   };
 
-  // A sheet with the columns "source" and "target" replaces the graph. It is read in a web worker.
+  // Links with a "source" and a "target" replace the graph. Excel and large JSON files are read in a web worker.
   const open = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
-      const { data } = await loadExcelGraph({ links: file });
+      const { data } = file.name.endsWith(".json") ? await loadJsonGraph(file) : await loadExcelGraph({ links: file });
       setGraph(data);
       setLoaded(`${data.nodeCount} nodes`);
     } catch (error) {
@@ -57,7 +58,7 @@ export function GraphDemo() {
       </p>
       <p>
         <label>
-          Open links from Excel: <input id="workbook" type="file" accept=".xlsx" onChange={open} />
+          Open links from Excel or JSON: <input id="file" type="file" accept=".xlsx,.json" onChange={open} />
         </label>{" "}
         loaded: <span id="loaded">{loaded}</span>
       </p>

@@ -1,18 +1,20 @@
 // `sociogram/loaders/json`: a graph from JSON, or from objects the page has
 // already. Needs no other package.
 
-import type { Table } from "./columns.js";
-import { buildGraph, checkBuildOptions } from "./graph.js";
-import { parseJson, tableOf } from "./json-table.js";
-import { DEFAULT_MAX_ROWS, knownKeys, limit, pacer } from "./options.js";
-import { bytesOf, decode, isAddress, type FetchOptions, type FileSource } from "./source.js";
+import { checkBuildOptions } from "./graph.js";
+import { listsOf, readJsonJob, type JsonBytes, type JsonJob, type JsonPart } from "./json-read.js";
+import { DEFAULT_MAX_ROWS, knownKeys, limit } from "./options.js";
+import { checkWorker, readAway, type WorkerChoice } from "./remote.js";
+import { bytesOf, isAddress, type FetchOptions, type FileSource } from "./source.js";
 import type { LoadedGraph, LoadOptions } from "./types.js";
 
 export type { LoadColumns, LoadedColumn, LoadedGraph, LoadIssue, LoadOptions, LoadProblem, LoadReport } from "./types.js";
 export type { FetchOptions, FileSource } from "./source.js";
 
-const KEYS = ["columns", "maxBytes", "maxRows", "request", "signal"];
+const KEYS = ["columns", "maxBytes", "maxRows", "request", "signal", "worker"];
 const DEFAULT_MAX_BYTES = 100 * 1024 * 1024;
+/** Smaller files hold the page for less than a frame, and starting a worker takes longer than reading them. */
+const WORKER_BYTES = 1024 * 1024;
 
 /** One object per node or link; or a file or address that holds such a list. */
 export type JsonList = readonly object[] | FileSource;
@@ -26,15 +28,17 @@ export type JsonSource = FileSource | readonly object[] | { nodes?: JsonList; li
 export interface LoadJsonOptions extends Omit<LoadOptions, "decimal"> {
   /** For addresses: `headers`, `credentials` and so on, as `fetch` takes them. */
   request?: FetchOptions;
+  /**
+   * Files of 1 MB or more are read in a web worker, so the page stays
+   * responsive. `false` reads them in the page. A function makes the worker,
+   * for a bundler that does not find the package's own (Angular): it is called
+   * for each load that needs one, and the worker is ended afterwards. Its
+   * script is `import "sociogram/loaders/json-worker"`.
+   */
+  worker?: WorkerChoice;
 }
 
 const isFile = (value: unknown): value is FileSource => isAddress(value) || value instanceof Blob;
-
-function contents(value: unknown): string {
-  if (typeof value !== "object" || value === null) return `it is ${value === null || value === undefined ? String(value) : `a ${typeof value}`}`;
-  const keys = Object.keys(value);
-  return `it has: ${keys.slice(0, 20).join(", ")}${keys.length > 20 ? ", ..." : ""}`;
-}
 
 /**
  * Read a graph from JSON. Links to unknown nodes, repeated IDs and the like are
@@ -44,37 +48,38 @@ function contents(value: unknown): string {
 export async function loadJsonGraph(source: JsonSource, options: LoadJsonOptions = {}): Promise<LoadedGraph> {
   knownKeys(options, KEYS, "loadJsonGraph");
   checkBuildOptions(options);
-  const { columns = {}, signal, request } = options;
+  const { signal, request, worker } = options;
+  checkWorker(worker);
   const maxBytes = limit(options.maxBytes, DEFAULT_MAX_BYTES, "maxBytes");
   const maxRows = limit(options.maxRows, DEFAULT_MAX_ROWS, "maxRows");
   signal?.throwIfAborted();
-  const pause = pacer(signal);
-  const read = async (file: FileSource, what: string): Promise<unknown> => {
-    const text = decode(await bytesOf(file, what, { maxBytes, signal, request }), new TextDecoder("utf-8", { fatal: true }), what, "");
-    return parseJson(text, what);
+  // `columns` is copied because a framework's reactive object cannot be sent.
+  const job: JsonJob = { maxRows, columns: { ...options.columns } };
+  const files: JsonBytes[] = [];
+  const read = async (file: FileSource, what: string): Promise<JsonBytes> => {
+    const bytes = await bytesOf(file, what, { maxBytes, signal, request });
+    files.push(bytes);
+    return bytes;
   };
-
-  const whole = isFile(source) ? await read(source, "the source") : source;
-  const parts = (Array.isArray(whole) ? { links: whole } : whole) as Record<string, unknown> | null;
-  const part = (name: string): unknown => (typeof parts === "object" && parts !== null && Object.hasOwn(parts, name) ? (parts[name] ?? undefined) : undefined);
-  const nodes = part("nodes");
-  const [links, edges] = [part("links"), part("edges")];
-  if (nodes === undefined && links === undefined && edges === undefined) {
-    throw new RangeError(`the source has no list "nodes", "links" or "edges"; ${contents(parts)}`);
+  const part = async (value: unknown, what: string): Promise<JsonPart> => (isFile(value) ? { bytes: await read(value, what) } : { value });
+  let sendable = true;
+  if (isFile(source)) job.whole = await read(source, "the source");
+  else {
+    const { nodes, links } = listsOf(source);
+    if (nodes !== undefined) job.nodes = await part(nodes, "nodes");
+    if (links !== undefined) job.links = await part(links, "links");
+    // Copying objects to a worker takes the page longer than using them here, in slices.
+    sendable = [job.nodes, job.links].every((each) => each === undefined || "bytes" in each);
   }
-  if (links !== undefined && edges !== undefined) throw new RangeError('the source has both "links" and "edges"; pass one of them');
-
-  const nodeId = columns.id ?? "id";
-  const table = async (value: unknown, file: "nodes" | "links", ids: string[]): Promise<Table> => {
-    // Only the page names addresses: one inside a file read is not followed, nor sent `request`.
-    const list = isFile(value) && !isFile(source) ? await read(value, file) : value;
-    if (!Array.isArray(list)) throw new RangeError(`${file} is not a list; ${contents(list)}`);
-    return tableOf(list, { file, ids, nodeId, maxRows }, pause);
-  };
-  return buildGraph(
-    nodes === undefined ? undefined : await table(nodes, "nodes", [nodeId]),
-    await table(links ?? edges ?? [], "links", [columns.source ?? "source", columns.target ?? "target"]),
-    options,
-    pause,
-  );
+  const size = files.reduce((sum, bytes) => sum + bytes.byteLength, 0);
+  return readAway({
+    job,
+    bytes: files,
+    // Bundlers look for exactly this expression to find the worker's script.
+    start: () => new Worker(new URL("./json-worker.js", import.meta.url), { type: "module" }),
+    choice: sendable && size >= WORKER_BYTES ? worker : false,
+    signal,
+    inPage: readJsonJob,
+    names: { files: "large JSON files", loader: "loadJsonGraph" },
+  });
 }

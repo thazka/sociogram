@@ -12,7 +12,7 @@
 //   #status  element with data-status="ready" once the view is ready
 //   #clicks  number of node clicks, #hover  hovered node index or "none"
 //   .graph   the box that contains the graph
-//   #workbook  file input for an .xlsx of links, #loaded  "<n> nodes" once it is drawn
+//   #file    file input for an .xlsx or .json of links, #loaded  "<n> nodes" once it is drawn
 //   With "search": true in example.json, also a search box over labels "Node <i>"
 //   and #picked, the index of the node picked in it.
 //   With "legend": true, also a type legend of five categories of 80 nodes each
@@ -104,7 +104,7 @@ const packInfo = JSON.parse(packOut.slice(packOut.search(/\[\s*\{\s*"id"/)))[0];
 const tarball = join(packDir, packInfo.filename);
 const packedFiles = packInfo.files.map((f) => f.path);
 check("tarball contains the wasm engine", packedFiles.some((p) => p.endsWith("sociogram_web_bg.wasm")));
-check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline", "loaders/index", "loaders/excel", "loaders/excel-worker", "loaders/json", "loaders/parquet", "loaders/arrow"].every((e) => packedFiles.includes(`dist/${e}.js`)));
+check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline", "loaders/index", "loaders/excel", "loaders/excel-worker", "loaders/json", "loaders/json-worker", "loaders/parquet", "loaders/arrow"].every((e) => packedFiles.includes(`dist/${e}.js`)));
 check("tarball has no sources, tests or secrets", !packedFiles.some((p) => /^(src|test|scripts|node_modules)\//.test(p) || p.endsWith(".env")));
 check(
   "tarball includes both licenses and a README",
@@ -358,9 +358,16 @@ try {
   // Last, because it replaces the graph.
   const book = join(workDir, "links.xlsx");
   writeFileSync(book, await writeXlsxFile([["source", "target"], ["a", "b"], ["b", "c"], ["c", "d"]].map((row) => row.map((value) => ({ value, type: String })))).toBuffer());
-  await (await page.$("#workbook")).uploadFile(book);
-  const drawn = await page.waitForFunction(() => document.querySelector("#loaded").textContent !== "none", { timeout: 30000 }).then(() => page.$eval("#loaded", (e) => e.textContent), String);
-  check("an Excel file is opened, and read in a worker", drawn === "4 nodes" && workers.some((url) => !url.startsWith("blob:")), `${drawn}; workers: ${workers.join(", ")}`);
+  const note = "x".repeat(600); // 2,000 links of these are more than 1 MB
+  const json = join(workDir, "links.json");
+  writeFileSync(json, JSON.stringify(Array.from({ length: 2000 }, (_, i) => ({ source: `n${i}`, target: `n${(i + 1) % 2000}`, note }))));
+  let shows = "none";
+  for (const [what, path, expected] of [["an Excel file", book, "4 nodes"], ["a large JSON file", json, "2000 nodes"]]) {
+    workers.length = 0;
+    await (await page.$("#file")).uploadFile(path);
+    shows = await page.waitForFunction((before) => document.querySelector("#loaded").textContent !== before, { timeout: 30000 }, shows).then(() => page.$eval("#loaded", (e) => e.textContent), String);
+    check(`${what} is opened, and read in a worker`, shows === expected && workers.length === 1 && !workers[0].startsWith("blob:"), `${shows}; workers: ${workers.map((url) => url.slice(0, 120)).join(", ")}`);
+  }
   await sleep(1000);
 
   // Consumers' build tools should not warn about the package (for example a source map that points to files that are not shipped).

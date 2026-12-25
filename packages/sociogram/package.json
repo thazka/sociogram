@@ -22,7 +22,8 @@
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "sideEffects": [
-    "./dist/loaders/excel-worker.js"
+    "./dist/loaders/excel-worker.js",
+    "./dist/loaders/json-worker.js"
   ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -50,6 +51,10 @@
     "./loaders/json": {
       "types": "./dist/loaders/json.d.ts",
       "default": "./dist/loaders/json.js"
+    },
+    "./loaders/json-worker": {
+      "types": "./dist/loaders/json-worker.d.ts",
+      "default": "./dist/loaders/json-worker.js"
     },
     "./loaders/excel": {
       "types": "./dist/loaders/excel.d.ts",

@@ -21,7 +21,7 @@ const code = await esbuild.build({
   },
   bundle: true, format: "iife", platform: "browser", write: false, logLevel: "error",
 });
-const excelWorker = await esbuild.build({ entryPoints: [path.join(pkg, "dist/loaders/excel-worker.js")], bundle: true, format: "iife", platform: "browser", write: false, logLevel: "error" });
+const [excelWorker, jsonWorker] = await Promise.all(["excel", "json"].map(async (name) => (await esbuild.build({ entryPoints: [path.join(pkg, `dist/loaders/${name}-worker.js`)], bundle: true, format: "iife", platform: "browser", write: false, logLevel: "error" })).outputFiles[0].text));
 
 const nodeRows = [["id", "label", "followers"]];
 for (let i = 0; i < NODES; i++) nodeRows.push([`user${i}`, `User number ${i}`, i % 5000]);
@@ -44,7 +44,7 @@ try {
   const page = await browser.newPage();
   await page.goto(`http://127.0.0.1:${PORT}/web/blank.html`);
   await page.addScriptTag({ content: code.outputFiles[0].text });
-  await page.evaluate(`window.__worker = URL.createObjectURL(new Blob([${JSON.stringify(excelWorker.outputFiles[0].text)}]))`);
+  await page.evaluate(`window.__workers = [${JSON.stringify([excelWorker, jsonWorker])}].flat().map((code) => URL.createObjectURL(new Blob([code])))`);
   await page.evaluate(`(async () => {
     window.__files = {
       csv: { nodes: new Blob([${JSON.stringify(csv(nodeRows))}]), links: new Blob([${JSON.stringify(csv(linkRows))}]) },
@@ -85,11 +85,13 @@ try {
     for (const [name, load] of [["parquet", "loadParquetGraph"], ["arrow", "loadArrowGraph"]]) {
       console.log(name, await page.evaluate(`(async () => { const [nodes, links] = window.__files.${name}; return { MB: +((nodes.size + links.size) / 1e6).toFixed(1), ...(await window.__measure(() => window.__loaders.${load}({ nodes, links }))) }; })()`));
     }
-    console.log("JSON ", await page.evaluate(`window.__measure(() => window.__loaders.loadJsonGraph(window.__files.json))`));
-    console.log("JSON, IDs of 19 digits", await page.evaluate(`window.__measure(() => window.__loaders.loadJsonGraph(window.__files.longIds))`));
+    for (const [name, worker] of [["", "() => new Worker(window.__workers[1])"], [", worker: false", "false"]]) {
+      console.log(`JSON${name}`, await page.evaluate(`window.__measure(() => window.__loaders.loadJsonGraph(window.__files.json, { worker: ${worker} }))`));
+      console.log(`JSON, IDs of 19 digits${name}`, await page.evaluate(`window.__measure(() => window.__loaders.loadJsonGraph(window.__files.longIds, { worker: ${worker} }))`));
+    }
     console.log("JSON, objects", await page.evaluate(`(async () => { const parsed = JSON.parse(await window.__files.json.text()); return window.__measure(() => window.__loaders.loadJsonGraph(parsed)); })()`));
     if (process.argv.includes("--no-excel")) continue;
-    for (const [name, worker] of [["Excel", "() => new Worker(window.__worker)"], ["Excel, worker: false", "false"]]) {
+    for (const [name, worker] of [["Excel", "() => new Worker(window.__workers[0])"], ["Excel, worker: false", "false"]]) {
       console.log(name, await page.evaluate(`window.__measure(() => window.__loaders.loadExcelGraph({ nodes: { file: window.__files.xlsx, sheet: "nodes" }, links: { file: window.__files.xlsx, sheet: "links" }, worker: ${worker} }))`));
     }
   }

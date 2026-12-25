@@ -5,7 +5,7 @@ import { frameChecks } from "./smoke-frames.mjs";
 import { searchChecks } from "./smoke-search.mjs";
 import { hoverChecks } from "./smoke-hover.mjs";
 import { loaderChecks } from "./smoke-loaders.mjs";
-import { excelWorkerChecks } from "./smoke-excel.mjs";
+import { workerChecks } from "./smoke-workers.mjs";
 import { searchBoxChecks } from "./smoke-search-box.mjs";
 import { legendChecks } from "./smoke-legend.mjs";
 import { histogramChecks } from "./smoke-histogram.mjs";
@@ -1015,7 +1015,7 @@ try {
   await searchChecks(page, check, sleep);
   await hoverChecks(page, check, sleep);
   await loaderChecks(page, check);
-  await excelWorkerChecks(page, check);
+  await workerChecks(page, check);
   await searchBoxChecks(page, check, sleep);
   await legendChecks(page, check, sleep);
   await histogramChecks(page, check, sleep);

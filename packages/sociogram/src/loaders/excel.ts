@@ -1,9 +1,9 @@
 // `sociogram/loaders/excel`: a graph from .xlsx files. Needs `read-excel-file`.
 
 import type { ExcelJob, SheetRef } from "./excel-read.js";
-import { readInWorker, WorkerUnavailable } from "./excel-remote.js";
 import { checkBuildOptions } from "./graph.js";
-import { DEFAULT_MAX_ROWS, knownKeys, limit, pacer } from "./options.js";
+import { DEFAULT_MAX_ROWS, knownKeys, limit } from "./options.js";
+import { checkWorker, readAway, type WorkerChoice } from "./remote.js";
 import { bytesOf, isAddress, type FetchOptions, type FileSource } from "./source.js";
 import type { LoadedGraph, LoadOptions } from "./types.js";
 import { unzippedBytes } from "./zip-size.js";
@@ -32,7 +32,7 @@ export interface LoadExcelInput extends LoadOptions {
    * and the worker is ended afterwards. Its script is
    * `import "sociogram/loaders/excel-worker"`.
    */
-  worker?: false | (() => Worker);
+  worker?: WorkerChoice;
 }
 
 function source(value: ExcelSource, what: string): { file: FileSource; sheet: string | number } {
@@ -41,15 +41,6 @@ function source(value: ExcelSource, what: string): { file: FileSource; sheet: st
   const { file, sheet = 1 } = value;
   if (typeof sheet !== "string" && typeof sheet !== "number") throw new RangeError(`${what}: sheet must be a name or a number`);
   return { file, sheet };
-}
-
-let warned = false;
-
-/** Say once that workbooks hold the page here, and what to do about it. */
-function warn(reason: string): void {
-  if (warned) return;
-  warned = true;
-  console.warn(`sociogram: the worker that reads Excel files could not be started (${reason}), so they are read in the page, which stands still meanwhile. Pass \`worker\` to loadExcelGraph: a function that starts it, or false to accept this.`);
 }
 
 /**
@@ -61,7 +52,7 @@ export async function loadExcelGraph(input: LoadExcelInput): Promise<LoadedGraph
   knownKeys(input, KEYS, "loadExcelGraph");
   checkBuildOptions(input);
   const { signal, request, worker } = input;
-  if (worker !== undefined && worker !== false && typeof worker !== "function") throw new RangeError("worker must be false or a function that returns a Worker");
+  checkWorker(worker);
   const maxBytes = limit(input.maxBytes, DEFAULT_MAX_BYTES, "maxBytes");
   const maxUnzipped = limit(input.maxUnzippedBytes, DEFAULT_MAX_UNZIPPED, "maxUnzippedBytes");
   const maxRows = limit(input.maxRows, DEFAULT_MAX_ROWS, "maxRows");
@@ -88,16 +79,15 @@ export async function loadExcelGraph(input: LoadExcelInput): Promise<LoadedGraph
   // `columns` is copied because a framework's reactive object cannot be sent.
   const job: ExcelJob = { books, nodes, links, maxRows, columns: { ...input.columns }, decimal: input.decimal };
 
-  signal?.throwIfAborted();
-  if (worker !== false && (worker !== undefined || typeof Worker !== "undefined")) {
-    try {
-      return await readInWorker(job, worker, signal);
-    } catch (error) {
-      if (!(error instanceof WorkerUnavailable)) throw error;
-      warn(error.message);
-    }
-  }
-  // Only fetched where it is needed: the worker has a copy of its own.
-  const { readExcelJob } = await import("./excel-read.js");
-  return readExcelJob(job, pacer(signal));
+  return readAway({
+    job,
+    bytes: books,
+    // Bundlers look for exactly this expression to find the worker's script.
+    start: () => new Worker(new URL("./excel-worker.js", import.meta.url), { type: "module" }),
+    choice: worker,
+    signal,
+    // Only fetched where it is needed: the worker has a copy of its own.
+    inPage: async (...args) => (await import("./excel-read.js")).readExcelJob(...args),
+    names: { files: "Excel files", loader: "loadExcelGraph" },
+  });
 }

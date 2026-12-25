@@ -2,6 +2,7 @@ import { Component, CUSTOM_ELEMENTS_SCHEMA, signal } from '@angular/core';
 import { defineSociogramElement } from 'sociogram/element';
 import type { SociogramErrorDetail } from 'sociogram/element';
 import { loadExcelGraph } from 'sociogram/loaders/excel';
+import { loadJsonGraph } from 'sociogram/loaders/json';
 import { communityGraph } from './graph';
 
 // Register <sociogram-view> once, in the browser. (With server-side rendering,
@@ -28,16 +29,15 @@ export class App {
     this.shown.update((shown) => !shown);
   }
 
-  // A sheet with the columns "source" and "target" replaces the graph.
+  // Links with a "source" and a "target" replace the graph. Excel and large JSON files are
+  // read in a web worker; Angular bundles only workers that the app itself starts.
   protected async open(event: Event): Promise<void> {
     const file = (event.target as HTMLInputElement).files?.[0];
     if (!file) return;
     try {
-      const { data } = await loadExcelGraph({
-        links: file,
-        // Angular bundles only workers that the app itself starts.
-        worker: () => new Worker(new URL('./excel.worker', import.meta.url), { type: 'module' }),
-      });
+      const { data } = file.name.endsWith('.json')
+        ? await loadJsonGraph(file, { worker: () => new Worker(new URL('./json.worker', import.meta.url), { type: 'module' }) })
+        : await loadExcelGraph({ links: file, worker: () => new Worker(new URL('./excel.worker', import.meta.url), { type: 'module' }) });
       this.graph.set(data);
       this.loaded.set(`${data.nodeCount} nodes`);
     } catch (error) {

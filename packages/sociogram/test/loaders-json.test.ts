@@ -1,7 +1,9 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadGraph } from "../src/loaders/index.js";
 import { parseJson } from "../src/loaders/json-table.js";
 import { loadJsonGraph, type JsonSource, type LoadJsonOptions } from "../src/loaders/json.js";
+import { readAway } from "../src/loaders/remote.js";
+import { StandIn, standIns } from "./worker-stand-in.js";
 
 const file = (value: unknown) => new Blob([typeof value === "string" ? value : JSON.stringify(value)]);
 const edges = (g: Awaited<ReturnType<typeof loadJsonGraph>>) => [...g.data.edges];
@@ -120,7 +122,8 @@ describe("loadJsonGraph", () => {
     const stop = new AbortController();
     const many = Array.from({ length: 200_000 }, (_, i) => ({ source: i, target: i + 1 }));
     const load = loadJsonGraph(many, { signal: stop.signal });
-    stop.abort(new Error("enough"));
+    // Not at once: in the middle of the work, which gives the page a turn now and then.
+    setTimeout(() => stop.abort(new Error("enough")), 5);
     await expect(load).rejects.toThrow("enough");
   });
 });
@@ -157,5 +160,104 @@ describe("addresses", () => {
     await expect(loadJsonGraph("/endless", { maxBytes: 100 })).rejects.toThrow(/maxBytes/);
     expect(cancelled).toHaveBeenCalled();
     expect(sent).toBeLessThan(10);
+  });
+});
+
+describe("the JSON worker", () => {
+  const MB = 1024 * 1024;
+  const make = standIns(() => import("../src/loaders/json-worker.js"));
+  const warn = vi.spyOn(console, "warn");
+  /** The text, made this many bytes long with blanks. */
+  const sized = (text: string, bytes: number) => new Blob([text, " ".repeat(bytes - text.length)]);
+  const nodes = '[{"id":1234567890123456789,"label":"Siti","at":{"city":"Bogor"},"score":1.5},{"id":1234567890123456788,"label":"Joko"}]';
+  const links = '[{"from":1234567890123456789,"to":1234567890123456788,"kind":"follow","weight":2},{"from":1234567890123456789,"to":3}]';
+  const columns = { source: "from", target: "to" };
+
+  beforeEach(() => {
+    StandIn.started = [];
+    warn.mockReset();
+  });
+
+  it("gives the same graph as the page does, IDs of 19 digits apart", async () => {
+    const whole = `{"nodes":${nodes},"edges":${links}}`;
+    for (const [source, moved] of [
+      [sized(whole, MB), 1],
+      [{ nodes: sized(nodes, MB), links: file(links) }, 2],
+      [{ links: sized(links, MB) }, 1],
+    ] as const) {
+      const page = await loadJsonGraph(source, { columns, worker: false });
+      expect(StandIn.started).toHaveLength(0);
+      const g = await loadJsonGraph(source, { columns: new Proxy(columns, {}), worker: make() });
+      expect(g).toEqual(page);
+      expect(g.ids.slice(0, 2)).toEqual(["1234567890123456789", "1234567890123456788"]);
+      expect(StandIn.started.map((w) => [w.ended, w.moved])).toEqual([[true, moved]]);
+      StandIn.started = [];
+    }
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("is used from 1 MB on, for files only", async () => {
+    const used = async (source: JsonSource) => {
+      StandIn.started = [];
+      await loadJsonGraph(source, { columns, worker: make() });
+      return StandIn.started.length;
+    };
+    expect(await used(sized(links, MB - 1))).toBe(0);
+    expect(await used(sized(links, MB))).toBe(1);
+    expect(await used({ nodes: sized(nodes, MB / 2), links: sized(links, MB / 2) })).toBe(1);
+    expect(await used({ nodes: sized(nodes, MB), links: [{ from: "a", to: "b" }] })).toBe(0);
+    expect(await used({ nodes: [{ id: "a" }], links: sized(links, MB) })).toBe(0);
+  });
+
+  it("is the package's own where there are workers", async () => {
+    let asked: unknown[] = [];
+    vi.stubGlobal("Worker", class extends StandIn {
+      constructor(...given: unknown[]) {
+        super("real", () => import("../src/loaders/json-worker.js"));
+        asked = given;
+      }
+    });
+    await loadJsonGraph(sized(links, MB), { columns });
+    expect(String(asked[0])).toMatch(/loaders\/json-worker\.js$/);
+    expect(asked[1]).toEqual({ type: "module" });
+  });
+
+  it("reports what is wrong with a file as the page does", async () => {
+    for (const [text, options, problem] of [
+      ["{", {}, /the source is not valid JSON/],
+      ['{"data":[]}', {}, /has no list "nodes", "links" or "edges"; it has: data/],
+      ['{"nodes":"https://elsewhere.example/steal"}', {}, /nodes is not a list/],
+      [links, { maxRows: 1 }, /maxRows/],
+    ] as const) {
+      for (const worker of [false, make()] as const) {
+        const error = await loadJsonGraph(sized(text, MB), { ...options, worker }).catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(RangeError);
+        expect(String(error)).toMatch(problem);
+      }
+    }
+    expect(StandIn.started).toHaveLength(4);
+  });
+
+  it("leaves the work to the page, with one warning, where it cannot start", async () => {
+    for (let i = 0; i < 2; i++) expect((await loadJsonGraph(sized(links, MB), { columns, worker: make("missing") })).ids).toHaveLength(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0])).toMatch(/large JSON files .* loadJsonGraph/);
+  });
+
+  it("is not started for a load that was given up before", async () => {
+    const [start, inPage] = [vi.fn(), vi.fn()];
+    const signal = AbortSignal.abort(new Error("enough"));
+    await expect(readAway({ job: {}, bytes: [], start, choice: start, signal, inPage, names: { files: "", loader: "" } })).rejects.toThrow("enough");
+    expect([start, inPage].map((f) => f.mock.calls.length)).toEqual([0, 0]);
+  });
+
+  it("ends when the load is given up, and refuses a wrong worker option", async () => {
+    const stop = new AbortController();
+    const load = loadJsonGraph(sized(links, MB), { signal: stop.signal, worker: make("silent") });
+    await vi.waitFor(() => expect(StandIn.started).toHaveLength(1));
+    stop.abort(new Error("enough"));
+    await expect(load).rejects.toThrow("enough");
+    expect(StandIn.started[0]?.ended).toBe(true);
+    await expect(loadJsonGraph([], { worker: true as never })).rejects.toThrow(/worker must be/);
   });
 });

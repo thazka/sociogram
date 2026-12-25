@@ -2,9 +2,9 @@
 // read real .xlsx files.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ExcelAnswer } from "../src/loaders/excel-messages.js";
 import { loadExcelGraph } from "../src/loaders/excel.js";
 import { unzippedBytes } from "../src/loaders/zip-size.js";
+import { StandIn, standIns } from "./worker-stand-in.js";
 
 const { read } = vi.hoisted(() => ({ read: vi.fn() }));
 vi.mock("read-excel-file/universal-single-thread", () => ({ default: read }));
@@ -65,45 +65,7 @@ describe("loadExcelGraph", () => {
 });
 
 describe("the Excel worker", () => {
-  type Scope = { onmessage?: (event: { data: unknown }) => unknown; postMessage(answer: ExcelAnswer, move?: ArrayBuffer[]): void };
-  /** Runs the worker's real script here, with copies of all messages, as between threads. */
-  class StandIn {
-    static started: StandIn[] = [];
-    onmessage: ((event: { data: ExcelAnswer }) => void) | null = null;
-    onerror: ((event: { message: string; preventDefault(): void }) => void) | null = null;
-    ended = false;
-    moved = 0;
-    answers: ExcelAnswer[] = [];
-    scope: Scope = {
-      postMessage: (answer, move = []) => {
-        const data = structuredClone(answer, { transfer: move });
-        this.answers.push(data);
-        setTimeout(() => this.ended || this.onmessage?.({ data }));
-      },
-    };
-    constructor(public script: "real" | "missing" | "silent" | "dies" = "real") {
-      StandIn.started.push(this);
-      if (script === "missing") setTimeout(() => this.fail(""));
-      if (script === "dies") this.scope.postMessage({ kind: "ready" });
-      if (script === "real") {
-        vi.stubGlobal("self", this.scope);
-        vi.resetModules();
-        void import("../src/loaders/excel-worker.js");
-      }
-    }
-    fail(message: string) {
-      this.onerror?.({ message, preventDefault: () => {} });
-    }
-    postMessage(job: unknown, move: ArrayBuffer[]) {
-      this.moved = move.length;
-      const data = structuredClone(job, { transfer: move });
-      setTimeout(() => (this.script === "dies" ? this.fail("out of memory") : this.scope.onmessage?.({ data })));
-    }
-    terminate() {
-      this.ended = true;
-    }
-  }
-  const make = (script?: StandIn["script"]) => () => new StandIn(script) as unknown as Worker;
+  const make = standIns(() => import("../src/loaders/excel-worker.js"));
   const both = { nodes: { file, sheet: "akun" }, links: { file, sheet: "relasi" }, columns: { label: "nama" } };
   const warn = vi.spyOn(console, "warn");
 
@@ -145,7 +107,7 @@ describe("the Excel worker", () => {
     let asked: unknown[] = [];
     vi.stubGlobal("Worker", class extends StandIn {
       constructor(...given: unknown[]) {
-        super();
+        super("real", () => import("../src/loaders/excel-worker.js"));
         asked = given;
       }
     });

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef } from "vue";
 import { loadExcelGraph } from "sociogram/loaders/excel";
+import { loadJsonGraph } from "sociogram/loaders/json";
 import { Sociogram } from "sociogram/vue";
 import { SociogramSearch } from "sociogram/vue/search";
 import { SociogramTypeColorLegend } from "sociogram/vue/legend";
@@ -25,12 +26,12 @@ const brushed = ref<number>();
 const played = ref<number>();
 const loaded = ref("none");
 
-// A sheet with the columns "source" and "target" replaces the graph. It is read in a web worker.
+// Links with a "source" and a "target" replace the graph. Excel and large JSON files are read in a web worker.
 async function open(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0];
   if (!file) return;
   try {
-    const { data } = await loadExcelGraph({ links: file });
+    const { data } = file.name.endsWith(".json") ? await loadJsonGraph(file) : await loadExcelGraph({ links: file });
     graph.value = data;
     loaded.value = `${data.nodeCount} nodes`;
   } catch (error) {
@@ -53,7 +54,7 @@ function toggle() {
     clicks: <span id="clicks">{{ clicks }}</span> hover: <span id="hover">{{ hover ?? "none" }}</span> picked: <span id="picked">{{ picked ?? "none" }}</span> legend: <span id="legend">{{ inLegend ?? "none" }}</span> brushed: <span id="brushed">{{ brushed ?? "none" }}</span> played: <span id="played">{{ played ?? "none" }}</span>
   </p>
   <p>
-    <label>Open links from Excel: <input id="workbook" type="file" accept=".xlsx" @change="open" /></label>
+    <label>Open links from Excel or JSON: <input id="file" type="file" accept=".xlsx,.json" @change="open" /></label>
     loaded: <span id="loaded">{{ loaded }}</span>
   </p>
   <SociogramSearch :view="view" style="width: 260px; margin-bottom: 8px" @select="({ index }) => (picked = index)" />

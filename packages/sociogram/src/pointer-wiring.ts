@@ -6,6 +6,7 @@ import { DomOverlay } from "./overlay.js";
 import { adaptEngine } from "./pointer-engine.js";
 import { PointerMachine } from "./pointer.js";
 import type { PointerConfig, PointerHooks } from "./pointer.js";
+import { Pointers } from "./pointers.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
 type Listen = <T extends EventTarget>(
@@ -24,6 +25,8 @@ export interface PointerWiring {
   toCanvas(e: { clientX: number; clientY: number }): { x: number; y: number };
   /** Adds a listener that is removed again when the view is destroyed. */
   listen: Listen;
+  /** Something to undo when the view is destroyed. */
+  undo(fn: () => void): void;
   /** The pointer moved over the canvas; `gesture` is true while a press is being handled. */
   onPointerMove(pointer: { x: number; y: number }, gesture: boolean): void;
   /** The pointer left the canvas. */
@@ -38,6 +41,7 @@ export function wirePointer(w: PointerWiring): { machine: PointerMachine; overla
     clientY: e.clientY,
     shiftKey: e.shiftKey,
     altKey: e.altKey,
+    touch: e.pointerType === "touch",
   });
   const overlay = new DomOverlay(document);
   const machine = new PointerMachine({
@@ -48,22 +52,31 @@ export function wirePointer(w: PointerWiring): { machine: PointerMachine; overla
     hooks: w.hooks,
   });
 
+  const pointers = new Pointers(machine);
+
+  // Or the browser takes the fingers to scroll or zoom the page. What the page
+  // says about it itself stays.
+  if (getComputedStyle(canvas).touchAction === "auto") {
+    const before = canvas.style.touchAction;
+    canvas.style.touchAction = "none";
+    w.undo(() => (canvas.style.touchAction = before));
+  }
+
   w.listen(canvas, "pointerdown", (e: PointerEvent) => {
-    if (e.button !== 0 || !e.isPrimary) return; // left button or first touch only
-    canvas.setPointerCapture(e.pointerId);
-    machine.down(toInput(e));
+    if (e.button !== 0) return; // left button, or a finger
+    if (pointers.down(e.pointerId, toInput(e))) canvas.setPointerCapture(e.pointerId);
   });
   w.listen(canvas, "pointermove", (e: PointerEvent) => {
     w.onPointerMove(w.toCanvas(e), machine.busy);
-    if (machine.busy) machine.move(toInput(e));
+    pointers.move(e.pointerId, toInput(e));
   });
   w.listen(canvas, "pointerup", (e: PointerEvent) => {
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
-    machine.up(toInput(e));
+    pointers.up(e.pointerId, toInput(e));
   });
-  w.listen(canvas, "pointercancel", () => machine.cancel());
-  w.listen(canvas, "lostpointercapture", () => machine.cancel());
-  w.listen(window, "blur", () => machine.cancel());
+  w.listen(canvas, "pointercancel", (e: PointerEvent) => pointers.lost(e.pointerId));
+  w.listen(canvas, "lostpointercapture", (e: PointerEvent) => pointers.lost(e.pointerId));
+  w.listen(window, "blur", () => pointers.clear());
   w.listen(canvas, "pointerleave", () => w.onLeave());
   return { machine, overlay };
 }

@@ -14,6 +14,10 @@ export type SelectOp = "replace" | "add" | "remove";
 
 /** Pointer movement (CSS pixels) below which a press counts as a click. */
 export const CLICK_SLOP = 4;
+/** The same for a finger, which is never still. */
+export const TOUCH_SLOP = 10;
+/** Fingers closer than this (CSS pixels) count as this far apart, so that they cannot zoom without end. */
+const MIN_SPREAD = 10;
 /** CSS pixels between stored lasso points. */
 export const MIN_LASSO_STEP = 2;
 /** A longer lasso path stops growing (the engine caps polygons too). */
@@ -28,6 +32,8 @@ export interface PointerInput {
   clientY: number;
   shiftKey: boolean;
   altKey: boolean;
+  /** A finger, not a mouse or a pen. */
+  touch: boolean;
 }
 
 export interface PointerEngine {
@@ -41,6 +47,8 @@ export interface PointerEngine {
   endDrag(): void;
   /** Pan by canvas pixels. */
   panBy(dx: number, dy: number): void;
+  /** Zoom around a canvas position. */
+  zoomAt(factor: number, x: number, y: number): void;
   selectRect(x0: number, y0: number, x1: number, y1: number, op: SelectOp): void;
   selectPolygon(xy: Float32Array, op: SelectOp): void;
   selectAt(x: number, y: number, neighbours: boolean, op: SelectOp): "none" | "node" | "link" | "ignored";
@@ -83,7 +91,16 @@ export interface PointerDeps {
   scale: () => number;
 }
 
-type State = "idle" | "pressed" | "panning" | "dragging" | "selecting";
+type State = "idle" | "pressed" | "panning" | "dragging" | "selecting" | "pinching";
+
+const slopOf = (e: PointerInput): number => (e.touch ? TOUCH_SLOP : CLICK_SLOP);
+
+/** The middle of two fingers in canvas pixels, and how far apart they are in CSS pixels. */
+const pairOf = (a: PointerInput, b: PointerInput) => ({
+  x: (a.x + b.x) / 2,
+  y: (a.y + b.y) / 2,
+  spread: Math.max(Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), MIN_SPREAD),
+});
 
 const opOf = (e: PointerInput): SelectOp => (e.shiftKey ? "add" : e.altKey ? "remove" : "replace");
 
@@ -93,6 +110,7 @@ export class PointerMachine {
   #last: PointerInput | undefined;
   #start: PointerInput | undefined;
   #moved = 0;
+  #pair: ReturnType<typeof pairOf> | undefined;
   #node = -1;
   #pending = -1; // node under the press, while it may still turn out to be a click
   #path: Array<[number, number]> = []; // canvas pixels
@@ -129,11 +147,15 @@ export class PointerMachine {
     if (this.#state === "idle" || last === undefined) return;
     const dx = e.clientX - last.clientX;
     const dy = e.clientY - last.clientY;
-    this.#moved += Math.abs(dx) + Math.abs(dy);
+    // A finger trembles where it is, so for it only the way from the start counts.
+    if (!e.touch) this.#moved += Math.abs(dx) + Math.abs(dy);
+    else if (this.#start) this.#moved = Math.max(this.#moved, Math.hypot(e.clientX - this.#start.clientX, e.clientY - this.#start.clientY));
     this.#last = e;
+    // A tap must not shift the graph.
+    if (e.touch && this.#moved < TOUCH_SLOP) return;
     const { engine, overlay, hooks, config, scale } = this.#d;
     if (this.#state === "pressed") {
-      if (this.#moved < CLICK_SLOP) return;
+      if (this.#moved < slopOf(e)) return;
       const start = this.#start;
       const hit = start === undefined ? -1 : engine.beginDrag(start.x, start.y);
       if (start !== undefined && hit >= 0) {
@@ -180,14 +202,14 @@ export class PointerMachine {
       engine.endDrag();
       hooks.dragEnd(this.#node, wx, wy);
       this.#reset();
-      if (moved < CLICK_SLOP) this.#click(e);
+      if (moved < slopOf(e)) this.#click(e);
     } else if (state === "selecting" && start !== undefined) {
       const tool = config().tool;
       // The release position closes the path.
       const path: Array<[number, number]> = [...this.#path, [e.x, e.y]];
       overlay.hide();
       this.#reset();
-      if (moved < CLICK_SLOP) {
+      if (moved < slopOf(e)) {
         this.#click(e);
       } else if (tool === "rectangle") {
         engine.selectRect(start.x, start.y, e.x, e.y, opOf(e));
@@ -198,8 +220,32 @@ export class PointerMachine {
       }
     } else {
       this.#reset();
-      if (moved < CLICK_SLOP) this.#click(e);
+      if (moved < slopOf(e)) this.#click(e);
     }
+  }
+
+  /**
+   * Two fingers are down, or have moved: the graph under them stays under
+   * them. The first call ends what one finger was doing.
+   */
+  pinch(a: PointerInput, b: PointerInput): void {
+    const pair = pairOf(a, b);
+    const last = this.#pair;
+    if (last === undefined) this.cancel();
+    else {
+      this.#d.engine.panBy(pair.x - last.x, pair.y - last.y);
+      this.#d.engine.zoomAt(pair.spread / last.spread, pair.x, pair.y);
+    }
+    this.#state = "pinching";
+    this.#pair = pair;
+  }
+
+  /** One finger is left of two: it pans on, and lifting it is not a click. */
+  panOn(e: PointerInput): void {
+    this.cancel();
+    this.#state = "panning";
+    this.#start = this.#last = e;
+    this.#moved = Number.POSITIVE_INFINITY;
   }
 
   cancel(): void {
@@ -216,6 +262,7 @@ export class PointerMachine {
   #reset(): void {
     this.#state = "idle";
     this.#last = this.#start = undefined;
+    this.#pair = undefined;
     this.#node = -1;
     this.#pending = -1;
     this.#path = [];

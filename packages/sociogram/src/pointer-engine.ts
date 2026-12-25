@@ -14,6 +14,7 @@ export function adaptEngine(engine: Sociogram): PointerEngine {
     dragTo: (x, y) => engine.drag_to(x, y),
     endDrag: () => engine.end_drag(),
     panBy: (dx, dy) => engine.pan_by(dx, dy),
+    zoomAt: (factor, x, y) => engine.zoom_at(factor, x, y),
     selectRect: (x0, y0, x1, y1, op) => engine.select_rect(x0, y0, x1, y1, OP_CODE[op]),
     selectPolygon: (xy, op) => engine.select_polygon(xy, OP_CODE[op]),
     selectAt: (x, y, neighbours, op) => HITS[engine.select_at(x, y, neighbours, OP_CODE[op])] ?? "none",

@@ -9,6 +9,7 @@ const at = (x: number, y: number, extra: Partial<PointerInput> = {}): PointerInp
   clientY: y,
   shiftKey: false,
   altKey: false,
+  touch: false,
   ...extra,
 });
 
@@ -20,6 +21,7 @@ function setup(config: Partial<PointerConfig> = {}) {
     dragTo: vi.fn(),
     endDrag: vi.fn(),
     panBy: vi.fn(),
+    zoomAt: vi.fn(),
     selectRect: vi.fn(),
     selectPolygon: vi.fn(),
     selectAt: vi.fn((): "none" | "node" | "link" | "ignored" => "none"),

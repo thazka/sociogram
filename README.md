@@ -97,7 +97,15 @@ view.on("nodeDragEnd", ({ index, x, y }) => console.log(index, x, y)); // world 
 - A selection with nothing in it still dims everything. `clearSelection()` removes the dimming.
 - Index lists are validated: an unknown, fractional or negative index throws a `RangeError` and changes nothing. New data (`setData`) clears pins and selection.
 - In the wrappers: `dragNodes`, `pinnedNodes` and `selectionTool` are props (keep the `pinnedNodes` array reference stable; a new array re-applies the pins), and `selectionChange`, `nodeDragStart`, `nodeDrag`, `nodeDragEnd` are events (`onSelectionChange` and so on in React, lower case on the Web Component). `dragHeat`, `clickSelection` and `dimUnselected` go in `options` and are read when the view is created.
-- Limits: picking and selection use a position snapshot that can lag the GPU by a few frames while the layout is running, so a node can jump slightly when a drag starts; "single" variants of area selection are not exposed; touch gestures (pinch) and keyboard selection are not implemented.
+- Limits: picking and selection use a position snapshot that can lag the GPU by a few frames while the layout is running, so a node can jump slightly when a drag starts; "single" variants of area selection are not exposed; keyboard selection is not implemented.
+
+## Touch screens and touchpads
+
+- One finger does what the mouse does: it pans, drags a node, or draws the selection. Two fingers pan and zoom together, and what is under them stays under them. A second finger ends what the first was doing: a dragged node is put down, and nothing is clicked or selected.
+- A finger is never still, so a tap may move up to 10 CSS pixels and is still a click (4 for a mouse or a pen).
+- A pinch on a touchpad zooms the graph, not the page.
+- **The page does not scroll from the canvas.** The view sets `touch-action: none` on its canvas and puts the old value back in `destroy()`. If your CSS gives the canvas another `touch-action`, the view leaves it alone: with `pan-y`, a finger that moves up or down scrolls the page past the graph.
+- Tested with simulated fingers in desktop Chrome, not on a real phone or tablet.
 
 ## Controlling the simulation
 
@@ -162,7 +170,7 @@ view.on("cameraChange", ({ x, y, zoom }) => {});       // once per drawn frame i
 const png = await view.screenshot({ scale: 2 });       // twice as many pixels, same view
 ```
 
-- **The user wins.** Panning, zooming with the wheel or dragging a node stops a running animation where it is, with no jump.
+- **The user wins.** Panning, zooming with the wheel or two fingers, or dragging a node stops a running animation where it is, with no jump.
 - **The target is fixed when you call.** A fit uses the node positions at that moment. While the layout is still moving the graph, the nodes keep moving after the camera has arrived, so fit again (or wait for `simulationEnd`) when the layout has settled.
 - **Padding** is a fraction of the viewport on each side, from 0 up to, not including, 0.5. The automatic fit after `setData` still keeps a fixed 40 pixels.
 - **Behaviour change.** `fitView()` used to jump; it now animates. Use `{ duration: 0 }` for the old behaviour. Any camera call turns the automatic fit off.

@@ -437,6 +437,7 @@ export class SociogramView extends DataMethods {
       },
       toCanvas: (e) => canvasPoint(this.#canvas, e),
       listen: (target, type, fn, options) => this.#listen(target, type, fn, options),
+      undo: (fn) => this.#cleanup.push(fn),
       onPointerMove: (pointer, gesture) => {
         this.#pointer = pointer;
         if (!gesture) this.#hoverDirty = true;

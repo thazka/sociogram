@@ -37,6 +37,8 @@ struct Inner {
     /// that takes `inner_mut` (so a forgotten one costs a redraw, never a stale
     /// picture); only `frame` clears it, once a frame was presented.
     dirty: bool,
+    /// The canvas was emptied, as resizing does: it must be drawn at once.
+    blank: bool,
 }
 
 /// A graph view bound to one canvas.
@@ -99,6 +101,7 @@ impl Sociogram {
                 config,
                 scene,
                 dirty: true,
+                blank: true,
             }),
         })
     }
@@ -160,6 +163,7 @@ impl Sociogram {
         inner.config.width = width.max(1);
         inner.config.height = height.max(1);
         inner.surface.configure(&inner.ctx.device, &inner.config);
+        inner.blank = true;
         inner
             .scene
             .resize(inner.config.width as f32, inner.config.height as f32);
@@ -169,12 +173,13 @@ impl Sociogram {
     /// Run layout steps and draw one frame, but only when the picture changes:
     /// something was changed through this API, or the layout is moving nodes.
     /// A still graph costs no GPU work and leaves the canvas as it is, and so
-    /// does a layout step that is not finished (see `awaits_layout`). Returns
+    /// does a GPU that is behind with earlier work (see `awaits_gpu`). Returns
     /// whether a frame was presented. `now` is a monotonic time in milliseconds
     /// (the `requestAnimationFrame` timestamp) that drives camera animations.
     pub fn frame(&mut self, now: f64) -> Result<bool, JsError> {
         let inner = self.inner_quiet()?;
-        if !inner.dirty && (!inner.scene.is_animating() || inner.scene.awaits_layout()) {
+        let changes = inner.dirty || inner.scene.is_animating();
+        if !inner.blank && (!changes || inner.scene.awaits_gpu(inner.dirty)) {
             return Ok(false);
         }
         inner.scene.advance_camera(now);
@@ -187,11 +192,13 @@ impl Sociogram {
                     .frame(&inner.ctx.device, &inner.ctx.queue, &view);
                 inner.ctx.queue.present(texture);
                 inner.dirty = false;
+                inner.blank = false;
                 Ok(true)
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
                 inner.surface.configure(&inner.ctx.device, &inner.config);
                 inner.dirty = true;
+                inner.blank = true;
                 Ok(false)
             }
             // Timeout, occluded, validation errors: try again next frame.
@@ -202,10 +209,12 @@ impl Sociogram {
         }
     }
 
-    /// After a `frame` that drew nothing: true while the layout is running and
-    /// its step is still on the GPU, false when the picture is still.
-    pub fn awaits_layout(&self) -> bool {
-        self.inner.as_ref().is_some_and(|i| i.scene.awaits_layout())
+    /// After a `frame` that drew nothing: true when there will be something to
+    /// draw once the GPU is done with earlier work, false when the picture is still.
+    pub fn awaits_gpu(&self) -> bool {
+        self.inner
+            .as_ref()
+            .is_some_and(|i| i.scene.awaits_gpu(i.dirty))
     }
 
     pub fn pan_by(&mut self, dx: f32, dy: f32) -> Result<(), JsError> {

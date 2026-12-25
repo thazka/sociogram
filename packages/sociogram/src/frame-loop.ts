@@ -39,8 +39,8 @@ export function startFrameLoop(host: FrameLoopHost): () => void {
         lastDrawAt = now;
         snapshotDue = true;
       }
-      // Skipped until the GPU finishes a layout step: neither drawn nor still.
-      const waiting = !drew && engine.awaits_layout();
+      // Skipped until the GPU is done with earlier work: neither drawn nor still.
+      const waiting = !drew && engine.awaits_gpu();
       if (!drew && !waiting) lastDrawAt = undefined;
       host.afterFrame();
       if (host.engine() === undefined) return;

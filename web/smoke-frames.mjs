@@ -8,15 +8,25 @@ export async function frameChecks(page, check, sleep) {
     const nextFrame = () => new Promise((r) => requestAnimationFrame(r));
     const own = GPUCanvasContext.prototype.getCurrentTexture;
     let draws = 0, steps = 0;
-    GPUCanvasContext.prototype.getCurrentTexture = function () { draws++; return own.call(this); };
+    const drawnAt = new Set();
+    GPUCanvasContext.prototype.getCurrentTexture = function () { draws++; drawnAt.add(document.timeline.currentTime); return own.call(this); };
     const off = v.on("simulationTick", () => steps++);
+    // The engine asks once after each layout step and once after each frame.
+    const ownDone = GPUQueue.prototype.onSubmittedWorkDone;
+    let unfinished = 0, most = 0, held;
+    GPUQueue.prototype.onSubmittedWorkDone = function () {
+      most = Math.max(most, ++unfinished);
+      const done = held === undefined ? ownDone.call(this) : held;
+      done.then(() => unfinished--);
+      return done;
+    };
     // Until 30 steps were made, or 600 frames went by.
     const count = async (each) => {
       await nextFrame();
-      draws = steps = 0;
+      draws = steps = most = 0;
       let frames = 0;
       for (; steps < 30 && frames < 600; frames++) { each?.(frames); await nextFrame(); }
-      return { frames, draws, steps };
+      return { frames, draws, steps, most };
     };
     const saved = v.getZoom();
     try {
@@ -28,21 +38,57 @@ export async function frameChecks(page, check, sleep) {
       const running = await count();
       v.startSimulation(1);
       const zooming = await count((i) => v.setZoom(saved * (1 + (i % 10) / 100), { duration: 0 }));
+      // The last change may come while the GPU is behind; it is drawn all the same.
+      draws = 0;
       v.stopSimulation();
+      v.setZoom(saved * 2, { duration: 0 });
+      let after = 0;
+      for (; draws === 0 && after < 60; after++) await nextFrame();
+      // A GPU that never says it is done: two frames are drawn and no more, but
+      // resizing empties the canvas, so then one is drawn in the very next frame.
+      await v.whenIdle();
+      let release;
+      held = new Promise((resolve) => (release = resolve));
+      draws = 0;
+      for (let i = 0; i < 10; i++) { v.setZoom(saved * (1 + i / 100), { duration: 0 }); await nextFrame(); }
+      const stuck = draws;
+      const canvas = document.querySelector("canvas"), width = canvas.style.width;
+      const resizedAt = new Promise((resolve) => {
+        let first = true; // the observer reports the size it starts with
+        const observer = new ResizeObserver(() => {
+          if (!first) { observer.disconnect(); resolve(document.timeline.currentTime); }
+          first = false;
+        });
+        observer.observe(canvas);
+      });
+      await nextFrame();
+      await nextFrame();
+      drawnAt.clear();
+      canvas.style.width = "700px";
+      const times = [];
+      for (let i = 0; i < 5; i++) times.push(await nextFrame());
+      const filled = drawnAt.has(times[times.indexOf(await resizedAt) + 1]);
+      canvas.style.width = width;
+      held = undefined;
+      release();
       for (let i = 0; i < 30; i++) await nextFrame();
       draws = 0;
       for (let i = 0; i < 30; i++) await nextFrame();
-      return { running, zooming, still: draws };
+      return { running, zooming, last: after, stuck, filled, still: draws };
     } finally {
       GPUCanvasContext.prototype.getCurrentTexture = own;
+      GPUQueue.prototype.onSubmittedWorkDone = ownDone;
       off();
       v.stopSimulation();
       v.setSimulationEnabled(false);
     }
   })()`);
   await sleep(100);
-  const { running, zooming, still } = out;
+  const { running, zooming, last, stuck, filled, still } = out;
   check("while the layout runs, every frame drawn shows a new step", running.steps >= 30 && running.draws <= running.steps + 2, JSON.stringify(running));
-  check("a moving camera is drawn on every frame, also while a step is running", zooming.steps > 0 && zooming.draws >= zooming.frames - 2, JSON.stringify(zooming));
+  check("a moving camera is drawn between the layout steps too", zooming.steps >= 30 && zooming.draws > zooming.steps * 1.2, JSON.stringify(zooming));
+  check("at most two frames and a layout step wait on the GPU", zooming.most > 1 && zooming.most <= 3, JSON.stringify(zooming));
+  check("the last camera change is drawn, also when the GPU was behind", last < 60, `after ${last} frames`);
+  check("a GPU that is behind gets two frames and no more, except to fill a resized canvas", stuck === 2 && filled, JSON.stringify({ stuck, filled }));
   check("a still graph is not drawn", still === 0, String(still));
 }

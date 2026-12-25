@@ -17,7 +17,7 @@ function play(outcomes: ("drawn" | "waiting" | "still")[]) {
   const snapshots: number[] = [];
   const engine = {
     frame: () => outcomes[now / 10] === "drawn",
-    awaits_layout: () => outcomes[now / 10] === "waiting",
+    awaits_gpu: () => outcomes[now / 10] === "waiting",
     report_frame_time: (ms: number) => void times.push(ms),
     request_snapshot: () => (snapshots.push(now / 10), true),
     poll_snapshot: () => false,
@@ -37,7 +37,7 @@ function play(outcomes: ("drawn" | "waiting" | "still")[]) {
 }
 
 describe("startFrameLoop", () => {
-  it("counts the frames skipped for a layout step as part of the frame time", () => {
+  it("counts the frames skipped for the GPU as part of the frame time", () => {
     expect(play(["drawn", "waiting", "waiting", "drawn", "drawn"]).times).toEqual([30, 10]);
   });
 

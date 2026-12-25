@@ -17,6 +17,7 @@ mod legend;
 mod link_hover;
 mod link_look;
 mod node_look;
+mod pacing;
 mod simulation;
 mod style;
 mod update;
@@ -159,6 +160,7 @@ pub struct Scene {
     camera_move: Option<CameraMove>,
     /// True while a batch of layout steps is still executing on the GPU.
     layout_busy: Arc<AtomicBool>,
+    frames: pacing::FramesInFlight,
     /// Set by the GPU when everything submitted before `request_idle` has finished.
     idle_done: Arc<AtomicBool>,
     idle_waiting: bool,
@@ -215,6 +217,7 @@ impl Scene {
             node_look: Default::default(),
             camera_move: None,
             layout_busy: Arc::new(AtomicBool::new(false)),
+            frames: Default::default(),
             idle_done: Arc::new(AtomicBool::new(false)),
             idle_waiting: false,
             graph: None,
@@ -396,6 +399,7 @@ impl Scene {
         self.renderer
             .render(&mut encoder, view, self.options.background);
         queue.submit([encoder.finish()]);
+        self.frames.sent(queue);
     }
 
     /// Start copying the current positions to the CPU (for picking and fitting).

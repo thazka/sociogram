@@ -1,0 +1,15 @@
+# What `cargo deny check advisories sources` accepts of the Rust dependencies.
+# Run by .github/workflows/audit.yml.
+
+[advisories]
+yanked = "deny"
+unsound = "all"
+unmaintained = "all"
+# An advisory that does not affect us goes here with the reason, and a date on
+# which to look again: { id = "RUSTSEC-0000-0000", reason = "…", expiry = "2027-01-31" }
+ignore = []
+unused-ignored-advisory = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

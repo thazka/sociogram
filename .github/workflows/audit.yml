@@ -1,0 +1,61 @@
+name: Audit
+
+# Known vulnerabilities in the dependencies: when they change, and every week,
+# because new ones are found in code that did not change.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/Cargo.toml"
+      - Cargo.lock
+      - deny.toml
+      - scripts/audit.mjs
+      - .github/workflows/audit.yml
+  pull_request:
+    paths: *paths
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rust:
+    name: Rust dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # From the release page. Change both together.
+      VERSION: 0.22.3
+      SHA256: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install cargo-deny
+        run: |
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          cd "$RUNNER_TEMP"
+          curl -sSfL --retry 3 -o deny.tar.gz "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SHA256  deny.tar.gz" | sha256sum --check --strict
+          tar xzf deny.tar.gz
+          echo "$RUNNER_TEMP/$name" >> "$GITHUB_PATH"
+      - name: Check
+        run: cargo deny --locked check advisories sources
+
+  npm:
+    name: npm dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Check
+        run: node scripts/audit.mjs

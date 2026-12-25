@@ -727,6 +727,8 @@ node web/verify-example.mjs next                           # one example app, bu
 
 CI runs formatting, clippy and the tests that need no GPU. The GPU and browser tests need a real GPU, so `scripts/verify.mjs` runs them locally (see [CONTRIBUTING.md](CONTRIBUTING.md)).
 
+A second workflow, `audit.yml`, looks for known vulnerabilities in the Rust and npm dependencies, the example apps included, whenever dependencies change and once a week. It fails at any severity. `node scripts/audit.mjs` and `cargo deny check advisories sources` do the same locally; an exception needs a written reason, in `scripts/audit.mjs` or `deny.toml`.
+
 On Windows the engine defaults to DX12 (the Vulkan backend crashes on some Intel drivers). Set `WGPU_BACKEND=vulkan|dx12|gl|metal` to override. Set `CHROME` to point the browser tests at a specific executable.
 
 ## Repository layout
@@ -739,7 +741,7 @@ On Windows the engine defaults to DX12 (the Vulkan backend crashes on some Intel
 | `packages/sociogram` | The npm package: TypeScript API, the React, Vue and Web Component entry points, and the wasm engine. |
 | `examples` | One small app per framework (React, Next.js, Vue, Nuxt, Angular, plain TypeScript). |
 | `web` | Demo viewer, example runner, browser tests and benchmarks (not published). |
-| `scripts` | `verify.mjs`: everything CI checks, plus the GPU and browser tests. |
+| `scripts` | `verify.mjs`: everything CI checks, plus the GPU and browser tests. `audit.mjs`: known vulnerabilities in the npm dependencies. |
 
 ## Status and limits
 

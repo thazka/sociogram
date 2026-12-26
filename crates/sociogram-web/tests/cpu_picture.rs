@@ -35,6 +35,11 @@ fn row() -> Scene {
     s
 }
 
+/// The radius on a canvas that looks like `r` on the GPU, whose edge is softer.
+fn soft(r: f32) -> f32 {
+    ((r - 0.75) * (r - 0.75) + 0.1125).sqrt()
+}
+
 fn near(a: &[f32], b: &[f32]) {
     let same = a.len() == b.len() && a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-3);
     assert!(same, "{a:?} is not {b:?}");
@@ -49,7 +54,7 @@ fn nodes_and_links_are_where_the_camera_shows_them() {
             40.0, 50.0, 80.0, 50.0, 80.0, 50.0, 120.0, 50.0, 120.0, 50.0, 160.0, 50.0,
         ],
     );
-    let r = 6.0 - 0.75; // a canvas softens the edge outwards too
+    let r = soft(6.0);
     near(
         &p.nodes,
         &[40.0, 50.0, r, 80.0, 50.0, r, 120.0, 50.0, r, 160.0, 50.0, r],
@@ -83,9 +88,11 @@ fn items_in_a_row_that_look_the_same_share_a_run() {
 fn sizes_grow_with_the_square_root_of_the_zoom_and_never_vanish() {
     let mut s = row();
     s.set_zoom(4.0, 0.0).unwrap();
-    near(&picture(&mut s).nodes[2..3], &[12.0 - 0.75]);
+    near(&picture(&mut s).nodes[2..3], &[soft(12.0)]);
     s.set_zoom(0.01, 0.0).unwrap();
-    near(&picture(&mut s).nodes[2..3], &[0.75]);
+    // Never less than a pixel, which is slow to draw, but fainter instead.
+    let p = picture(&mut s);
+    near(&[p.nodes[2], p.node_runs[4]], &[1.0, 11.0 / 64.0]);
 }
 
 #[test]
@@ -141,11 +148,15 @@ fn a_hovered_link_is_drawn_again_on_top_also_when_dimmed() {
 }
 
 #[test]
-fn long_links_fade_out_and_then_are_left_out() {
+fn long_links_fade_out_in_shades_and_then_are_left_out() {
     let mut s = on_cpu(GraphData {
-        node_count: 5,
-        edges: vec![[0, 1], [0, 2], [0, 3], [0, 4]],
-        positions: Some([-60.0, -50.0, -20.0, 0.0, 60.0].map(|x| [x, 0.0]).to_vec()),
+        node_count: 6,
+        edges: vec![[0, 1], [0, 2], [0, 3], [0, 4], [1, 0], [2, 0], [0, 5]],
+        positions: Some(
+            [-60.0, -50.0, -20.0, 0.0, 60.0, 23.0]
+                .map(|x| [x, 0.0])
+                .to_vec(),
+        ),
         ..Default::default()
     });
     s.set_zoom(1.0, 0.0).unwrap();
@@ -155,11 +166,14 @@ fn long_links_fade_out_and_then_are_left_out() {
     });
     let p = picture(&mut s);
     // 10 px in full, 40 px a little less, 60 px at the middle of the range in half,
-    // 120 px not at all.
+    // 83 px only just, 120 px not at all. Equal ones are together, the faintest first.
     let a = frozen().link_color[3];
-    assert_eq!(p.links.len(), 3 * 4);
-    let alphas: Vec<f32> = p.link_runs.chunks(6).map(|r| r[5]).collect();
-    near(&alphas, &[a, a * 7.0 / 8.0, a / 2.0]);
+    assert_eq!(p.links.len(), 6 * 4);
+    let runs: Vec<f32> = p.link_runs.chunks(6).flat_map(|r| [r[0], r[5]]).collect();
+    near(
+        &runs,
+        &[1.0, a / 8.0, 1.0, a / 2.0, 2.0, a * 7.0 / 8.0, 2.0, a],
+    );
 }
 
 #[test]
@@ -195,7 +209,7 @@ fn a_scaled_picture_shows_the_same_larger_and_leaves_the_screen_alone() {
         &large.links,
         &screen.links.iter().map(|v| v * 3.0).collect::<Vec<_>>(),
     );
-    near(&[large.nodes[2]], &[6.0 * 3.0 - 0.75]);
+    near(&[large.nodes[2]], &[soft(6.0 * 3.0)]);
     // Three times as wide, and faded just as much.
     near(&large.link_runs[1..2], &[3.0]);
     near(&large.link_runs[2..], &screen.link_runs[2..]);
@@ -245,10 +259,45 @@ fn paint(p: &Picture) -> Vec<[f32; 3]> {
     let mut nodes = p.nodes.chunks(3);
     for run in p.node_runs.chunks(5) {
         for n in nodes.by_ref().take(run[0] as usize) {
-            cover(&run[1..], &|x, y| (x - n[0]).hypot(y - n[1]) - n[2]);
+            // An edge one pixel wide gives a circle 1/12 more; a browser goes by its area.
+            let r = (n[2] * n[2] - 1.0 / 12.0).sqrt();
+            cover(&run[1..], &|x, y| (x - n[0]).hypot(y - n[1]) - r);
         }
     }
     out
+}
+
+#[test]
+fn small_nodes_are_as_bright_as_on_the_gpu() {
+    let Some(ctx) = context() else { return };
+    for size in [0.5, 1.2, 1.5, 1.8, 2.5] {
+        // Not on whole pixels, so that all ways to lie on them take part.
+        let at = |i: u32| [(i % 20) as f32 * 9.13 - 86.0, (i / 20) as f32 * 9.37 - 42.0];
+        let set = |s: &mut Scene| {
+            s.set_data(GraphData {
+                node_count: 200,
+                positions: Some((0..200).map(at).collect()),
+                sizes: Some(vec![size; 200]),
+                colors: Some(vec![[1.0; 4]; 200]),
+                ..Default::default()
+            })
+            .unwrap();
+            s.set_zoom(1.0, 0.0).unwrap();
+        };
+        let mut gpu = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+        let mut cpu = Scene::new_on_cpu([W, H], frozen());
+        set(&mut gpu);
+        set(&mut cpu);
+        let base = frozen().background.r as f32;
+        let want = draw(&ctx, &mut gpu, W as u32, H as u32);
+        let want: f32 = want.chunks(4).map(|p| f32::from(p[0]) / 255.0 - base).sum();
+        let got: f32 = paint(&picture(&mut cpu)).iter().map(|p| p[0] - base).sum();
+        println!("size {size}: {}", got / want);
+        assert!(
+            (got / want - 1.0).abs() < 0.15,
+            "size {size}: {got}, not {want}"
+        );
+    }
 }
 
 #[test]

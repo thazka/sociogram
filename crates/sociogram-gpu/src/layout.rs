@@ -42,6 +42,8 @@ pub struct GpuLayout {
     config: GridLayoutConfig,
     node_count: u32,
     alpha: f32,
+    /// Steps taken so far (it wraps round).
+    steps: u32,
     params: wgpu::Buffer,
     positions: [wgpu::Buffer; 2],
     cells: wgpu::Buffer,
@@ -212,6 +214,7 @@ impl GpuLayout {
             config,
             node_count: n as u32,
             alpha: 1.0,
+            steps: 0,
             params,
             positions,
             cells,
@@ -318,6 +321,7 @@ impl GpuLayout {
     /// parameters, so several steps per frame are several calls.
     pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         self.dispatch(device, queue, false);
+        self.steps = self.steps.wrapping_add(1);
         self.alpha *= 1.0 - self.config.base.alpha_decay;
         if self.held.is_some() {
             // While a node is held the layout stays warm (a floor under alpha).

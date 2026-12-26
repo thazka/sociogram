@@ -12,7 +12,8 @@
 //   #status  element with data-status="ready" once the view is ready
 //   #clicks  number of node clicks, #hover  hovered node index or "none"
 //   .graph   the box that contains the graph
-//   #file    file input for an .xlsx or .json of links, #loaded  "<n> nodes" once it is drawn
+//   #file    file input for an .xlsx, .json, .parquet or .arrow of links, #loaded  "<n> nodes" once it is drawn
+//   With "zstd": true in example.json, also for a .parquet packed with zstd.
 //   With "search": true in example.json, also a search box over labels "Node <i>"
 //   and #picked, the index of the node picked in it.
 //   With "legend": true, also a type legend of five categories of 80 nodes each
@@ -31,6 +32,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import puppeteer from "puppeteer-core";
 import { PNG } from "pngjs";
+import { zstdCompressSync } from "node:zlib";
+import { parquetWriteBuffer } from "hyparquet-writer";
 import writeXlsxFile from "write-excel-file/node";
 import { chromePath } from "./chrome.mjs";
 
@@ -104,7 +107,7 @@ const packInfo = JSON.parse(packOut.slice(packOut.search(/\[\s*\{\s*"id"/)))[0];
 const tarball = join(packDir, packInfo.filename);
 const packedFiles = packInfo.files.map((f) => f.path);
 check("tarball contains the wasm engine", packedFiles.some((p) => p.endsWith("sociogram_web_bg.wasm")));
-check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline", "loaders/index", "loaders/excel", "loaders/excel-worker", "loaders/json", "loaders/json-worker", "loaders/parquet", "loaders/arrow"].every((e) => packedFiles.includes(`dist/${e}.js`)));
+check("tarball contains every entry point", ["react", "vue", "element", "index", "react-search", "vue-search", "search-element", "legend-element", "react-legend", "vue-legend", "histogram-element", "react-histogram", "vue-histogram", "timeline-element", "react-timeline", "vue-timeline", "loaders/index", "loaders/excel", "loaders/excel-worker", "loaders/json", "loaders/json-worker", "loaders/parquet", "loaders/parquet-worker", "loaders/arrow", "loaders/arrow-worker"].every((e) => packedFiles.includes(`dist/${e}.js`)));
 check("tarball has no sources, tests or secrets", !packedFiles.some((p) => /^(src|test|scripts|node_modules)\//.test(p) || p.endsWith(".env")));
 check(
   "tarball includes both licenses and a README",
@@ -361,8 +364,24 @@ try {
   const note = "x".repeat(600); // 2,000 links of these are more than 1 MB
   const json = join(workDir, "links.json");
   writeFileSync(json, JSON.stringify(Array.from({ length: 2000 }, (_, i) => ({ source: `n${i}`, target: `n${(i + 1) % 2000}`, note }))));
+  /** A ring of links between this many nodes. */
+  const parquet = (nodes, codec) => {
+    const path = join(workDir, `links-${nodes}.parquet`);
+    const ends = (step) => Array.from({ length: nodes }, (_, i) => `n${(i + step) % nodes}`);
+    const compressors = { ZSTD: (bytes) => new Uint8Array(zstdCompressSync(bytes)) };
+    writeFileSync(path, Buffer.from(parquetWriteBuffer({ codec, compressors, columnData: [["source", 0], ["target", 1]].map(([name, step]) => ({ name, data: ends(step), type: "STRING" })) })));
+    return path;
+  };
+  const arrow = join(workDir, "links.arrow");
+  cpSync(join(repo, "packages/sociogram/test/fixtures/links-pyarrow.arrows"), arrow);
   let shows = "none";
-  for (const [what, path, expected] of [["an Excel file", book, "4 nodes"], ["a large JSON file", json, "2000 nodes"]]) {
+  for (const [what, path, expected] of [
+    ["an Excel file", book, "4 nodes"],
+    ["a large JSON file", json, "2000 nodes"],
+    ["a Parquet file", parquet(300), "300 nodes"],
+    ["an Arrow file", arrow, "4 nodes"],
+    ...(config.zstd ? [["a Parquet file packed with zstd", parquet(500, "ZSTD"), "500 nodes"]] : []),
+  ]) {
     workers.length = 0;
     await (await page.$("#file")).uploadFile(path);
     shows = await page.waitForFunction((before) => document.querySelector("#loaded").textContent !== before, { timeout: 30000 }, shows).then(() => page.$eval("#loaded", (e) => e.textContent), String);

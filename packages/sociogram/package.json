@@ -23,7 +23,9 @@
   "type": "module",
   "sideEffects": [
     "./dist/loaders/excel-worker.js",
-    "./dist/loaders/json-worker.js"
+    "./dist/loaders/json-worker.js",
+    "./dist/loaders/parquet-worker.js",
+    "./dist/loaders/arrow-worker.js"
   ],
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -68,9 +70,17 @@
       "types": "./dist/loaders/parquet.d.ts",
       "default": "./dist/loaders/parquet.js"
     },
+    "./loaders/parquet-worker": {
+      "types": "./dist/loaders/parquet-worker.d.ts",
+      "default": "./dist/loaders/parquet-worker.js"
+    },
     "./loaders/arrow": {
       "types": "./dist/loaders/arrow.d.ts",
       "default": "./dist/loaders/arrow.js"
+    },
+    "./loaders/arrow-worker": {
+      "types": "./dist/loaders/arrow-worker.d.ts",
+      "default": "./dist/loaders/arrow-worker.js"
     },
     "./search": {
       "types": "./dist/search-element.d.ts",

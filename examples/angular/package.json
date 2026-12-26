@@ -9,11 +9,14 @@
     "serve:static": "http-server dist/angular/browser -a 127.0.0.1 -s"
   },
   "dependencies": {
+    "@uwdata/flechette": "^2.9.0",
     "@angular/common": "^22.3.0",
     "@angular/compiler": "^22.3.0",
     "@angular/core": "^22.3.0",
     "@angular/platform-browser": "^22.3.0",
     "rxjs": "~7.8.0",
+    "hyparquet": "^1.35.3",
+    "hyparquet-compressors": "^1.1.5",
     "read-excel-file": "^9.3.21",
     "sociogram": "*",
     "tslib": "^2.3.0"

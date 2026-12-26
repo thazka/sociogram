@@ -34,7 +34,7 @@ For every example, in headless Chrome with WebGPU:
 - server-rendered HTML (Next, Nuxt) already contains the page but no canvas;
 - the view becomes ready, there is exactly one canvas, and the graph is drawn;
 - hovering a node reports its index and clicking it is reported;
-- an Excel file and a JSON file of more than 1 MB are opened, read in a web worker (not in the page) and drawn;
+- an Excel file, a JSON file of more than 1 MB, a Parquet and an Arrow file are opened, read in a web worker (not in the page) and drawn; in Next and Angular also a Parquet file packed with zstd, by a worker script of the app's own;
 - unmounting and mounting three times leaves one working canvas (no GPU leak, no StrictMode leftovers);
 - no console errors, no failed requests, no package warnings in the server log.
 

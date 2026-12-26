@@ -2,8 +2,6 @@
 
 import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
-import { loadExcelGraph } from "sociogram/loaders/excel";
-import { loadJsonGraph } from "sociogram/loaders/json";
 import { Sociogram } from "sociogram/react";
 import { SociogramSearch } from "sociogram/react/search";
 import { SociogramTypeColorLegend } from "sociogram/react/legend";
@@ -12,6 +10,7 @@ import { SociogramTimeline } from "sociogram/react/timeline";
 import type { SociogramView } from "sociogram";
 import type { SociogramHandle } from "sociogram/react";
 import { communityGraph } from "./graph";
+import { FILE_TYPES, loadFile } from "./load-file";
 
 export function GraphDemo() {
   const [graph, setGraph] = useState(() => communityGraph());
@@ -32,12 +31,12 @@ export function GraphDemo() {
     setShown((s) => !s);
   };
 
-  // Links with a "source" and a "target" replace the graph. Excel and large JSON files are read in a web worker.
+  // Links with a "source" and a "target" replace the graph.
   const open = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file) return;
     try {
-      const { data } = file.name.endsWith(".json") ? await loadJsonGraph(file) : await loadExcelGraph({ links: file });
+      const { data } = await loadFile(file);
       setGraph(data);
       setLoaded(`${data.nodeCount} nodes`);
     } catch (error) {
@@ -58,7 +57,7 @@ export function GraphDemo() {
       </p>
       <p>
         <label>
-          Open links from Excel or JSON: <input id="file" type="file" accept=".xlsx,.json" onChange={open} />
+          Open links from a file: <input id="file" type="file" accept={FILE_TYPES} onChange={open} />
         </label>{" "}
         loaded: <span id="loaded">{loaded}</span>
       </p>

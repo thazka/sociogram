@@ -28,11 +28,12 @@ export class StandIn {
     if (script === "real") {
       vi.stubGlobal("self", this.scope);
       vi.resetModules();
-      void load();
+      // As in a browser: after the messages the script had sent by then.
+      load().catch((error: Error) => setTimeout(() => this.fail(error.message)));
     }
   }
   fail(message: string) {
-    this.onerror?.({ message, preventDefault: () => {} });
+    if (!this.ended) this.onerror?.({ message, preventDefault: () => {} });
   }
   postMessage(job: unknown, move: ArrayBuffer[]) {
     this.moved = move.length;

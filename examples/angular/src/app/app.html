@@ -6,7 +6,7 @@
     clicks: <span id="clicks">{{ clicks() }}</span> hover: <span id="hover">{{ hover() ?? 'none' }}</span>
   </p>
   <p>
-    <label>Open links from Excel or JSON: <input id="file" type="file" accept=".xlsx,.json" (change)="open($event)" /></label>
+    <label>Open links from a file: <input id="file" type="file" accept=".xlsx,.json,.parquet,.arrow" (change)="open($event)" /></label>
     loaded: <span id="loaded">{{ loaded() }}</span>
   </p>
   @if (shown()) {

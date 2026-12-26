@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { ref, shallowRef } from "vue";
-import { loadExcelGraph } from "sociogram/loaders/excel";
-import { loadJsonGraph } from "sociogram/loaders/json";
 import { Sociogram } from "sociogram/vue";
 import { SociogramSearch } from "sociogram/vue/search";
 import { SociogramTypeColorLegend } from "sociogram/vue/legend";
@@ -10,6 +8,7 @@ import { SociogramTimeline } from "sociogram/vue/timeline";
 import type { SociogramView } from "sociogram";
 import type { SociogramHandle } from "sociogram/vue";
 import { communityGraph } from "./graph";
+import { FILE_TYPES, loadFile } from "./load-file";
 
 // A shallowRef: the graph holds large typed arrays that Vue does not need to track.
 const graph = shallowRef(communityGraph());
@@ -26,12 +25,12 @@ const brushed = ref<number>();
 const played = ref<number>();
 const loaded = ref("none");
 
-// Links with a "source" and a "target" replace the graph. Excel and large JSON files are read in a web worker.
+// Links with a "source" and a "target" replace the graph.
 async function open(event: Event) {
   const file = (event.target as HTMLInputElement).files?.[0];
   if (!file) return;
   try {
-    const { data } = file.name.endsWith(".json") ? await loadJsonGraph(file) : await loadExcelGraph({ links: file });
+    const { data } = await loadFile(file);
     graph.value = data;
     loaded.value = `${data.nodeCount} nodes`;
   } catch (error) {
@@ -54,7 +53,7 @@ function toggle() {
     clicks: <span id="clicks">{{ clicks }}</span> hover: <span id="hover">{{ hover ?? "none" }}</span> picked: <span id="picked">{{ picked ?? "none" }}</span> legend: <span id="legend">{{ inLegend ?? "none" }}</span> brushed: <span id="brushed">{{ brushed ?? "none" }}</span> played: <span id="played">{{ played ?? "none" }}</span>
   </p>
   <p>
-    <label>Open links from Excel or JSON: <input id="file" type="file" accept=".xlsx,.json" @change="open" /></label>
+    <label>Open links from a file: <input id="file" type="file" :accept="FILE_TYPES" @change="open" /></label>
     loaded: <span id="loaded">{{ loaded }}</span>
   </p>
   <SociogramSearch :view="view" style="width: 260px; margin-bottom: 8px" @select="({ index }) => (picked = index)" />

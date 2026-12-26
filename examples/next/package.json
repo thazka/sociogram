@@ -7,9 +7,12 @@
     "start": "next start"
   },
   "dependencies": {
+    "@uwdata/flechette": "^2.9.0",
     "next": "^16.4.6",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "hyparquet": "^1.35.3",
+    "hyparquet-compressors": "^1.1.5",
     "read-excel-file": "^9.3.21",
     "sociogram": "*"
   },

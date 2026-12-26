@@ -21,5 +21,6 @@ export function serve<Job>(read: (job: Job, pause: Pause) => Promise<LoadedGraph
       scope.postMessage({ kind: "error", message, range: error instanceof RangeError, cause: cause === undefined ? undefined : String(cause) });
     }
   };
-  scope.postMessage({ kind: "ready" });
+  // After the rest of the script: if that fails, this worker never was ready, and the page takes over.
+  setTimeout(() => scope.postMessage({ kind: "ready" }));
 }

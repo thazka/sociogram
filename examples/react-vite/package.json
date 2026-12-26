@@ -8,8 +8,10 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "@uwdata/flechette": "^2.9.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
+    "hyparquet": "^1.35.3",
     "read-excel-file": "^9.3.21",
     "sociogram": "*"
   },

@@ -1,8 +1,7 @@
 import { defineSociogramElement } from "sociogram/element";
 import type { SociogramElement } from "sociogram/element";
-import { loadExcelGraph } from "sociogram/loaders/excel";
-import { loadJsonGraph } from "sociogram/loaders/json";
 import { communityGraph } from "./graph";
+import { loadFile } from "./load-file";
 
 defineSociogramElement(); // registers <sociogram-view>, once
 
@@ -51,12 +50,12 @@ function unmount(): void {
   toggle.textContent = "Mount";
 }
 
-// Links with a "source" and a "target" replace the graph. Excel and large JSON files are read in a web worker.
+// Links with a "source" and a "target" replace the graph.
 input.addEventListener("change", async () => {
   const file = input.files?.[0];
   if (!file) return;
   try {
-    graph = (file.name.endsWith(".json") ? await loadJsonGraph(file) : await loadExcelGraph({ links: file })).data;
+    graph = (await loadFile(file)).data;
     if (element) element.data = graph;
     loaded.textContent = `${graph.nodeCount} nodes`;
   } catch (error) {

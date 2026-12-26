@@ -77,7 +77,8 @@ export interface GraphUpdate {
  * How long links fade out (they dominate the cost of drawing large graphs).
  *
  * - `"auto"` (default): nothing changes for small graphs; graphs with 50,000 or
- *   more links fade links between 1/8 and 3/8 of the viewport size.
+ *   more links fade links between 1/8 and 3/8 of the viewport size, and shorter
+ *   ones too while the picture moves, if that is needed to keep it smooth.
  * - `"off"`: always draw every link at full strength.
  * - `{ startPx, endPx }`: fade between these on-screen lengths, in CSS pixels.
  */

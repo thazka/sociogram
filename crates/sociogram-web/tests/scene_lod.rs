@@ -4,7 +4,7 @@ use common::{context, finish_capture, frozen, FORMAT, H, W};
 use sociogram_core::{GraphData, LayoutConfig};
 use sociogram_gpu::GpuContext;
 use sociogram_web::{
-    adapt_lod, auto_space_half, LinkFade, Scene, SceneOptions, LINK_FADE_AUTO_MIN_LINKS,
+    auto_space_half, FrameBudget, LinkFade, Scene, SceneOptions, LINK_FADE_AUTO_MIN_LINKS,
     LOD_MIN_SCALE, MAX_AUTO_SPACE_HALF,
 };
 
@@ -174,120 +174,198 @@ fn layout_space_is_capped_and_ignores_missing_forces() {
     assert_eq!(auto_space_half(100_000, &base, 50_000.0), 50_000.0);
 }
 
-fn feed(ms: f32, frames: usize) -> f32 {
-    let (mut ema, mut scale) = (None, 1.0);
+fn feed(mut budget: FrameBudget, ms: f32, frames: usize) -> FrameBudget {
     for _ in 0..frames {
-        (ema, scale) = adapt_lod(ema, scale, ms);
+        budget.report(ms);
     }
-    scale
+    budget
 }
 
 #[test]
 fn slow_frames_make_the_fade_stricter_down_to_a_floor() {
-    assert!(feed(80.0, 5) < 0.6);
-    assert_eq!(feed(80.0, 200), LOD_MIN_SCALE);
+    for budget in [FrameBudget::for_camera(), FrameBudget::for_layout()] {
+        assert!(feed(budget, 80.0, 5).scale() < 0.6);
+        assert_eq!(feed(budget, 80.0, 200).scale(), LOD_MIN_SCALE);
+        let fast = feed(feed(budget, 80.0, 200), 8.0, 1000);
+        assert_eq!(fast.scale(), 1.0, "never more than the unscaled range");
+    }
 }
 
 #[test]
-fn fast_frames_never_exceed_the_unscaled_range() {
-    assert_eq!(feed(8.0, 500), 1.0);
-}
-
-#[test]
-fn frames_between_the_thresholds_change_nothing() {
-    assert_eq!(feed(30.0, 100), 1.0);
+fn a_moving_camera_asks_for_60_frames_per_second_and_a_layout_for_less() {
+    let after = |budget, ms| feed(budget, ms, 100).scale();
+    let half = |budget| feed(budget, 80.0, 5);
+    let (camera, layout) = (FrameBudget::for_camera(), FrameBudget::for_layout());
+    assert_eq!(after(layout, 30.0), 1.0);
+    assert!(after(camera, 30.0) < 0.2);
+    assert_eq!(after(camera, 1000.0 / 60.0), 1.0);
+    // On a screen with 60 frames per second there are no faster frames to wait for.
+    assert!(after(half(camera), 1000.0 / 60.0) > half(camera).scale() * 1.2);
 }
 
 #[test]
 fn the_fade_backs_off_quickly_and_recovers_slowly_and_monotonically() {
-    // Frames until the scale hits the floor when every frame is slow.
-    let (mut ema, mut scale) = (None, 1.0);
-    let mut back_off_frames = 0;
-    while scale > LOD_MIN_SCALE {
-        (ema, scale) = adapt_lod(ema, scale, 90.0);
-        back_off_frames += 1;
-        assert!(back_off_frames < 1_000, "never reached the floor");
+    for mut budget in [FrameBudget::for_camera(), FrameBudget::for_layout()] {
+        let mut back_off_frames = 0;
+        while budget.scale() > LOD_MIN_SCALE {
+            budget.report(90.0);
+            back_off_frames += 1;
+            assert!(back_off_frames < 1_000, "never reached the floor");
+        }
+        let mut recover_frames = 0;
+        while budget.scale() < 1.0 {
+            let last = budget.scale();
+            budget.report(8.0);
+            recover_frames += 1;
+            assert!(budget.scale() >= last, "recovery must be monotonic");
+            assert!(recover_frames < 10_000, "never recovered");
+        }
+        assert!(
+            recover_frames > 3 * back_off_frames,
+            "{recover_frames} frames to recover, {back_off_frames} to back off"
+        );
     }
-    // Frames until it is back to the unscaled range when every frame is fast.
-    let mut recover_frames = 0;
-    let mut last = scale;
-    while scale < 1.0 {
-        (ema, scale) = adapt_lod(ema, scale, 8.0);
-        recover_frames += 1;
-        assert!(scale >= last, "recovery must be monotonic");
-        last = scale;
-        assert!(recover_frames < 10_000, "never recovered");
-    }
-    assert!(
-        recover_frames > 3 * back_off_frames,
-        "recovery ({recover_frames} frames) should be much slower than backing off ({back_off_frames})"
-    );
 }
 
 #[test]
 fn invalid_and_outlier_frame_times_are_handled() {
-    let (ema, scale) = adapt_lod(Some(10.0), 0.7, f32::NAN);
-    assert_eq!((ema, scale), (Some(10.0), 0.7));
-    assert_eq!(adapt_lod(Some(10.0), 0.7, -5.0), (Some(10.0), 0.7));
-    assert_eq!(adapt_lod(Some(10.0), 0.7, f32::INFINITY), (Some(10.0), 0.7));
+    let budget = feed(FrameBudget::for_layout(), 30.0, 3);
+    for bad in [f32::NAN, -5.0, 0.0, f32::INFINITY] {
+        assert_eq!(feed(budget, bad, 5), budget);
+    }
     // One enormous hitch (hidden tab) is clamped and, smoothed with healthy
     // history, does not slam the scale to the floor.
-    let (_, scale) = adapt_lod(Some(10.0), 1.0, 60_000.0);
+    let scale = feed(feed(budget, 10.0, 50), 60_000.0, 1).scale();
     assert!(scale > 0.8, "a single hitch moved the scale to {scale}");
 }
 
-#[test]
-fn a_new_graph_starts_from_the_generous_setting() {
-    let Some(ctx) = context() else { return };
-    let mut scene = scene_with(&ctx, 1, LinkFade::Auto);
-    for _ in 0..50 {
-        scene.report_frame_time(90.0);
-    }
-    assert!(scene.link_lod_scale() < 0.2);
-    scene.set_data(&ctx.device, long_link_graph(1)).unwrap();
-    assert_eq!(scene.link_lod_scale(), 1.0);
-}
-
-#[test]
-fn adaptive_scale_tightens_the_auto_fade_for_large_graphs() {
-    let Some(ctx) = context() else { return };
-    // 1000 px wide viewport: the unscaled Auto range is 125..375 px. Two far
-    // away anchor nodes (+-230) make auto-fit zoom 2, so the 60 unit link is
-    // 120 px long: fully visible at scale 1, hidden once the range shrinks.
+/// 1000 px wide viewport: the unscaled Auto range is 125..375 px. Two far away
+/// anchor nodes (+-230) make auto-fit zoom 2, so the 60 unit link is 120 px
+/// long: fully visible at scale 1, hidden once the range shrinks.
+fn wide_scene(ctx: &GpuContext) -> Scene {
     let options = SceneOptions {
         link_width: 2.0,
         ..frozen()
     };
     let mut scene = Scene::new(&ctx.device, FORMAT, [1000.0, 100.0], options);
-    scene
-        .set_data(
-            &ctx.device,
-            GraphData {
-                node_count: 4,
-                edges: vec![[0, 1]; LINK_FADE_AUTO_MIN_LINKS],
-                positions: Some(vec![[-30.0, 0.0], [30.0, 0.0], [-230.0, 0.0], [230.0, 0.0]]),
-                sizes: Some(vec![4.0; 4]),
-                ..Default::default()
-            },
-        )
-        .unwrap();
-    let middle = |scene: &mut Scene| {
-        scene.request_capture(&ctx.device, &ctx.queue).unwrap();
-        let c = finish_capture(&ctx, scene);
-        let i = (50 * c.width as usize + 500) * 4;
-        [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]] != background_rgb()
+    let data = GraphData {
+        node_count: 4,
+        edges: vec![[0, 1]; LINK_FADE_AUTO_MIN_LINKS],
+        positions: Some(vec![[-30.0, 0.0], [30.0, 0.0], [-230.0, 0.0], [230.0, 0.0]]),
+        sizes: Some(vec![4.0; 4]),
+        ..Default::default()
     };
+    scene.set_data(&ctx.device, data).unwrap();
+    scene.stop();
     let length_px = scene.camera().zoom * 60.0;
-    assert!(
-        (110.0..125.0).contains(&length_px),
-        "link is {length_px} px"
-    );
-    assert!(middle(&mut scene), "visible at the unscaled range");
+    assert!((110.0..125.0).contains(&length_px), "{length_px} px");
+    scene
+}
+
+/// Draw a frame as on screen and tell whether the middle of the link is in it.
+fn on_screen(ctx: &GpuContext, scene: &mut Scene) -> bool {
+    let [width, height] = scene.camera().viewport.map(|v| v as u32);
+    let rgba = common::draw(ctx, scene, width, height);
+    let i = (50 * width as usize + 500) * 4;
+    [rgba[i], rgba[i + 1], rgba[i + 2]] != background_rgb()
+}
+
+/// Move the camera without changing the picture, on a machine that is slow.
+fn strain(ctx: &GpuContext, scene: &mut Scene) {
     for _ in 0..60 {
+        scene.pan_by_pixels(0.0, 0.0);
+        on_screen(ctx, scene);
         scene.report_frame_time(90.0);
     }
+}
+
+#[test]
+fn long_links_are_left_out_while_the_camera_moves_and_come_back_when_it_rests() {
+    let Some(ctx) = context() else { return };
+    let mut scene = wide_scene(&ctx);
+    scene.set_time(1000.0);
+    assert!(on_screen(&ctx, &mut scene) && !scene.lacks_detail());
+    strain(&ctx, &mut scene);
+    assert!(!on_screen(&ctx, &mut scene), "left out while moving");
     assert!(
-        !middle(&mut scene),
-        "hidden once the controller tightened the range"
+        middle_in_capture(&ctx, &mut scene),
+        "a screenshot has them all"
     );
+    // Between two notches of a wheel nothing changes.
+    scene.set_time(1150.0);
+    assert!(!scene.lacks_detail() && !on_screen(&ctx, &mut scene));
+    scene.set_time(1300.0);
+    assert!(scene.lacks_detail(), "worth one more frame");
+    assert!(on_screen(&ctx, &mut scene), "all of them at rest");
+    assert!(!scene.lacks_detail(), "and no more than one");
+    // The next move starts from what was learned.
+    scene.pan_by_pixels(0.0, 0.0);
+    assert!(!on_screen(&ctx, &mut scene));
+}
+
+fn middle_in_capture(ctx: &GpuContext, scene: &mut Scene) -> bool {
+    scene.request_capture(&ctx.device, &ctx.queue).unwrap();
+    let c = finish_capture(ctx, scene);
+    let i = (50 * c.width as usize + 500) * 4;
+    [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]] != background_rgb()
+}
+
+#[test]
+fn a_still_picture_is_never_reduced() {
+    let Some(ctx) = context() else { return };
+    let mut scene = wide_scene(&ctx);
+    for _ in 0..60 {
+        assert!(on_screen(&ctx, &mut scene));
+        scene.report_frame_time(90.0);
+    }
+    assert_eq!(scene.link_lod_scale(), 1.0);
+}
+
+#[test]
+fn a_fade_the_host_chose_stays_as_it_is_while_the_camera_moves() {
+    let Some(ctx) = context() else { return };
+    let mut scene = wide_scene(&ctx);
+    let (start, end) = (200.0, 400.0);
+    for fade in [LinkFade::Off, LinkFade::Px { start, end }] {
+        scene.set_link_fade(fade);
+        strain(&ctx, &mut scene);
+        assert!(on_screen(&ctx, &mut scene) && !scene.lacks_detail());
+        scene.set_time(1e6);
+        assert!(!scene.lacks_detail());
+        scene.set_time(0.0);
+    }
+}
+
+#[test]
+fn a_new_graph_starts_from_the_generous_setting() {
+    let Some(ctx) = context() else { return };
+    let mut scene = wide_scene(&ctx);
+    strain(&ctx, &mut scene);
+    assert!(scene.link_lod_scale() < 0.2);
+    scene.set_data(&ctx.device, long_link_graph(1)).unwrap();
+    scene.pan_by_pixels(0.0, 0.0);
+    assert_eq!(scene.link_lod_scale(), 1.0);
+}
+
+#[test]
+fn a_strained_camera_gets_the_gpu_before_the_layout() {
+    let Some(ctx) = context() else { return };
+    let mut scene = wide_scene(&ctx);
+    let steps = |scene: &mut Scene, moving: bool| {
+        scene.take_ticks();
+        for _ in 0..12 {
+            if moving {
+                scene.pan_by_pixels(0.0, 0.0);
+            }
+            on_screen(&ctx, scene); // waits for the GPU, so a step could follow
+        }
+        scene.take_ticks()
+    };
+    scene.set_simulation_enabled(Some(true));
+    scene.start(1.0).unwrap();
+    assert_eq!(steps(&mut scene, true), 12, "no strain, no waiting");
+    strain(&ctx, &mut scene);
+    assert_eq!(steps(&mut scene, true), 4);
+    scene.set_time(1e6);
+    assert_eq!(steps(&mut scene, false), 12, "the camera rests");
 }

@@ -300,6 +300,9 @@ impl Scene {
         if plan == StepPlan::Idle || self.layout_busy.load(Ordering::Acquire) {
             return;
         }
+        if self.yields_to_camera() {
+            return;
+        }
         let Some(layout) = &mut self.layout else {
             return;
         };
@@ -330,6 +333,7 @@ impl Scene {
         }
         self.renderer
             .set_positions(device, layout.positions_buffer());
+        self.snapshot_stale = true;
         self.layout_busy.store(true, Ordering::Release);
         let busy = Arc::clone(&self.layout_busy);
         queue.on_submitted_work_done(move || busy.store(false, Ordering::Release));

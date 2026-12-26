@@ -257,3 +257,22 @@ fn asking_for_idle_again_starts_a_new_wait() {
         .unwrap();
     assert!(scene.poll_idle());
 }
+
+#[test]
+fn positions_are_only_read_back_again_after_the_layout_moved_them() {
+    let Some(ctx) = context() else { return };
+    let view = target(&ctx);
+    let mut scene = Scene::new(&ctx.device, FORMAT, [W, H], SceneOptions::default());
+    scene.set_data(&ctx.device, two_nodes()).unwrap();
+    assert!(scene.snapshot_is_current(), "given with the data");
+    scene.set_simulation_enabled(Some(true));
+    scene.start(1.0).unwrap();
+    scene.frame(&ctx.device, &ctx.queue, &view);
+    assert!(!scene.snapshot_is_current());
+    assert!(scene.request_snapshot(&ctx.device, &ctx.queue));
+    assert!(scene.snapshot_is_current(), "on its way");
+    scene.stop();
+    scene.pan_by_pixels(5.0, 0.0);
+    scene.frame(&ctx.device, &ctx.queue, &view);
+    assert!(scene.snapshot_is_current(), "only the camera moved");
+}

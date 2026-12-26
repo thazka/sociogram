@@ -113,12 +113,14 @@ impl Scene {
         self.camera.center = center;
         self.camera.zoom = zoom;
         self.camera_move = if done { None } else { Some(mv) };
+        self.motion.camera_moved();
         true
     }
 
     /// Go to `center` and `zoom`. Stops auto-fit; a zero duration jumps there.
     fn move_camera(&mut self, center: [f32; 2], zoom: f32, duration_ms: f32) {
         self.auto_fit = false;
+        self.motion.camera_moved();
         let zoom = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         if duration_ms <= 0.0 {
             self.camera.center = center;

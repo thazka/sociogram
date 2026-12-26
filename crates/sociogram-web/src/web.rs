@@ -178,6 +178,8 @@ impl Sociogram {
     /// (the `requestAnimationFrame` timestamp) that drives camera animations.
     pub fn frame(&mut self, now: f64) -> Result<bool, JsError> {
         let inner = self.inner_quiet()?;
+        inner.scene.set_time(now);
+        inner.dirty |= inner.scene.lacks_detail();
         let changes = inner.dirty || inner.scene.is_animating();
         if !inner.blank && (!changes || inner.scene.awaits_gpu(inner.dirty)) {
             return Ok(false);
@@ -276,12 +278,14 @@ impl Sociogram {
     }
 
     /// Start copying positions to the CPU (for `pick`); apply with `poll_snapshot`.
-    /// Returns whether a copy was started (false while one is still in flight).
+    /// Returns whether the current positions are on their way or already here;
+    /// false when a copy of earlier ones is still in flight: ask again.
     pub fn request_snapshot(&mut self) -> Result<bool, JsError> {
         let inner = self.inner_quiet()?;
-        Ok(inner
-            .scene
-            .request_snapshot(&inner.ctx.device, &inner.ctx.queue))
+        Ok(inner.scene.snapshot_is_current()
+            || inner
+                .scene
+                .request_snapshot(&inner.ctx.device, &inner.ctx.queue))
     }
 
     /// Returns true when a requested snapshot arrived and was applied.

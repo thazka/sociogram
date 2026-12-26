@@ -16,6 +16,7 @@ mod labels;
 mod legend;
 mod link_hover;
 mod link_look;
+mod motion;
 mod node_look;
 mod pacing;
 mod simulation;
@@ -31,7 +32,7 @@ pub use labels::MAX_LABELS;
 pub use simulation::SimulationState;
 pub use update::{Change, Updated};
 
-use crate::lod::{adapt_lod, auto_space_half, LinkFade, LINK_FADE_AUTO_MIN_LINKS};
+use crate::lod::{auto_space_half, LinkFade};
 use capture::CaptureJob;
 pub use capture::{Capture, MAX_CAPTURE_SIDE};
 
@@ -125,9 +126,8 @@ pub struct Scene {
     options: SceneOptions,
     link_fade: LinkFade,
     link_count: usize,
-    /// Smoothed frame time reported by the host, and the fade scale derived from it.
-    frame_ema: Option<f32>,
-    lod_scale: f32,
+    /// What moves, and how much detail that leaves time for.
+    motion: motion::Motion,
     format: wgpu::TextureFormat,
     capture: Option<CaptureJob>,
     camera: Camera,
@@ -137,6 +137,8 @@ pub struct Scene {
     snapshot: Vec<[f32; 2]>,
     pick: PickIndex,
     readback: Option<Readback>,
+    /// The layout moved nodes since the last readback was started.
+    snapshot_stale: bool,
     auto_fit: bool,
     /// One number per node that ranks it for labelling.
     label_weights: Vec<f32>,
@@ -192,8 +194,7 @@ impl Scene {
         Scene {
             link_fade: options.link_fade,
             link_count: 0,
-            frame_ema: None,
-            lod_scale: 1.0,
+            motion: Default::default(),
             options,
             format,
             capture: None,
@@ -204,6 +205,7 @@ impl Scene {
             snapshot: Vec::new(),
             pick: PickIndex::build(&[], 1.0),
             readback: None,
+            snapshot_stale: false,
             auto_fit: true,
             label_weights: Vec::new(),
             weights_from: Default::default(),
@@ -270,8 +272,7 @@ impl Scene {
         let (nodes, links) =
             instances_from_graph(&graph, self.options.link_color, self.options.link_width);
         self.link_count = links.len();
-        self.frame_ema = None;
-        self.lod_scale = 1.0;
+        self.motion.reset();
         self.renderer.set_nodes(device, &nodes);
         self.renderer.set_links(device, &links);
         self.renderer
@@ -326,46 +327,15 @@ impl Scene {
     pub fn pan_by_pixels(&mut self, dx: f32, dy: f32) {
         self.auto_fit = false;
         self.cancel_camera_move();
+        self.motion.camera_moved();
         self.camera.pan_by_pixels(dx, dy);
     }
 
     pub fn zoom_at(&mut self, factor: f32, x: f32, y: f32) {
         self.auto_fit = false;
         self.cancel_camera_move();
+        self.motion.camera_moved();
         self.camera.zoom_at(factor, [x, y]);
-    }
-
-    /// Tell the scene how long the last frame took (milliseconds between
-    /// presented frames). In [`LinkFade::Auto`] mode large graphs get a stricter
-    /// link fade while frames are slow and a more generous one when there is
-    /// headroom, so the page stays interactive on weaker GPUs.
-    pub fn report_frame_time(&mut self, ms: f32) {
-        (self.frame_ema, self.lod_scale) = adapt_lod(self.frame_ema, self.lod_scale, ms);
-    }
-
-    /// Current adaptive fade scale (1.0 = unscaled, never below [`LOD_MIN_SCALE`]).
-    pub fn link_lod_scale(&self) -> f32 {
-        self.lod_scale
-    }
-
-    /// Choose how links fade out by on-screen length; see [`LinkFade`].
-    pub fn set_link_fade(&mut self, mode: LinkFade) {
-        self.link_fade = mode;
-    }
-
-    /// Push the effective fade range to the renderer (depends on the viewport
-    /// and, in `Auto` mode, on the number of links). `side` is the longer side
-    /// of the picture and `scale` its size relative to the screen (1 on screen).
-    fn apply_link_fade(&mut self, side: f32, scale: f32) {
-        let (start, end) = match self.link_fade {
-            LinkFade::Off => (0.0, 0.0),
-            LinkFade::Px { start, end } => (start * scale, end * scale),
-            LinkFade::Auto if self.link_count >= LINK_FADE_AUTO_MIN_LINKS => {
-                (side * 0.125 * self.lod_scale, side * 0.375 * self.lod_scale)
-            }
-            LinkFade::Auto => (0.0, 0.0),
-        };
-        self.renderer.set_link_fade(start, end);
     }
 
     /// Ask to be told when the GPU has finished everything submitted so far
@@ -392,7 +362,7 @@ impl Scene {
     /// Run layout steps and draw one frame into `view`.
     pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView) {
         self.flush_node_look(device);
-        self.apply_link_fade(self.camera.viewport[0].max(self.camera.viewport[1]), 1.0);
+        self.begin_frame();
         self.renderer.set_camera(queue, &self.camera);
         self.advance_layout(device, queue);
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -436,7 +406,14 @@ impl Scene {
             }
         });
         self.readback = Some(Readback { buffer, status });
+        self.snapshot_stale = false;
         true
+    }
+
+    /// Whether the last readback, finished or not, has the current positions, so
+    /// another one would bring nothing new.
+    pub fn snapshot_is_current(&self) -> bool {
+        !self.snapshot_stale
     }
 
     /// Apply a finished readback. Returns true when the snapshot was updated.
@@ -463,6 +440,7 @@ impl Scene {
             }
             true
         } else {
+            self.snapshot_stale = true;
             false
         };
         self.readback = None;

@@ -91,4 +91,59 @@ export async function frameChecks(page, check, sleep) {
   check("the last camera change is drawn, also when the GPU was behind", last < 60, `after ${last} frames`);
   check("a GPU that is behind gets two frames and no more, except to fill a resized canvas", stuck === 2 && filled, JSON.stringify({ stuck, filled }));
   check("a still graph is not drawn", still === 0, String(still));
+  await detailChecks(page, check, sleep);
+}
+
+/** Long links are left out while the camera moves on a slow machine, and come back when it rests. */
+async function detailChecks(page, check, sleep) {
+  const out = await page.evaluate(`(async () => {
+    const v = window.__view, n = 20000;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const ownRaf = window.requestAnimationFrame, ownWrite = GPUQueue.prototype.writeBuffer;
+    const ownCopy = GPUCommandEncoder.prototype.copyBufferToBuffer, own = GPUCanvasContext.prototype.getCurrentTexture;
+    // The camera uniform is the only write of 32 bytes; its last number is where the fade ends.
+    let fadeEnd = 0, draws = 0, copies = 0;
+    GPUQueue.prototype.writeBuffer = function (buffer, at, data, from, size) {
+      if ((size ?? data.byteLength) === 32) {
+        const start = (data.byteOffset ?? 0) + (from ?? 0);
+        fadeEnd = new Float32Array((data.buffer ?? data).slice(start, start + 32))[7];
+      }
+      return ownWrite.apply(this, arguments);
+    };
+    GPUCanvasContext.prototype.getCurrentTexture = function () { draws++; return own.call(this); };
+    GPUCommandEncoder.prototype.copyBufferToBuffer = function () { copies++; return ownCopy.apply(this, arguments); };
+    try {
+      const edges = Uint32Array.from({ length: n * 6 }, (_, i) => (i % 2 === 0 ? (i >> 1) % n : ((i >> 1) * 7919) % n));
+      const positions = Float32Array.from({ length: n * 2 }, (_, i) => ((i * 7919) % 2003) - 1000);
+      v.setSimulationEnabled(false);
+      v.setData({ nodeCount: n, edges, positions });
+      await v.whenIdle();
+      await wait(300);
+      const zoom = v.getZoom(), full = fadeEnd;
+      // A clock that runs four times too fast makes every frame look slow.
+      const start = document.timeline.currentTime;
+      window.requestAnimationFrame = (f) => ownRaf.call(window, (t) => f(start + (t - start) * 4));
+      await wait(50);
+      copies = 0;
+      for (let i = 0; i < 40; i++) {
+        v.setZoom(zoom * (1 + (i % 10) / 100), { duration: 0 });
+        await new Promise((r) => ownRaf.call(window, r));
+      }
+      const moving = fadeEnd, copied = copies;
+      await wait(600);
+      const rest = fadeEnd;
+      draws = 0;
+      await wait(400);
+      return { full, moving, rest, still: draws, copied };
+    } finally {
+      window.requestAnimationFrame = ownRaf;
+      GPUQueue.prototype.writeBuffer = ownWrite;
+      GPUCommandEncoder.prototype.copyBufferToBuffer = ownCopy;
+      GPUCanvasContext.prototype.getCurrentTexture = own;
+    }
+  })()`);
+  await sleep(100);
+  check("long links are left out while the camera moves on a slow machine", out.full > 0 && out.moving < out.full / 2, JSON.stringify(out));
+  check("they are drawn again when it rests, once", out.rest === out.full && out.still === 0, JSON.stringify(out));
+  check("a moving camera does not read the positions back again and again", out.copied <= 1, JSON.stringify(out));
 }

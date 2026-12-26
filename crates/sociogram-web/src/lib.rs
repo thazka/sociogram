@@ -2,7 +2,7 @@ mod lod;
 mod scene;
 
 pub use lod::{
-    adapt_lod, auto_space_half, LinkFade, LINK_FADE_AUTO_MIN_LINKS, LOD_MIN_SCALE,
+    auto_space_half, FrameBudget, LinkFade, LINK_FADE_AUTO_MIN_LINKS, LOD_MIN_SCALE,
     MAX_AUTO_SPACE_HALF,
 };
 pub use scene::{

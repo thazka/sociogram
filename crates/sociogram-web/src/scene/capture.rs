@@ -98,7 +98,7 @@ impl Scene {
         let mut camera = self.camera;
         camera.viewport = [width as f32, height as f32];
         camera.zoom *= scale;
-        self.apply_link_fade(camera.viewport[0].max(camera.viewport[1]), scale);
+        self.apply_link_fade(camera.viewport[0].max(camera.viewport[1]), scale, 1.0);
         self.renderer.set_pixel_scale(scale);
         self.renderer.set_camera(queue, &camera);
         let mut encoder = device.create_command_encoder(&Default::default());

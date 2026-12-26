@@ -19,35 +19,68 @@ pub enum LinkFade {
 /// Graphs with fewer links than this are never faded by [`LinkFade::Auto`].
 pub const LINK_FADE_AUTO_MIN_LINKS: usize = 50_000;
 
-/// Frame time (ms, smoothed) above which `Auto` link fading gets stricter.
-const LOD_SLOW_MS: f32 = 40.0;
-/// Frame time (ms, smoothed) below which it relaxes again.
-const LOD_FAST_MS: f32 = 22.0;
 /// Strictest fade scale the adaptive controller will use (1.0 = unscaled range).
 pub const LOD_MIN_SCALE: f32 = 0.05;
 /// A single frame slower than this is treated as a hitch (hidden tab, GC), not load.
 const LOD_OUTLIER_MS: f32 = 250.0;
 
-/// Next smoothed frame time and fade scale after one more frame of `ms`.
+/// Finds the fade scale at which frames are fast enough.
 ///
 /// Slow frames shrink the scale by 15% (fast response, the page is already
-/// janky); fast frames grow it by 3% (slow recovery, avoids flip-flopping at
-/// the edge). Between the two thresholds nothing changes. Invalid samples are
-/// ignored.
-pub fn adapt_lod(ema: Option<f32>, scale: f32, ms: f32) -> (Option<f32>, f32) {
-    if !ms.is_finite() || ms <= 0.0 {
-        return (ema, scale);
+/// janky); fast frames grow it a little (slow recovery, avoids flip-flopping at
+/// the edge). Between the two thresholds nothing changes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameBudget {
+    /// Smoothed frame time (ms) above which the scale shrinks, and below which it grows.
+    slow_ms: f32,
+    fast_ms: f32,
+    growth: f32,
+    smoothed: Option<f32>,
+    scale: f32,
+}
+
+impl FrameBudget {
+    /// For a moving camera: 60 frames per second. A screen that shows no more
+    /// than that gives no sign of headroom, so the scale grows by trial, slowly.
+    pub fn for_camera() -> Self {
+        Self::new(18.0, 17.2, 1.01)
     }
-    let ms = ms.min(LOD_OUTLIER_MS);
-    let ema = ema.map_or(ms, |e| e * 0.8 + ms * 0.2);
-    let scale = if ema > LOD_SLOW_MS {
-        (scale * 0.85).max(LOD_MIN_SCALE)
-    } else if ema < LOD_FAST_MS {
-        (scale * 1.03).min(1.0)
-    } else {
-        scale
-    };
-    (Some(ema), scale)
+
+    /// For a running layout, whose steps take a share of every frame.
+    pub fn for_layout() -> Self {
+        Self::new(40.0, 22.0, 1.03)
+    }
+
+    fn new(slow_ms: f32, fast_ms: f32, growth: f32) -> Self {
+        FrameBudget {
+            slow_ms,
+            fast_ms,
+            growth,
+            smoothed: None,
+            scale: 1.0,
+        }
+    }
+
+    pub fn scale(&self) -> f32 {
+        self.scale
+    }
+
+    /// One more frame took `ms`. Invalid samples are ignored.
+    pub fn report(&mut self, ms: f32) {
+        if !ms.is_finite() || ms <= 0.0 {
+            return;
+        }
+        let ms = ms.min(LOD_OUTLIER_MS);
+        let smoothed = self.smoothed.map_or(ms, |s| s * 0.8 + ms * 0.2);
+        self.smoothed = Some(smoothed);
+        if smoothed > self.slow_ms {
+            self.scale = (self.scale * 0.85).max(LOD_MIN_SCALE);
+            // Judge the new scale by new frames, not by the slow ones before it.
+            self.smoothed = Some((self.slow_ms + self.fast_ms) / 2.0);
+        } else if smoothed < self.fast_ms {
+            self.scale = (self.scale * self.growth).min(1.0);
+        }
+    }
 }
 
 /// Largest layout half-size chosen automatically (float precision stays fine).

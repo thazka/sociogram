@@ -342,7 +342,8 @@ fn vs_link_plain(
     @builtin(instance_index) ii: u32,
     inst: LinkIn,
 ) -> PlainOut {
-    let c = CORNERS[vi];
+    // Drawn as a strip: four corners instead of six.
+    let c = vec2<f32>(f32(vi & 1u), f32(vi >> 1u)) * 2.0 - 1.0;
     let pa = (positions[inst.src] - cam.view.xy) * cam.view.z;
     let pb = (positions[inst.dst] - cam.view.xy) * cam.view.z;
     var o: PlainOut;

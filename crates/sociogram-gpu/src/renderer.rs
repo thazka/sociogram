@@ -99,58 +99,67 @@ impl Renderer {
         let link_attrs = wgpu::vertex_attr_array![
             0 => Uint32, 1 => Uint32, 2 => Float32x4, 3 => Float32, 4 => Uint32
         ];
-        let make = |vs: &str, fs: &str, stride: usize, attrs: &[wgpu::VertexAttribute]| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(vs),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: stride as u64,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes: attrs,
-                    })],
-                },
-                primitive: wgpu::PrimitiveState::default(),
-                depth_stencil: None,
-                multisample: wgpu::MultisampleState::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
+        let make =
+            |vs: &str, fs: &str, topology, stride: usize, attrs: &[wgpu::VertexAttribute]| {
+                device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some(vs),
+                    layout: Some(&layout),
+                    vertex: wgpu::VertexState {
+                        module: &shader,
+                        entry_point: Some(vs),
+                        compilation_options: Default::default(),
+                        buffers: &[Some(wgpu::VertexBufferLayout {
+                            array_stride: stride as u64,
+                            step_mode: wgpu::VertexStepMode::Instance,
+                            attributes: attrs,
+                        })],
+                    },
+                    primitive: wgpu::PrimitiveState {
+                        topology,
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    fragment: Some(wgpu::FragmentState {
+                        module: &shader,
+                        entry_point: Some(fs),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format,
+                            blend: Some(wgpu::BlendState::ALPHA_BLENDING),
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    multiview_mask: None,
+                    cache: None,
+                })
+            };
         let node_pipeline = make(
             "vs_node",
             "fs_node",
+            TriangleList,
             std::mem::size_of::<NodeInstance>(),
             &node_attrs,
         );
         let shape_node_pipeline = make(
             "vs_node_styled",
             "fs_node_shape",
+            TriangleList,
             std::mem::size_of::<NodeInstance>(),
             &node_attrs,
         );
         let picture_node_pipeline = make(
             "vs_node_styled",
             "fs_node_styled",
+            TriangleList,
             std::mem::size_of::<NodeInstance>(),
             &node_attrs,
         );
         let link_pipeline = make(
             "vs_link",
             "fs_link",
+            TriangleList,
             std::mem::size_of::<LinkInstance>(),
             &link_attrs,
         );
@@ -158,6 +167,7 @@ impl Renderer {
         let plain_link_pipeline = make(
             "vs_link_plain",
             "fs_link_plain",
+            TriangleStrip,
             std::mem::size_of::<LinkInstance>(),
             &link_attrs,
         );
@@ -426,12 +436,13 @@ impl Renderer {
         pass.set_bind_group(1, positions, &[]);
         pass.set_bind_group(2, &self.selection_bind, &[]);
         if let Some((buffer, count)) = &self.links {
-            let vertices = 6 * self.link_segments() + if self.has_arrows { 3 } else { 0 };
-            pass.set_pipeline(if self.plain_links() {
-                &self.plain_link_pipeline
+            let (pipeline, vertices) = if self.plain_links() {
+                (&self.plain_link_pipeline, 4)
             } else {
-                &self.link_pipeline
-            });
+                let arrow = if self.has_arrows { 3 } else { 0 };
+                (&self.link_pipeline, 6 * self.link_segments() + arrow)
+            };
+            pass.set_pipeline(pipeline);
             pass.set_vertex_buffer(0, buffer.slice(..));
             pass.draw(0..vertices, 0..*count);
         }

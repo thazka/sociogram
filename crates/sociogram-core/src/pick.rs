@@ -36,8 +36,12 @@ impl PickIndex {
                 max[k] = max[k].max(p[k]);
             }
         }
-        let extent = (max[0] - min[0]).max(max[1] - min[1]);
-        let cell = cell.max(1e-3).max(extent / MAX_CELLS_PER_AXIS as f32);
+        let (width, height) = (max[0] - min[0], max[1] - min[1]);
+        // About one cell per node: more would only take longer to make.
+        let cell = cell
+            .max(1e-3)
+            .max((width * height / positions.len() as f32).sqrt())
+            .max(width.max(height) / MAX_CELLS_PER_AXIS as f32);
         let cols = ((max[0] - min[0]) / cell) as usize + 1;
         let rows = ((max[1] - min[1]) / cell) as usize + 1;
 
@@ -169,6 +173,23 @@ mod tests {
             ];
             let max = rng.next_f32() * 20.0;
             assert_eq!(idx.nearest_within(p, max), brute(&pts, p, max));
+        }
+    }
+
+    #[test]
+    fn the_grid_grows_with_the_nodes_and_not_with_the_space_between_them() {
+        let mut rng = Rng::new(4);
+        for (width, height) in [(1e5, 1e5), (1e5, 1e3), (1e5, 0.0)] {
+            let pts: Vec<[f32; 2]> = (0..1000)
+                .map(|_| [rng.next_f32() * width, rng.next_f32() * height])
+                .collect();
+            let idx = PickIndex::build(&pts, 1.0);
+            let cells = idx.cols * idx.rows;
+            assert!(cells <= 4 * pts.len(), "{cells} cells for {width}x{height}");
+            for p in &pts[..100] {
+                let near = [p[0] + 3.0, p[1] - 2.0];
+                assert_eq!(idx.nearest_within(near, 40.0), brute(&pts, near, 40.0));
+            }
         }
     }
 

@@ -27,6 +27,6 @@ view.setData({ nodeCount: 3, edges: new Uint32Array([0, 1, 1, 2]) });
 view.on("nodeClick", (index) => console.log("clicked", index));
 ```
 
-Requires a browser with WebGPU (a current Chrome or Edge). `create()` rejects with `WebGpuUnsupportedError` otherwise.
+Runs on the GPU in a browser with WebGPU (a current Chrome or Edge). Elsewhere the same view runs on the CPU, for graphs of up to 3,000 nodes and 9,000 links by default (`cpuLimit`).
 
 Licensed under either of Apache-2.0 or MIT, at your option.

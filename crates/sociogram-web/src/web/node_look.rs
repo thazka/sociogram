@@ -10,10 +10,7 @@ impl Sociogram {
     /// One shape code per node, or none for circles.
     pub fn set_node_shapes(&mut self, shapes: &[u8]) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_node_shapes(&inner.ctx.device, shapes)
-            .map_err(js_error)
+        inner.scene.set_node_shapes(shapes).map_err(js_error)
     }
 
     /// Start a batch of images (empty lists remove them); returns its generation.
@@ -30,7 +27,6 @@ impl Sociogram {
         inner
             .scene
             .set_node_images(
-                &inner.ctx.device,
                 slots,
                 radii,
                 slot_count as usize,
@@ -48,7 +44,7 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .add_image(&inner.ctx.queue, generation, slot as usize, rgba)
+            .add_image(generation, slot as usize, rgba)
             .map_err(js_error)
     }
 }

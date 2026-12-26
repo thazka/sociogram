@@ -35,7 +35,6 @@ impl Scene {
     /// the pixels added to the width of a hovered and of a focused link.
     pub fn set_link_emphasis(
         &mut self,
-        device: &wgpu::Device,
         hover_color: Color,
         hover_add: f32,
         focus_add: f32,
@@ -57,7 +56,7 @@ impl Scene {
         state.hover_color = (!none).then_some(hover_color);
         state.hover_add = hover_add;
         state.focus_add = focus_add;
-        self.rebuild_emphasis(device);
+        self.rebuild_emphasis();
         Ok(())
     }
 
@@ -71,28 +70,20 @@ impl Scene {
         }
     }
 
-    pub fn set_hovered_link(
-        &mut self,
-        device: &wgpu::Device,
-        index: Option<usize>,
-    ) -> Result<(), SceneError> {
+    pub fn set_hovered_link(&mut self, index: Option<usize>) -> Result<(), SceneError> {
         self.checked_link(index)?;
         if self.emphasis.hovered != index {
             self.emphasis.hovered = index;
-            self.rebuild_emphasis(device);
+            self.rebuild_emphasis();
         }
         Ok(())
     }
 
-    pub fn set_focused_link(
-        &mut self,
-        device: &wgpu::Device,
-        index: Option<usize>,
-    ) -> Result<(), SceneError> {
+    pub fn set_focused_link(&mut self, index: Option<usize>) -> Result<(), SceneError> {
         self.checked_link(index)?;
         if self.emphasis.focused != index {
             self.emphasis.focused = index;
-            self.rebuild_emphasis(device);
+            self.rebuild_emphasis();
         }
         Ok(())
     }
@@ -132,15 +123,15 @@ impl Scene {
     }
 
     /// New data: nothing is hovered or focused any more.
-    pub(super) fn reset_link_emphasis(&mut self, device: &wgpu::Device) {
+    pub(super) fn reset_link_emphasis(&mut self) {
         self.emphasis.hovered = None;
         self.emphasis.focused = None;
-        self.rebuild_emphasis(device);
+        self.rebuild_emphasis();
     }
 
     /// Send the two links to draw on top to the GPU (the focused one first, so
     /// the hovered one lies above it).
-    pub(super) fn rebuild_emphasis(&mut self, device: &wgpu::Device) {
+    pub(super) fn rebuild_emphasis(&mut self) {
         let state = &self.emphasis;
         let mut links = Vec::with_capacity(2);
         if let Some(graph) = &self.graph {
@@ -151,6 +142,6 @@ impl Scene {
             add(state.focused, state.focus_add, None);
             add(state.hovered, state.hover_add, state.hover_color);
         }
-        self.renderer.set_link_emphasis(device, &links);
+        self.painter.set_link_emphasis(&links);
     }
 }

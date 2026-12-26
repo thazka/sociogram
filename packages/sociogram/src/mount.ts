@@ -11,6 +11,7 @@
 // has had a WebGPU context must not be shared between a destroyed view and its
 // replacement, and the framework never touches the canvas it did not render.
 
+import { CpuLimitError } from "./errors.js";
 import type { SelectionTool } from "./pointer.js";
 import type { LayoutSettings } from "./simulation.js";
 import type {
@@ -24,10 +25,10 @@ import type {
 } from "./view.js";
 
 /**
- * Where an error came from. Wrappers show their `fallback` only for `"create"`:
- * the other kinds leave a working view on screen.
+ * Where an error came from. Only `"create"` leaves nothing on screen; see also
+ * {@link MountCallbacks.onUnavailable}.
  *
- * - `"create"`: the view could not be created (for example `WebGpuUnsupportedError`).
+ * - `"create"`: the view could not be created (for example `WasmLoadError`).
  * - `"data"`: `setData` or `setLinkFade` rejected what it was given; the previous state stays.
  * - `"render"`: the render loop stopped.
  * - `"callback"`: the host's own `onReady` callback threw.
@@ -38,6 +39,12 @@ export interface MountCallbacks {
   /** The view is ready; use it for imperative calls (`fitView`, `screenshot`). */
   onReady?: (view: SociogramView) => void;
   onError?: (error: Error, phase: MountErrorPhase) => void;
+  /**
+   * There is no graph to show: the view could not be created, or `data` is too
+   * large without WebGPU. Show something else until this is called with
+   * `undefined`: other data was accepted.
+   */
+  onUnavailable?: (error: Error | undefined) => void;
   onNodeHover?: (index: number | null) => void;
   /** The keyboard came to another node (`null`: it left). */
   onNodeFocus?: (index: number | null) => void;
@@ -154,9 +161,17 @@ export function mountSociogram(
   // The pause is in effect, as far as this helper knows.
   let paused = false;
   let offTick: (() => void) | undefined;
+  // `onUnavailable` was told about an error that still stands.
+  let unavailable = false;
 
   const report = (e: unknown, phase: MountErrorPhase): void => {
-    if (!destroyed) callbacks().onError?.(toError(e), phase);
+    if (destroyed) return;
+    const error = toError(e);
+    if (phase === "create" || error instanceof CpuLimitError) {
+      unavailable = true;
+      callbacks().onUnavailable?.(error);
+    }
+    callbacks().onError?.(error, phase);
   };
 
   const apply = (): void => {
@@ -195,6 +210,10 @@ export function mountSociogram(
       try {
         view.setData(data);
         appliedPins = undefined; // new data starts unpinned: apply the pins again below
+        if (unavailable && !destroyed) {
+          unavailable = false;
+          callbacks().onUnavailable?.(undefined);
+        }
       } catch (e) {
         report(e, "data");
       }

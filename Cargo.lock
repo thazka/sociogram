@@ -755,6 +755,7 @@ name = "sociogram-web"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "js-sys",
  "pollster",
  "sociogram-core",
  "sociogram-gpu",

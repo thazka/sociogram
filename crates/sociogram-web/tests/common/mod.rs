@@ -83,7 +83,7 @@ pub fn draw(ctx: &GpuContext, scene: &mut Scene, width: u32, height: u32) -> Vec
         view_formats: &[],
     });
     let view = texture.create_view(&Default::default());
-    scene.frame(&ctx.device, &ctx.queue, &view);
+    scene.frame(&view);
     let row = (width * 4).div_ceil(256) * 256;
     let buffer = ctx.device.create_buffer(&wgpu::BufferDescriptor {
         label: None,

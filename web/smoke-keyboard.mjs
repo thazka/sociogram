@@ -135,8 +135,11 @@ export async function keyboardChecks(page, check, sleep) {
     text(wired) === text([[["0", "application", "Graph. Arrow keys move between nodes, Enter selects."], none, 1], [none, none, 1], [["0", "application", "Graf"], none, 1], [["0", "application", "Mine"], [null, null, "Mine"], 1]]),
     text(wired),
   );
+}
 
-  // What a key press costs on a large graph: the slowest of 40. Each is measured in
+/** What a key press costs on a large graph. */
+export async function keyboardSpeedChecks(page, check) {
+  // The slowest of 40. Each is measured in
   // three rounds and its best time counts, so a pause of the computer is not a slow key.
   const ms = await page.evaluate(`(async () => {
     const n = 100000, v = window.__view, canvas = document.querySelector("canvas");

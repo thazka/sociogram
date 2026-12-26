@@ -47,7 +47,6 @@ impl Scene {
     /// or switched off, the layout is warmed so a settled graph reacts.
     pub fn set_collision_settings(
         &mut self,
-        device: &wgpu::Device,
         settings: CollisionSettings,
     ) -> Result<(), SceneError> {
         settings.validate()?;
@@ -56,7 +55,7 @@ impl Scene {
         }
         let before = self.collision;
         self.collision = settings;
-        if let Err(e) = self.sync_collision(device) {
+        if let Err(e) = self.sync_collision() {
             self.collision = before;
             return Err(e);
         }
@@ -65,7 +64,7 @@ impl Scene {
     }
 
     /// Give the layout the radii of the nodes as they are now.
-    pub(super) fn sync_collision(&mut self, device: &wgpu::Device) -> Result<(), SceneError> {
+    pub(super) fn sync_collision(&mut self) -> Result<(), SceneError> {
         let Some(layout) = &mut self.layout else {
             return Ok(());
         };
@@ -82,7 +81,7 @@ impl Scene {
                 .map(|&size| (if c.radius > 0.0 { c.radius } else { size }) + c.padding)
                 .collect()
         };
-        layout.set_collision(device, &radii, c.strength)?;
+        layout.set_collision(&radii, c.strength)?;
         Ok(())
     }
 }

@@ -64,7 +64,7 @@ export interface SociogramProps {
   className?: string;
   /** The component fills its parent by default: give the parent a height. */
   style?: CSSProperties;
-  /** Shown instead of the graph when the view cannot be created (for example no WebGPU). */
+  /** Shown instead of the graph when the view cannot be created, or `data` is too large without WebGPU. */
   fallback?: ReactNode | ((error: Error) => ReactNode);
 }
 
@@ -101,6 +101,8 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
     const given = latest.current.options;
     if (wasmUrl !== undefined) options.wasmUrl = wasmUrl;
     if (maxPixelRatio !== undefined) options.maxPixelRatio = maxPixelRatio;
+    if (given?.renderer !== undefined) options.renderer = given.renderer;
+    if (given?.cpuLimit !== undefined) options.cpuLimit = given.cpuLimit;
     // Create-time only: changing these later does not remount the view.
     if (given?.dragHeat !== undefined) options.dragHeat = given.dragHeat;
     if (given?.clickSelection !== undefined) options.clickSelection = given.clickSelection;
@@ -139,10 +141,8 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
         // `undefined` while nobody listens, so the view builds no tick payloads.
         onSimulationTick:
           latest.current.onSimulationTick === undefined ? undefined : (e) => latest.current.onSimulationTick?.(e),
-        onError: (error, phase) => {
-          if (phase === "create") setFailure(error);
-          latest.current.onError?.(error, phase);
-        },
+        onUnavailable: setFailure,
+        onError: (error, phase) => latest.current.onError?.(error, phase),
       }),
     });
     mountedRef.current = mounted;

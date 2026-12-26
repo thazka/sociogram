@@ -70,7 +70,7 @@ function toggle() {
         @node-hover="(i) => (hover = i)"
       >
         <template #fallback="{ error }">
-          <p style="padding: 16px">WebGPU is not available: {{ error.message }}</p>
+          <p style="padding: 16px">The graph cannot be shown: {{ error.message }}</p>
         </template>
       </Sociogram>
     </div>

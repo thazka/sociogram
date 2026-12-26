@@ -39,31 +39,23 @@ impl Scene {
     pub fn set_link_look(&mut self, look: LinkLook) -> Result<(), SceneError> {
         look.validate()?;
         self.link_look = look;
-        self.renderer.set_link_look(look);
+        self.painter.set_link_look(look);
         Ok(())
     }
 
     /// One pattern per link (0 solid, 1 dashed, 2 dotted); empty means all solid.
-    pub fn set_link_patterns(
-        &mut self,
-        device: &wgpu::Device,
-        patterns: &[u8],
-    ) -> Result<(), SceneError> {
+    pub fn set_link_patterns(&mut self, patterns: &[u8]) -> Result<(), SceneError> {
         self.check_per_link("link patterns", patterns, PATTERN_DOTTED)?;
         self.style.set_patterns(patterns);
-        self.upload_links(device);
+        self.upload_links();
         Ok(())
     }
 
     /// One flag per link (0 no arrow, 1 arrow); empty means no arrows.
-    pub fn set_link_arrows(
-        &mut self,
-        device: &wgpu::Device,
-        arrows: &[u8],
-    ) -> Result<(), SceneError> {
+    pub fn set_link_arrows(&mut self, arrows: &[u8]) -> Result<(), SceneError> {
         self.check_per_link("link arrows", arrows, 1)?;
         self.style.set_arrows(arrows);
-        self.upload_links(device);
+        self.upload_links();
         Ok(())
     }
 

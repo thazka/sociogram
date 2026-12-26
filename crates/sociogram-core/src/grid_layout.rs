@@ -79,8 +79,9 @@ pub fn total_cells(grid_dim: u32) -> usize {
 }
 
 /// Visit every cell a node in finest cell `c0` interacts with, in a fixed
-/// order. Together with the node's own cell (visited once at level 0) the
-/// visited cells partition all nodes exactly once:
+/// order, as rows of neighbouring cells `(level, y, x range)`. Together with the
+/// node's own cell (visited once at level 0) the visited cells partition all
+/// nodes exactly once:
 ///
 /// * level 0: the 6x6 block of cells whose parents neighbor the node's parent
 ///   (this contains the 3x3 near field),
@@ -90,28 +91,37 @@ pub fn total_cells(grid_dim: u32) -> usize {
 ///
 /// This is a fixed-grid Barnes-Hut style approximation: about 150 cells per
 /// node instead of one per node. The shader implements the same traversal.
-pub fn visit_interactions(grid_dim: u32, c0: [i32; 2], mut f: impl FnMut(u32, i32, i32)) {
+pub fn visit_interactions(
+    grid_dim: u32,
+    c0: [i32; 2],
+    mut f: impl FnMut(u32, usize, std::ops::Range<usize>),
+) {
     let levels = level_count(grid_dim);
     for level in 0..levels {
         let d = (grid_dim >> level) as i32;
         let c = [c0[0] >> level, c0[1] >> level];
         let top = level == levels - 1;
-        let (mut x_lo, mut x_hi, mut y_lo, mut y_hi) = (0, d - 1, 0, d - 1);
+        // The ends are exclusive.
+        let (mut x_lo, mut x_hi, mut y_lo, mut y_hi) = (0, d, 0, d);
         if !top {
             let px = c[0] >> 1;
             let py = c[1] >> 1;
             x_lo = (2 * (px - 1)).max(0);
-            x_hi = (2 * (px + 1) + 1).min(d - 1);
+            x_hi = (2 * (px + 1) + 2).min(d);
             y_lo = (2 * (py - 1)).max(0);
-            y_hi = (2 * (py + 1) + 1).min(d - 1);
+            y_hi = (2 * (py + 1) + 2).min(d);
         }
-        for y in y_lo..=y_hi {
-            for x in x_lo..=x_hi {
-                let near = (x - c[0]).abs() <= 1 && (y - c[1]).abs() <= 1;
-                if near && level != 0 {
-                    continue;
+        for y in y_lo..y_hi {
+            let mut row = |from: i32, to: i32| {
+                if from < to {
+                    f(level, y as usize, from as usize..to as usize);
                 }
-                f(level, x, y);
+            };
+            if level != 0 && (y - c[1]).abs() <= 1 {
+                row(x_lo, c[0] - 1);
+                row(c[0] + 2, x_hi);
+            } else {
+                row(x_lo, x_hi);
             }
         }
     }
@@ -145,6 +155,33 @@ fn level_fixed(c0: [i32; 2], u0: [f32; 2], level: u32) -> [i32; 2] {
     fixed
 }
 
+/// The nodes of a cell, as one body.
+#[derive(Clone, Copy)]
+struct Centre {
+    at: [f32; 2],
+    nodes: f32,
+}
+
+impl Centre {
+    /// From the sums of the cell at `x, y` of a level with `d` cells a side.
+    fn of(cell: [i32; 3], [x, y]: [usize; 2], d: usize, half: f32) -> Self {
+        if cell[0] == 0 {
+            let at = [0.0; 2];
+            return Centre { at, nodes: 0.0 };
+        }
+        let cell_size = 2.0 * half / d as f32;
+        let nodes = cell[0] as f32;
+        let fc = nodes * FIXED_SCALE;
+        Centre {
+            at: [
+                (x as f32 + cell[1] as f32 / fc) * cell_size - half,
+                (y as f32 + cell[2] as f32 / fc) * cell_size - half,
+            ],
+            nodes,
+        }
+    }
+}
+
 fn level_start(grid_dim: u32, level: u32) -> usize {
     (0..level)
         .map(|l| {
@@ -154,14 +191,18 @@ fn level_start(grid_dim: u32, level: u32) -> usize {
         .sum()
 }
 
-/// CPU oracle for the GPU layout: same algorithm, same traversal order and
-/// the same fixed-point accumulation as the GPU shader.
+/// The layout on the CPU: same algorithm, same traversal order and the same
+/// fixed-point accumulation as the GPU shader. It runs graphs in browsers
+/// without WebGPU and checks the shader in tests.
 #[derive(Debug, Clone)]
 pub struct GridLayout {
     positions: Vec<[f32; 2]>,
     velocities: Vec<[f32; 2]>,
     alpha: f32,
     config: GridLayoutConfig,
+    /// Pinned nodes ignore the forces.
+    pinned: Vec<bool>,
+    held: Option<Hold>,
 }
 
 impl GridLayout {
@@ -172,19 +213,13 @@ impl GridLayout {
             velocities: vec![[0.0; 2]; graph.node_count()],
             alpha: 1.0,
             config,
+            pinned: vec![false; graph.node_count()],
+            held: None,
         })
     }
 
     pub fn positions(&self) -> &[[f32; 2]] {
         &self.positions
-    }
-
-    pub fn alpha(&self) -> f32 {
-        self.alpha
-    }
-
-    pub fn is_settled(&self) -> bool {
-        self.alpha < self.config.base.alpha_min
     }
 
     /// `[count, sum_x, sum_y]` per cell over all levels.
@@ -207,6 +242,7 @@ impl GridLayout {
         cells
     }
 
+    /// Run one iteration. `graph` is the one the layout was made for.
     pub fn step(&mut self, graph: &Graph) {
         let cfg = self.config;
         let c = cfg.base;
@@ -248,42 +284,57 @@ impl GridLayout {
             [0.0; 2]
         };
 
+        // Worked out once per cell: every cell pushes many nodes.
+        let mut centres = Vec::with_capacity(cells.len());
+        for level in 0..starts.len() {
+            let d = (cfg.grid_dim >> level) as usize;
+            let of_level = &cells[starts[level]..][..d * d];
+            centres.extend(
+                (of_level.iter().enumerate()).map(|(i, &c)| Centre::of(c, [i % d, i / d], d, half)),
+            );
+        }
+        let strength = c.repulsion * a;
+
         for i in 0..old.len() {
+            if self.held.is_some_and(|h| h.node == i) {
+                continue;
+            }
+            if self.pinned[i] {
+                self.velocities[i] = [0.0; 2];
+                continue;
+            }
             let p = old[i];
             let (c0, u0) = locate0(p, &cfg);
             let own_fixed = level_fixed(c0, u0, 0);
             let mut v = self.velocities[i];
 
             if c.repulsion != 0.0 {
-                visit_interactions(cfg.grid_dim, c0, |level, x, y| {
-                    let d = (cfg.grid_dim >> level) as i32;
-                    let cell = cells[starts[level as usize] + (y * d + x) as usize];
-                    let (mut cnt, mut sx, mut sy) = (cell[0], cell[1], cell[2]);
-                    if cnt == 0 {
-                        return;
-                    }
-                    if level == 0 && x == c0[0] && y == c0[1] {
-                        cnt -= 1;
-                        sx -= own_fixed[0];
-                        sy -= own_fixed[1];
-                        if cnt == 0 {
-                            return;
-                        }
-                    }
-                    let cell_size = 2.0 * half / d as f32;
-                    let fc = cnt as f32 * FIXED_SCALE;
-                    let com = [
-                        (x as f32 + sx as f32 / fc) * cell_size - half,
-                        (y as f32 + sy as f32 / fc) * cell_size - half,
-                    ];
-                    let dv = [p[0] - com[0], p[1] - com[1]];
+                let mut push = |centre: &Centre| {
+                    let dv = [p[0] - centre.at[0], p[1] - centre.at[1]];
                     let d2 = dv[0] * dv[0] + dv[1] * dv[1];
-                    if d2 < 1e-6 {
-                        return;
-                    }
-                    let k = c.repulsion * a * cnt as f32 / d2.max(MIN_DIST2);
+                    // No branches: most cells are empty, but not predictably.
+                    // An empty one pushes with 0.
+                    let nodes = if d2 < 1e-6 { 0.0 } else { centre.nodes };
+                    let k = strength * nodes / d2.max(MIN_DIST2);
                     v[0] += dv[0] * k;
                     v[1] += dv[1] * k;
+                };
+                let own = [c0[0] as usize, c0[1] as usize];
+                visit_interactions(cfg.grid_dim, c0, |level, y, xs| {
+                    let d = (cfg.grid_dim >> level) as usize;
+                    let row = &centres[starts[level as usize] + y * d..][..d];
+                    if level == 0 && y == own[1] {
+                        // Its own cell, without the node itself.
+                        let mut cell = cells[y * d + own[0]];
+                        cell[0] -= 1;
+                        cell[1] -= own_fixed[0];
+                        cell[2] -= own_fixed[1];
+                        row[xs.start..own[0]].iter().for_each(&mut push);
+                        push(&Centre::of(cell, own, d, half));
+                        row[own[0] + 1..xs.end].iter().for_each(&mut push);
+                    } else {
+                        row[xs].iter().for_each(&mut push);
+                    }
                 });
             }
 
@@ -311,9 +362,15 @@ impl GridLayout {
             ];
         }
 
-        self.alpha *= 1.0 - c.alpha_decay;
+        if let Some(hold) = self.held {
+            self.place_held(hold);
+        }
+        self.cool();
     }
 }
+
+mod control;
+use control::Hold;
 
 #[cfg(test)]
 mod tests;

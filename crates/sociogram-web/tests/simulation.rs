@@ -22,8 +22,8 @@ fn springy() -> SceneOptions {
 }
 
 fn scene_with(ctx: &GpuContext, data: GraphData) -> Scene {
-    let mut scene = Scene::new(&ctx.device, FORMAT, [W, H], springy());
-    scene.set_data(&ctx.device, data).unwrap();
+    let mut scene = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], springy());
+    scene.set_data(data).unwrap();
     scene
 }
 
@@ -31,7 +31,7 @@ fn scene_with(ctx: &GpuContext, data: GraphData) -> Scene {
 fn run(ctx: &GpuContext, scene: &mut Scene, frames: usize) {
     let view = target(ctx);
     for _ in 0..frames {
-        scene.frame(&ctx.device, &ctx.queue, &view);
+        scene.frame(&view);
         ctx.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
@@ -39,7 +39,7 @@ fn run(ctx: &GpuContext, scene: &mut Scene, frames: usize) {
 }
 
 fn positions(ctx: &GpuContext, scene: &mut Scene) -> Vec<[f32; 2]> {
-    scene.request_snapshot(&ctx.device, &ctx.queue);
+    scene.request_snapshot();
     ctx.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -147,8 +147,8 @@ fn cooling_down_ends_the_simulation_and_reheat_unpauses() {
     let Some(ctx) = context() else { return };
     let mut options = springy();
     options.layout.base.alpha_decay = 0.5;
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], options);
-    s.set_data(&ctx.device, two_nodes()).unwrap();
+    let mut s = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], options);
+    s.set_data(two_nodes()).unwrap();
     run(&ctx, &mut s, 20);
     assert_eq!(s.simulation_state(), SimulationState::Stopped);
     assert_eq!(s.progress(), 1.0);
@@ -195,7 +195,7 @@ fn settings_warm_a_stopped_graph_but_not_a_paused_one_and_invalid_ones_are_rejec
     ));
     assert_eq!(s.layout_settings(), other);
     // Settings survive new data.
-    s.set_data(&ctx.device, two_nodes()).unwrap();
+    s.set_data(two_nodes()).unwrap();
     assert_eq!(s.layout_settings(), other);
 }
 
@@ -213,7 +213,7 @@ fn setting_the_same_values_again_does_not_warm_the_layout() {
         (SimulationState::Stopped, 0.0)
     );
     // Also before any data, where the settings live in the options.
-    let mut empty = Scene::new(&ctx.device, FORMAT, [W, H], springy());
+    let mut empty = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], springy());
     let same = empty.layout_settings();
     empty.set_layout_settings(same).unwrap();
     assert_eq!(empty.layout_settings(), same);
@@ -248,8 +248,8 @@ fn a_drag_without_heat_never_wakes_or_warms_the_layout() {
     let Some(ctx) = context() else { return };
     let mut options = springy();
     options.layout.base.alpha_decay = 0.5;
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], options);
-    s.set_data(&ctx.device, two_nodes()).unwrap();
+    let mut s = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], options);
+    s.set_data(two_nodes()).unwrap();
     run(&ctx, &mut s, 20); // cooled down, not stopped by a call
     s.take_ticks();
     s.set_drag_heat(0.0).unwrap();
@@ -267,7 +267,7 @@ fn a_drag_without_heat_never_wakes_or_warms_the_layout() {
 
     // Paused in the middle of a drag: moving the pointer adds no energy. The heat
     // is raised after pausing, so a hold that still applied it would show.
-    s.set_data(&ctx.device, two_nodes()).unwrap();
+    s.set_data(two_nodes()).unwrap();
     run(&ctx, &mut s, 1); // energy is now 0.5 (decay 0.5)
     s.set_drag_heat(0.3).unwrap();
     let now = positions(&ctx, &mut s);
@@ -327,7 +327,7 @@ fn availability_is_automatic_until_the_host_chooses() {
         (false, false, true),
         (false, true, false),
     ] {
-        s.set_data(&ctx.device, data(links, placed)).unwrap();
+        s.set_data(data(links, placed)).unwrap();
         assert_eq!(
             s.simulation_available(),
             want,
@@ -335,7 +335,7 @@ fn availability_is_automatic_until_the_host_chooses() {
         );
     }
     s.set_simulation_enabled(Some(true));
-    s.set_data(&ctx.device, data(false, true)).unwrap();
+    s.set_data(data(false, true)).unwrap();
     assert!(s.simulation_available(), "an explicit choice stays");
     s.set_simulation_enabled(None);
     assert!(
@@ -349,10 +349,10 @@ fn new_data_clears_pause_and_stop() {
     let Some(ctx) = context() else { return };
     let mut s = scene_with(&ctx, two_nodes());
     s.pause();
-    s.set_data(&ctx.device, two_nodes()).unwrap();
+    s.set_data(two_nodes()).unwrap();
     assert_eq!(s.simulation_state(), SimulationState::Running);
     s.stop();
-    s.set_data(&ctx.device, two_nodes()).unwrap();
+    s.set_data(two_nodes()).unwrap();
     assert_eq!(s.simulation_state(), SimulationState::Running);
 }
 

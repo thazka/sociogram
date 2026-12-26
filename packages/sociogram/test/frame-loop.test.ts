@@ -15,6 +15,7 @@ function play(outcomes: ("drawn" | "waiting" | "still")[]) {
   let now = 0;
   const times: number[] = [];
   const snapshots: number[] = [];
+  const painted: number[] = [];
   const engine = {
     frame: () => outcomes[now / 10] === "drawn",
     awaits_gpu: () => outcomes[now / 10] === "waiting",
@@ -24,6 +25,7 @@ function play(outcomes: ("drawn" | "waiting" | "still")[]) {
   } as unknown as Sociogram;
   const stop = startFrameLoop({
     engine: () => engine,
+    paint: () => void painted.push(now / 10),
     afterFrame: () => {},
     snapshotEvery: () => 100,
     afterSnapshot: () => {},
@@ -33,7 +35,7 @@ function play(outcomes: ("drawn" | "waiting" | "still")[]) {
   });
   for (; now / 10 < outcomes.length; now += 10) next?.(now);
   stop();
-  return { times, snapshots };
+  return { times, snapshots, painted };
 }
 
 describe("startFrameLoop", () => {
@@ -47,5 +49,9 @@ describe("startFrameLoop", () => {
 
   it("copies the positions once the picture is still, not while it waits", () => {
     expect(play(["drawn", "waiting", "drawn", "waiting", "still", "still"]).snapshots).toEqual([0, 4]);
+  });
+
+  it("lets the host paint exactly the frames that have a new picture", () => {
+    expect(play(["drawn", "waiting", "drawn", "still"]).painted).toEqual([0, 2]);
   });
 });

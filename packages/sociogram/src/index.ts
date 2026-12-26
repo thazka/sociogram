@@ -1,5 +1,6 @@
 export { SociogramView } from "./view.js";
-export { WasmLoadError, WebGpuUnsupportedError } from "./errors.js";
+export { CpuLimitError, WasmLoadError, WebGpuUnsupportedError } from "./errors.js";
+export type { CpuLimit, Renderer } from "./renderer.js";
 export type {
   GraphData,
   LinkFadeMode,

@@ -1,38 +1,47 @@
-use sociogram_core::{
-    Camera, Graph, GraphData, GraphError, GridLayoutConfig, PickIndex, SelectionError,
-};
-use sociogram_gpu::{instances_from_graph, GpuError, GpuLayout, Renderer};
-use std::fmt;
+use sociogram_core::{Camera, Graph, GraphData, GridLayoutConfig, PickIndex};
+use sociogram_gpu::instances_from_graph;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
+mod backend;
 mod camera_move;
+mod canvas;
 mod capture;
 mod clusters;
 mod collision;
+mod error;
 mod interaction;
 mod keyboard;
 mod labels;
+mod layout;
 mod legend;
 mod link_hover;
 mod link_look;
 mod motion;
 mod node_look;
 mod pacing;
+mod painter;
+mod readback;
 mod simulation;
 mod style;
 mod update;
 
+use backend::Backend;
 use camera_move::CameraMove;
 pub use collision::CollisionSettings;
+pub use error::{GraphSize, SceneError};
 pub use interaction::{
     LinkClickSelection, SelectHit, SelectionSummary, MAX_INDEX_LIST, MAX_POLYGON_VERTICES,
 };
 pub use labels::MAX_LABELS;
+use layout::Layout;
+use painter::Painter;
+use readback::Readback;
 pub use simulation::SimulationState;
 pub use update::{Change, Updated};
 
 use crate::lod::{auto_space_half, LinkFade};
+pub use canvas::Picture;
 use capture::CaptureJob;
 pub use capture::{Capture, MAX_CAPTURE_SIDE};
 
@@ -74,65 +83,22 @@ impl Default for SceneOptions {
     }
 }
 
-#[derive(Debug)]
-pub enum SceneError {
-    Graph(GraphError),
-    Gpu(GpuError),
-    Selection(SelectionError),
-}
-
-impl fmt::Display for SceneError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            SceneError::Graph(e) => write!(f, "invalid graph: {e}"),
-            SceneError::Gpu(e) => write!(f, "{e}"),
-            SceneError::Selection(e) => write!(f, "{e}"),
-        }
-    }
-}
-
-impl From<SelectionError> for SceneError {
-    fn from(e: SelectionError) -> Self {
-        SceneError::Selection(e)
-    }
-}
-
-impl std::error::Error for SceneError {}
-
-impl From<GraphError> for SceneError {
-    fn from(e: GraphError) -> Self {
-        SceneError::Graph(e)
-    }
-}
-
-impl From<GpuError> for SceneError {
-    fn from(e: GpuError) -> Self {
-        SceneError::Gpu(e)
-    }
-}
-
-type MapStatus = Arc<Mutex<Option<Result<(), String>>>>;
-
-/// A position readback in flight.
-struct Readback {
-    buffer: wgpu::Buffer,
-    status: MapStatus,
-}
-
-/// Everything needed to show one graph: data, GPU layout, renderer, camera and
+/// Everything needed to show one graph: data, layout, painter, camera and
 /// a CPU snapshot of the positions for picking. Independent of any window or
 /// canvas, so it can be tested with an offscreen texture.
 pub struct Scene {
     options: SceneOptions,
+    /// The largest graph accepted.
+    size_limit: Option<GraphSize>,
     link_fade: LinkFade,
     link_count: usize,
     /// What moves, and how much detail that leaves time for.
     motion: motion::Motion,
-    format: wgpu::TextureFormat,
+    backend: Backend,
     capture: Option<CaptureJob>,
     camera: Camera,
-    renderer: Renderer,
-    layout: Option<GpuLayout>,
+    painter: Painter,
+    layout: Option<Layout>,
     max_size: f32,
     snapshot: Vec<[f32; 2]>,
     pick: PickIndex,
@@ -185,21 +151,59 @@ fn bounds(points: &[[f32; 2]]) -> Option<([f32; 2], [f32; 2])> {
 }
 
 impl Scene {
+    /// A scene that computes and draws on the GPU, into frames of `format`.
     pub fn new(
         device: &wgpu::Device,
+        queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         viewport: [f32; 2],
         options: SceneOptions,
     ) -> Self {
+        let backend = Backend::Gpu {
+            device: device.clone(),
+            queue: queue.clone(),
+            format,
+        };
+        Self::on(backend, viewport, options)
+    }
+
+    /// A scene for a browser without WebGPU: the layout runs on the CPU and the
+    /// host draws what [`Scene::picture`] says on a 2D canvas.
+    pub fn new_on_cpu(viewport: [f32; 2], options: SceneOptions) -> Self {
+        Self::on(Backend::Cpu, viewport, options)
+    }
+
+    /// Refuse graphs with more nodes or links than this; `None` takes any. The
+    /// graph on screen stays, whatever its size.
+    pub fn set_size_limit(&mut self, limit: Option<GraphSize>) {
+        self.size_limit = limit;
+    }
+
+    fn check_size(&self, nodes: usize, links: usize) -> Result<(), SceneError> {
+        match self.size_limit {
+            Some(limit) if nodes > limit.nodes || links > limit.links => {
+                let size = GraphSize { nodes, links };
+                Err(SceneError::TooLarge { size, limit })
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn on_gpu(&self) -> bool {
+        matches!(self.backend, Backend::Gpu { .. })
+    }
+
+    fn on(backend: Backend, viewport: [f32; 2], options: SceneOptions) -> Self {
         Scene {
+            size_limit: None,
             link_fade: options.link_fade,
             link_count: 0,
             motion: Default::default(),
             options,
-            format,
             capture: None,
             camera: Camera::new(viewport),
-            renderer: Renderer::new(device, format),
+            painter: backend.new_painter(),
+            backend,
             layout: None,
             max_size: 0.0,
             snapshot: Vec::new(),
@@ -241,9 +245,10 @@ impl Scene {
     }
 
     /// Replace the graph. On error the previous graph stays in place.
-    pub fn set_data(&mut self, device: &wgpu::Device, data: GraphData) -> Result<(), SceneError> {
+    pub fn set_data(&mut self, data: GraphData) -> Result<(), SceneError> {
         let has_positions = data.positions.is_some();
         let sizes_given = data.sizes.is_some();
+        self.check_size(data.node_count, data.edges.len())?;
         let graph = Graph::new(data)?;
         if graph.node_count() == 0 {
             self.layout = None;
@@ -253,10 +258,10 @@ impl Scene {
             self.reset_simulation(false, has_positions);
             self.label_weights = Vec::new();
             self.style = Default::default();
-            self.reset_node_look(device);
-            self.reset_link_emphasis(device);
-            self.renderer.set_nodes(device, &[]);
-            self.renderer.set_links(device, &[]);
+            self.reset_node_look();
+            self.reset_link_emphasis();
+            self.painter.set_nodes(&[]);
+            self.painter.set_links(&[]);
             self.reset_snapshot(Vec::new(), 0.0);
             return Ok(());
         }
@@ -268,15 +273,14 @@ impl Scene {
                 layout_config.space_half,
             );
         }
-        let layout = GpuLayout::new(device, &graph, layout_config)?;
+        let layout = self.backend.new_layout(&graph, layout_config)?;
         let (nodes, links) =
             instances_from_graph(&graph, self.options.link_color, self.options.link_width);
         self.link_count = links.len();
-        self.motion.reset();
-        self.renderer.set_nodes(device, &nodes);
-        self.renderer.set_links(device, &links);
-        self.renderer
-            .set_positions(device, layout.positions_buffer());
+        self.motion.reset(self.on_gpu());
+        self.painter.set_nodes(&nodes);
+        self.painter.set_links(&links);
+        self.painter.set_positions(&layout);
         let max_size = graph.sizes().iter().copied().fold(0.0, f32::max);
         self.reset_snapshot(graph.positions().to_vec(), max_size);
         self.clusters = Default::default(); // the new layout has none
@@ -293,9 +297,9 @@ impl Scene {
         self.interaction.edge_instance = sociogram_gpu::edge_instance_map(&graph);
         self.graph = Some(graph);
         self.layout = Some(layout);
-        self.reset_node_look(device);
-        self.reset_link_emphasis(device);
-        self.sync_collision(device)?;
+        self.reset_node_look();
+        self.reset_link_emphasis();
+        self.sync_collision()?;
         Ok(())
     }
 
@@ -342,10 +346,11 @@ impl Scene {
     /// (pipelines compiled, buffers uploaded, the first layout steps and frame).
     /// Check with [`Scene::poll_idle`]; on native targets the caller must also
     /// poll the device. Asking again before the answer arrives starts over.
-    pub fn request_idle(&mut self, queue: &wgpu::Queue) {
+    pub fn request_idle(&mut self) {
         self.idle_done.store(false, Ordering::Release);
         let done = Arc::clone(&self.idle_done);
-        queue.on_submitted_work_done(move || done.store(true, Ordering::Release));
+        self.backend
+            .when_done(move || done.store(true, Ordering::Release));
         self.idle_waiting = true;
     }
 
@@ -360,16 +365,29 @@ impl Scene {
     }
 
     /// Run layout steps and draw one frame into `view`.
-    pub fn frame(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, view: &wgpu::TextureView) {
-        self.flush_node_look(device);
+    pub fn frame(&mut self, view: &wgpu::TextureView) {
+        self.advance();
+        self.painter.draw(view, self.options.background);
+        self.frames.sent(&self.backend);
+    }
+
+    /// Run layout steps and get the next frame ready. Without a GPU the host
+    /// then draws [`Scene::picture_on_screen`].
+    pub fn advance(&mut self) {
+        self.flush_node_look();
         self.begin_frame();
-        self.renderer.set_camera(queue, &self.camera);
-        self.advance_layout(device, queue);
-        let mut encoder = device.create_command_encoder(&Default::default());
-        self.renderer
-            .render(&mut encoder, view, self.options.background);
-        queue.submit([encoder.finish()]);
-        self.frames.sent(queue);
+        self.painter.set_camera(&self.camera);
+        self.advance_layout();
+    }
+
+    /// What the 2D canvas should show now, in the detail the last
+    /// [`Scene::advance`] chose. `None` when the GPU draws.
+    pub fn picture_on_screen(&self) -> Option<Picture> {
+        let positions = match &self.layout {
+            Some(Layout::Cpu(l)) => l.positions(),
+            _ => &[],
+        };
+        self.painter.picture(positions, self.options.background)
     }
 
     /// Start copying the current positions to the CPU (for picking and fitting).
@@ -377,7 +395,7 @@ impl Scene {
     /// still in flight, or when there is no layout. The result is
     /// picked up by [`Scene::poll_snapshot`]; on native targets the caller must
     /// also poll the device for the copy to complete.
-    pub fn request_snapshot(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) -> bool {
+    pub fn request_snapshot(&mut self) -> bool {
         let Some(layout) = &self.layout else {
             return false;
         };
@@ -387,25 +405,7 @@ impl Scene {
         if self.readback.is_some() {
             return false;
         }
-        let size = layout.node_count() as u64 * std::mem::size_of::<[f32; 2]>() as u64;
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("sociogram snapshot"),
-            size,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(layout.positions_buffer(), 0, &buffer, 0, size);
-        queue.submit([encoder.finish()]);
-
-        let status: MapStatus = Arc::new(Mutex::new(None));
-        let callback_status = Arc::clone(&status);
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |r| {
-            if let Ok(mut s) = callback_status.lock() {
-                *s = Some(r.map_err(|e| e.to_string()));
-            }
-        });
-        self.readback = Some(Readback { buffer, status });
+        self.readback = Some(layout.read_positions());
         self.snapshot_stale = false;
         true
     }
@@ -418,20 +418,10 @@ impl Scene {
 
     /// Apply a finished readback. Returns true when the snapshot was updated.
     pub fn poll_snapshot(&mut self) -> bool {
-        let Some(readback) = &self.readback else {
+        let Some(outcome) = self.readback.as_mut().and_then(Readback::take) else {
             return false;
         };
-        let outcome = readback.status.lock().ok().and_then(|mut s| s.take());
-        let Some(outcome) = outcome else { return false };
-        let updated = if outcome.is_ok() {
-            let mapped = readback
-                .buffer
-                .slice(..)
-                .get_mapped_range()
-                .expect("mapped range");
-            let positions = bytemuck_positions(&mapped);
-            drop(mapped);
-            readback.buffer.unmap();
+        let updated = if let Ok(positions) = outcome {
             self.pick = PickIndex::build(&positions, 16.0);
             self.snapshot = positions;
             self.snapshot_version += 1;
@@ -459,18 +449,4 @@ impl Scene {
     pub fn snapshot(&self) -> &[[f32; 2]] {
         &self.snapshot
     }
-}
-
-fn bytemuck_positions(bytes: &[u8]) -> Vec<[f32; 2]> {
-    bytes
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .map(|c| {
-            [
-                f32::from_le_bytes([c[0], c[1], c[2], c[3]]),
-                f32::from_le_bytes([c[4], c[5], c[6], c[7]]),
-            ]
-        })
-        .collect()
 }

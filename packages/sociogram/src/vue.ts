@@ -4,7 +4,7 @@
 // view is created in `onMounted`, which only runs in the browser).
 //
 //   <Sociogram :data="graph" @node-click="onClick" style="height: 400px">
-//     <template #fallback="{ error }">WebGPU is not available: {{ error.message }}</template>
+//     <template #fallback="{ error }">The graph cannot be shown: {{ error.message }}</template>
 //   </Sociogram>
 //
 // Keep the graph in a `shallowRef` or `markRaw` it: it can hold large typed
@@ -87,6 +87,8 @@ export const Sociogram = defineComponent({
       const maxPixelRatio = props.options?.maxPixelRatio;
       if (wasmUrl !== undefined) options.wasmUrl = wasmUrl;
       if (maxPixelRatio !== undefined) options.maxPixelRatio = maxPixelRatio;
+      if (props.options?.renderer !== undefined) options.renderer = props.options.renderer;
+      if (props.options?.cpuLimit !== undefined) options.cpuLimit = props.options.cpuLimit;
       // Create-time only: changing these later does not remount the view.
       const given = props.options;
       if (given?.dragHeat !== undefined) options.dragHeat = given.dragHeat;
@@ -126,10 +128,8 @@ export const Sociogram = defineComponent({
           // Only while the parent listens (`@simulation-tick`), so no payloads are built otherwise.
           onSimulationTick:
             instance?.vnode.props?.["onSimulationTick"] === undefined ? undefined : (e) => emit("simulationTick", e),
-          onError: (error, phase) => {
-            if (phase === "create") failure.value = error;
-            emit("error", error, phase);
-          },
+          onUnavailable: (error) => void (failure.value = error),
+          onError: (error, phase) => emit("error", error, phase),
         }),
       });
     };

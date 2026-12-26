@@ -1,5 +1,5 @@
-import { WasmLoadError, WebGpuUnsupportedError } from "./errors.js";
-import init, { Sociogram } from "./wasm/sociogram_web.js";
+import { loadWasm } from "./load-wasm.js";
+import type { Sociogram } from "./wasm/sociogram_web.js";
 import { toIndices } from "./indices.js";
 import type { DomOverlay } from "./overlay.js";
 import { startFrameLoop } from "./frame-loop.js";
@@ -11,11 +11,14 @@ import { KeyboardMethods } from "./keyboard-methods.js";
 import { checkLabels, checkWeights } from "./labels.js";
 import { waitForIdle } from "./idle.js";
 import { wheelHandler } from "./wheel.js";
-import { capturePng, screenshotScale } from "./screenshot.js";
+import { chooseRenderer, withinCpuLimit } from "./renderer.js";
+import type { Renderer } from "./renderer.js";
+import { capturePng, drawPng, screenshotScale } from "./screenshot.js";
 import type { ScreenshotOptions } from "./screenshot.js";
 import type { LinkEventName } from "./link-methods.js";
 import { buildTick, SimulationNotifier } from "./simulation-events.js";
 import { createEngine } from "./create-options.js";
+import type { Engine } from "./create-options.js";
 import { applyLinkFade } from "./link-fade.js";
 import { mergeSettings, settingsFromArray, settingsToArray, stateFromCode } from "./simulation.js";
 import type { LayoutSettings, SimulationEventName, SimulationState } from "./simulation.js";
@@ -34,30 +37,9 @@ import type {
   SociogramOptions,
 } from "./types.js";
 
-export type {
-  GraphData,
-  LinkFadeMode,
-  NodeDragEvent,
-  SelectionChange,
-  SimulationTick,
-  SociogramEvents,
-  SociogramOptions,
-};
+export type { GraphData, LinkFadeMode, NodeDragEvent, SelectionChange, SimulationTick, SociogramEvents, SociogramOptions };
 
-let wasmReady: Promise<unknown> | undefined;
-
-function loadWasm(url: string | URL | undefined): Promise<unknown> {
-  // One shared initialisation; a failed load can be retried.
-  wasmReady ??= init(url === undefined ? undefined : { module_or_path: url }).catch(
-    (e: unknown) => {
-      wasmReady = undefined;
-      throw new WasmLoadError(e);
-    },
-  );
-  return wasmReady;
-}
-
-export { WasmLoadError, WebGpuUnsupportedError };
+export { WasmLoadError, WebGpuUnsupportedError } from "./errors.js";
 
 export class SociogramView extends KeyboardMethods {
   readonly #canvas: HTMLCanvasElement;
@@ -83,8 +65,13 @@ export class SociogramView extends KeyboardMethods {
   #machine: PointerMachine | undefined;
   #overlay: DomOverlay | undefined;
 
-  private constructor(canvas: HTMLCanvasElement, engine: Sociogram, maxPixelRatio: number, options: SociogramOptions) {
+  readonly #paint: Engine["paint"];
+  readonly #cpuLimit: Engine["cpuLimit"];
+
+  private constructor(canvas: HTMLCanvasElement, { engine, paint, cpuLimit }: Engine, maxPixelRatio: number, options: SociogramOptions) {
     super();
+    this.#paint = paint;
+    this.#cpuLimit = cpuLimit;
     this.#canvas = canvas;
     this.#engine = engine;
     this.#maxPixelRatio = maxPixelRatio;
@@ -92,13 +79,10 @@ export class SociogramView extends KeyboardMethods {
     this.#clickSelection = options.clickSelection ?? "neighbours";
   }
 
-  /** Create a view on `canvas`. Rejects with `WebGpuUnsupportedError` without WebGPU. */
+  /** Create a view on `canvas`, without WebGPU on the CPU (see the `renderer` option). */
   static async create(canvas: HTMLCanvasElement, options: SociogramOptions = {}): Promise<SociogramView> {
-    if (!("gpu" in navigator)) {
-      throw new WebGpuUnsupportedError("WebGPU is not available in this browser");
-    }
-    await loadWasm(options.wasmUrl);
-    const engine = await createEngine(canvas, options);
+    const [renderer] = await Promise.all([chooseRenderer(options.renderer), loadWasm(options.wasmUrl)]);
+    const engine = await createEngine(canvas, renderer, options);
     const view = new SociogramView(canvas, engine, options.maxPixelRatio ?? Infinity, options);
     view.#attach();
     view.attachKeyboard(options.keyboard, view.#cleanup, () => view.#clickSelection);
@@ -109,6 +93,11 @@ export class SociogramView extends KeyboardMethods {
 
   get destroyed(): boolean {
     return this.#engine === undefined;
+  }
+
+  /** What the view runs on; without WebGPU the size of graphs is limited (see `cpuLimit`). */
+  get renderer(): Renderer {
+    return this.#live().on_gpu() ? "webgpu" : "cpu";
   }
 
   /** Replace the graph. Throws on invalid data and keeps the previous graph. */
@@ -122,13 +111,17 @@ export class SociogramView extends KeyboardMethods {
     const applyStyles = this.planStyles(data, data.nodeCount, Math.floor(edges.length / 2));
     const applyClusters = this.planClusters(data.clusters, data.nodeCount);
     const applyData = this.planNodeData(data.nodeData, data.nodeCount);
-    engine.set_data(data.nodeCount, edges, data.positions, data.sizes, data.colors);
+    this.sendData(() => engine.set_data(data.nodeCount, edges, data.positions, data.sizes, data.colors));
     applyStyles(engine);
     applyClusters(engine);
     if (weights !== undefined) engine.set_label_weights(weights);
     this.labelsData(labels);
     applyData();
     this.graphChanged(hadSelection); // new data starts without a selection
+  }
+
+  protected override sendData<T>(call: () => T): T {
+    return withinCpuLimit(this.#cpuLimit, call);
   }
 
   protected cancelGesture(): void {
@@ -306,8 +299,10 @@ export class SociogramView extends KeyboardMethods {
     const scale = screenshotScale(options, this.#canvas.width, this.#canvas.height);
     const labels = options?.labels !== false && this.labelsActive;
     if (labels) this.refreshLabels(engine);
+    const decorate = labels ? (ctx: CanvasRenderingContext2D) => this.drawLabels(ctx, scale) : undefined;
+    if (this.#paint !== undefined) return drawPng(engine, scale, this.#canvas.width, this.#canvas.height, decorate);
     engine.request_capture(scale);
-    return capturePng(() => this.#engine, CAPTURE_TIMEOUT_MS, labels ? (ctx) => this.drawLabels(ctx, scale) : undefined);
+    return capturePng(() => this.#engine, CAPTURE_TIMEOUT_MS, decorate);
   }
 
   /** Stop rendering and release the GPU. Safe to call more than once. */
@@ -462,6 +457,7 @@ export class SociogramView extends KeyboardMethods {
 
     this.#stopLoop = startFrameLoop({
       engine: () => this.#engine,
+      paint: this.#paint,
       afterFrame: () => {
         this.#syncSimulation();
         this.#emitCamera();

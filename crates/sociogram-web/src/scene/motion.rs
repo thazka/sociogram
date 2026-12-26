@@ -57,9 +57,15 @@ impl Motion {
     }
 
     /// Forget what was learned about the speed of the previous graph.
-    pub(super) fn reset(&mut self) {
+    pub(super) fn reset(&mut self, on_gpu: bool) {
+        let layout = if on_gpu {
+            FrameBudget::for_layout()
+        } else {
+            FrameBudget::for_layout_on_cpu()
+        };
         *self = Motion {
             now_ms: self.now_ms,
+            layout,
             ..Default::default()
         };
     }
@@ -121,13 +127,16 @@ impl Scene {
     pub(super) fn begin_frame(&mut self) {
         let detail = self.link_lod_scale();
         self.motion.drawn = self.pace();
-        self.motion.coarse = detail < 1.0 && self.fades_by_itself();
+        self.motion.coarse = detail < 1.0 && self.fades_by_itself(detail);
         let [width, height] = self.camera.viewport;
         self.apply_link_fade(width.max(height), 1.0, detail);
     }
 
-    fn fades_by_itself(&self) -> bool {
-        self.link_fade == LinkFade::Auto && self.link_count >= LINK_FADE_AUTO_MIN_LINKS
+    /// Whether `Auto` leaves out long links. Without a GPU that also helps small
+    /// graphs, but only while they move.
+    fn fades_by_itself(&self, detail: f32) -> bool {
+        self.link_fade == LinkFade::Auto
+            && (self.link_count >= LINK_FADE_AUTO_MIN_LINKS || (!self.on_gpu() && detail < 1.0))
     }
 
     /// Push the effective fade range to the renderer. `side` is the longer side
@@ -136,12 +145,12 @@ impl Scene {
     pub(super) fn apply_link_fade(&mut self, side: f32, scale: f32, detail: f32) {
         let (start, end) = match self.link_fade {
             LinkFade::Px { start, end } => (start * scale, end * scale),
-            LinkFade::Auto if self.fades_by_itself() => {
+            LinkFade::Auto if self.fades_by_itself(detail) => {
                 (side * 0.125 * detail, side * 0.375 * detail)
             }
             LinkFade::Off | LinkFade::Auto => (0.0, 0.0),
         };
-        self.renderer.set_link_fade(start, end);
+        self.painter.set_link_fade(start, end);
     }
 
     /// Whether this frame leaves the GPU to the moving camera instead of making

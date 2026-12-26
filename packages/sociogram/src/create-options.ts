@@ -1,11 +1,14 @@
 // Creating the engine for a canvas and applying the create-time options of
 // `SociogramView`. Bad options throw `RangeError` and free the engine again.
 
+import { canvasPainter } from "./canvas-painter.js";
 import { WebGpuUnsupportedError } from "./errors.js";
 import { resolveKeyboard } from "./keyboard.js";
 import { linkClickCode } from "./link-click.js";
 import { DEFAULT_LABEL_OPTIONS, resolveLabelOptions } from "./labels.js";
 import { DEFAULT_LINK_HOVER, linkOptionsFromArray, linkOptionsToArray, mergeLinkHover, mergeLinkOptions, splitLinkOptions } from "./link-options.js";
+import { resolveCpuLimit } from "./renderer.js";
+import type { GraphSize, Renderer } from "./renderer.js";
 import { clampSide } from "./resize.js";
 import { mergeSettings, settingsFromArray, settingsToArray } from "./simulation.js";
 import type { SociogramOptions } from "./types.js";
@@ -33,25 +36,47 @@ function applyCreateOptions(engine: Sociogram, options: SociogramOptions): void 
   resolveKeyboard(options.keyboard);
 }
 
-/** The WebAssembly module must be loaded. Rejects with `WebGpuUnsupportedError` when there is no usable GPU. */
-export async function createEngine(canvas: HTMLCanvasElement, options: SociogramOptions): Promise<Sociogram> {
+/** An engine and what else it takes to show its pictures. */
+export interface Engine {
+  engine: Sociogram;
+  /** Without WebGPU: draws the engine's current picture on the canvas. */
+  paint?: (engine: Sociogram) => void;
+  /** Without WebGPU: the largest graph it takes. */
+  cpuLimit?: GraphSize;
+}
+
+/** The WebAssembly module must be loaded. Rejects with `WebGpuUnsupportedError` when the GPU cannot be used. */
+export async function createEngine(canvas: HTMLCanvasElement, renderer: Renderer, options: SociogramOptions): Promise<Engine> {
+  const cpuLimit = resolveCpuLimit(options.cpuLimit);
   // Size the drawing buffer before the surface is created, so the first
   // frame is already at device resolution.
   const ratio = Math.min(options.maxPixelRatio ?? Infinity, window.devicePixelRatio || 1);
   const rect = canvas.getBoundingClientRect();
   canvas.width = clampSide(rect.width * ratio);
   canvas.height = clampSide(rect.height * ratio);
-  let engine: Sociogram;
-  try {
-    engine = await Sociogram.create(canvas);
-  } catch (e) {
-    throw new WebGpuUnsupportedError(e instanceof Error ? e.message : String(e));
-  }
+  const made: Engine = renderer === "cpu" ? createOnCpu(canvas, cpuLimit) : { engine: await createOnGpu(canvas) };
+  const { engine } = made;
   try {
     applyCreateOptions(engine, options);
   } catch (e) {
     engine.free();
     throw e;
   }
-  return engine;
+  return made;
+}
+
+async function createOnGpu(canvas: HTMLCanvasElement): Promise<Sociogram> {
+  try {
+    return await Sociogram.create(canvas);
+  } catch (e) {
+    throw new WebGpuUnsupportedError(e instanceof Error ? e.message : String(e));
+  }
+}
+
+function createOnCpu(canvas: HTMLCanvasElement, cpuLimit: GraphSize | undefined): Engine {
+  const paint = canvasPainter(canvas);
+  const engine = Sociogram.create_on_cpu(canvas.width, canvas.height);
+  if (cpuLimit === undefined) return { engine, paint };
+  engine.set_size_limit(cpuLimit.nodes, cpuLimit.links);
+  return { engine, paint, cpuLimit };
 }

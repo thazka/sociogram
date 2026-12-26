@@ -2,6 +2,7 @@
 //! is seen late and holds up the next layout step, so drawing waits instead: the
 //! frame drawn a moment later shows the newest camera and positions anyway.
 
+use super::backend::Backend;
 use super::Scene;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -16,10 +17,10 @@ pub(super) struct FramesInFlight(Arc<AtomicU32>);
 
 impl FramesInFlight {
     /// Call right after a frame was submitted.
-    pub(super) fn sent(&self, queue: &wgpu::Queue) {
+    pub(super) fn sent(&self, backend: &Backend) {
         self.0.fetch_add(1, Ordering::AcqRel);
         let count = Arc::clone(&self.0);
-        queue.on_submitted_work_done(move || {
+        backend.when_done(move || {
             count.fetch_sub(1, Ordering::AcqRel);
         });
     }
@@ -47,13 +48,19 @@ mod tests {
 
     fn scene(ctx: &sociogram_gpu::GpuContext) -> Scene {
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let mut s = Scene::new(&ctx.device, format, [64.0, 64.0], SceneOptions::default());
+        let mut s = Scene::new(
+            &ctx.device,
+            &ctx.queue,
+            format,
+            [64.0, 64.0],
+            SceneOptions::default(),
+        );
         let data = GraphData {
             node_count: 2,
             edges: vec![[0, 1]],
             ..Default::default()
         };
-        s.set_data(&ctx.device, data).unwrap();
+        s.set_data(data).unwrap();
         s
     }
 
@@ -105,7 +112,7 @@ mod tests {
             view_formats: &[],
         });
         let view = target.create_view(&Default::default());
-        s.frame(&ctx.device, &ctx.queue, &view);
+        s.frame(&view);
         // Natively it is only counted down when the device is polled or gets more work.
         assert_eq!(s.frames.0.load(Ordering::Acquire), 1);
         ctx.device

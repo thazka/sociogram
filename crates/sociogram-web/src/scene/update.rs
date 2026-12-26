@@ -10,7 +10,7 @@ use sociogram_core::clusters::NO_CLUSTER;
 use sociogram_core::graph::{DEFAULT_COLOR, DEFAULT_SIZE};
 use sociogram_core::update::{carry, kept_runs, place_added, plan_change, GraphChange};
 use sociogram_core::{Graph, GraphData, PickIndex};
-use sociogram_gpu::{edge_instance_map, GpuLayout};
+use sociogram_gpu::edge_instance_map;
 
 /// One change of the graph. Indices are those from before the change; the k-th
 /// added node is `node_count + k`. Each list about added nodes is empty (use the
@@ -41,12 +41,7 @@ pub struct Updated {
 
 impl Scene {
     /// Apply a change. On error nothing changes.
-    pub fn update_data(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        change: Change,
-    ) -> Result<Updated, SceneError> {
+    pub fn update_data(&mut self, change: Change) -> Result<Updated, SceneError> {
         check(&change)?;
         self.check_added_clusters(change.clusters, change.add_nodes)?;
         if let Some(i) = change.impulse {
@@ -68,6 +63,7 @@ impl Scene {
         )
         .map_err(|e| invalid(e.to_string()))?;
         let (n, kept) = (plan.node_count, plan.kept_nodes);
+        self.check_size(n, plan.edges.len())?;
         let done = |plan: sociogram_core::update::ChangePlan| Updated {
             node_map: plan.node_map,
             edge_map: plan.edge_map,
@@ -76,16 +72,13 @@ impl Scene {
         // With nothing to keep, or nothing left, this is just new data.
         if self.graph.is_none() || n == 0 {
             let weights = change.label_weights;
-            self.set_data(
-                device,
-                GraphData {
-                    node_count: n,
-                    edges: plan.edges.clone(),
-                    sizes: given(change.sizes),
-                    colors: given(change.colors),
-                    positions: given(change.positions),
-                },
-            )?;
+            self.set_data(GraphData {
+                node_count: n,
+                edges: plan.edges.clone(),
+                sizes: given(change.sizes),
+                colors: given(change.colors),
+                positions: given(change.positions),
+            })?;
             if !weights.is_empty() {
                 self.set_label_weights(weights)?;
             }
@@ -125,8 +118,8 @@ impl Scene {
             config.space_half =
                 auto_space_half(n, &config.base, config.space_half).max(old_layout.space_half());
         }
-        let mut layout = GpuLayout::new(device, &graph, config)?;
-        layout.carry_over(device, queue, old_layout, &kept_runs(&plan.node_map));
+        let mut layout = self.backend.new_layout(&graph, config)?;
+        layout.carry_over(old_layout, &kept_runs(&plan.node_map));
         let clusters = &self.clusters;
         let cluster_ids = if clusters.count == 0 {
             Vec::new()
@@ -137,7 +130,6 @@ impl Scene {
         };
         if clusters.count > 0 {
             layout.set_clusters(
-                device,
                 &cluster_ids,
                 clusters.count,
                 &clusters.fixed,
@@ -172,19 +164,18 @@ impl Scene {
         }
         self.remap_link_emphasis(&plan.edge_map);
         let pinned = self.remap_interaction(&plan, graph.edge_count(), edge_instance_map(&graph));
-        layout.set_pinned(queue, &pinned)?;
+        layout.set_pinned(&pinned)?;
 
-        self.renderer
-            .set_positions(device, layout.positions_buffer());
+        self.painter.set_positions(&layout);
         self.link_count = graph.edges().iter().filter(|e| e[0] != e[1]).count();
         self.graph = Some(graph);
         self.layout = Some(layout);
-        self.upload_nodes(device);
-        self.upload_links(device);
-        self.flush_node_look(device);
-        self.push_dimming(device, queue);
+        self.upload_nodes();
+        self.upload_links();
+        self.flush_node_look();
+        self.push_dimming();
         // The layout is new: collision goes on with the radii of the new sizes.
-        self.sync_collision(device)?;
+        self.sync_collision()?;
 
         // The camera stays where it is, whether or not the user moved it.
         self.auto_fit = false;

@@ -10,6 +10,7 @@ pub use instances::{
     NodeInstance,
 };
 pub use layout::{
-    GpuLayout, MAX_CLUSTERS, MAX_CLUSTER_STRENGTH, MAX_COLLISION_STRENGTH, MAX_GPU_NODES,
+    check_clusters, GpuLayout, MAX_CLUSTERS, MAX_CLUSTER_STRENGTH, MAX_COLLISION_STRENGTH,
+    MAX_GPU_NODES,
 };
 pub use renderer::{ImageLook, NodeExtra, Renderer, DIM_LINK_ALPHA, DIM_NODE_ALPHA};

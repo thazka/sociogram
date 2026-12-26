@@ -47,19 +47,13 @@ impl Sociogram {
     /// Draw this link wider (and in the hover colour); -1 for none.
     pub fn set_hovered_link(&mut self, link: i32) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_hovered_link(&inner.ctx.device, index(link))
-            .map_err(js_error)
+        inner.scene.set_hovered_link(index(link)).map_err(js_error)
     }
 
     /// Draw this link wider; -1 for none.
     pub fn set_focused_link(&mut self, link: i32) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_focused_link(&inner.ctx.device, index(link))
-            .map_err(js_error)
+        inner.scene.set_focused_link(index(link)).map_err(js_error)
     }
 
     /// The focused link, or -1.
@@ -76,35 +70,26 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .set_link_highlight(&inner.ctx.device, &inner.ctx.queue, Some(links))
+            .set_link_highlight(Some(links))
             .map_err(js_error)
     }
 
     /// Draw every link normally again.
     pub fn clear_link_highlight(&mut self) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_link_highlight(&inner.ctx.device, &inner.ctx.queue, None)
-            .map_err(js_error)
+        inner.scene.set_link_highlight(None).map_err(js_error)
     }
 
     /// Grey out every link the filters do not leave.
     pub fn set_link_filter(&mut self, links: &[u32]) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_link_filter(&inner.ctx.device, &inner.ctx.queue, Some(links))
-            .map_err(js_error)
+        inner.scene.set_link_filter(Some(links)).map_err(js_error)
     }
 
     /// No filter is about links.
     pub fn clear_link_filter(&mut self) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_link_filter(&inner.ctx.device, &inner.ctx.queue, None)
-            .map_err(js_error)
+        inner.scene.set_link_filter(None).map_err(js_error)
     }
 
     /// What a click on a link selects: 0 = the link and its nodes, 1 = the
@@ -128,7 +113,7 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .set_link_emphasis(&inner.ctx.device, [*r, *g, *b, *a], *hover, *focus)
+            .set_link_emphasis([*r, *g, *b, *a], *hover, *focus)
             .map_err(js_error)
     }
 }

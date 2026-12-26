@@ -1,6 +1,28 @@
-/** Thrown by `SociogramView.create` when the browser cannot run the engine (no WebGPU, or no suitable GPU). */
+/**
+ * Thrown by `SociogramView.create` when WebGPU was asked for (`renderer: "webgpu"`)
+ * and is missing, or when it is there but could not be started.
+ */
 export class WebGpuUnsupportedError extends Error {
   override name = "WebGpuUnsupportedError";
+}
+
+/**
+ * Thrown by `setData` and `updateData` when a view without WebGPU is given a
+ * larger graph than its `cpuLimit`. The graph on screen stays.
+ */
+export class CpuLimitError extends Error {
+  override name = "CpuLimitError";
+
+  constructor(
+    /** The size of the graph that was refused. */
+    readonly size: { nodes: number; links: number },
+    readonly limit: { nodes: number; links: number },
+  ) {
+    super(
+      `This graph has ${size.nodes} nodes and ${size.links} links. Without WebGPU the limit is ` +
+        `${limit.nodes} nodes and ${limit.links} links, so that it stays smooth; the \`cpuLimit\` option changes it.`,
+    );
+  }
 }
 
 /**

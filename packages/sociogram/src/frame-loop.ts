@@ -9,6 +9,8 @@ import type { Sociogram } from "./wasm/sociogram_web.js";
 export interface FrameLoopHost {
   /** The engine, or `undefined` once the view is destroyed. */
   engine(): Sociogram | undefined;
+  /** The engine has a new picture: show it. Left out when the engine draws by itself. */
+  paint?: ((engine: Sociogram) => void) | undefined;
   /** After the engine's frame: deliver simulation events. May destroy the view. */
   afterFrame(): void;
   /** While drawing, a position snapshot is requested every this many frames. */
@@ -31,6 +33,7 @@ export function startFrameLoop(host: FrameLoopHost): () => void {
     try {
       const drew = engine.frame(now);
       if (drew) {
+        host.paint?.(engine);
         // Frame pacing feeds the adaptive link detail: slow frames on a large
         // graph make long links fade sooner, fast frames bring them back. Only
         // the gap between two frames in a row says anything about speed; the

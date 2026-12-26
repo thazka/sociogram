@@ -5,8 +5,8 @@ use sociogram_core::GraphData;
 use sociogram_web::Scene;
 
 fn scene(ctx: &sociogram_gpu::GpuContext) -> Scene {
-    let mut scene = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    scene.set_data(&ctx.device, two_nodes()).unwrap();
+    let mut scene = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    scene.set_data(two_nodes()).unwrap();
     scene
 }
 
@@ -149,8 +149,8 @@ fn bad_camera_requests_are_errors_and_change_nothing() {
 #[test]
 fn an_empty_graph_can_be_fitted_without_effect() {
     let Some(ctx) = context() else { return };
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    s.set_data(&ctx.device, GraphData::default()).unwrap();
+    let mut s = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    s.set_data(GraphData::default()).unwrap();
     let before = *s.camera();
     s.fit_view(250.0, 0.1).unwrap();
     assert_eq!(*s.camera(), before);
@@ -162,7 +162,7 @@ fn new_data_ends_an_animation() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
     s.set_zoom(5.0, 300.0).unwrap();
-    s.set_data(&ctx.device, two_nodes()).unwrap();
+    s.set_data(two_nodes()).unwrap();
     assert!(!s.is_camera_moving());
 }
 
@@ -181,10 +181,9 @@ fn a_scaled_capture_is_bigger_and_shows_the_same_picture() {
     let bg = sociogram_web::SceneOptions::default().background;
     let bg = [bg.r, bg.g, bg.b].map(|c| (c * 255.0).round() as u8);
 
-    s.request_capture(&ctx.device, &ctx.queue).unwrap();
+    s.request_capture().unwrap();
     let one = finish_capture(&ctx, &mut s);
-    s.request_capture_scaled(&ctx.device, &ctx.queue, 2.0)
-        .unwrap();
+    s.request_capture_scaled(2.0).unwrap();
     let two = finish_capture(&ctx, &mut s);
 
     assert_eq!((two.width, two.height), (one.width * 2, one.height * 2));
@@ -203,7 +202,7 @@ fn a_scaled_capture_is_bigger_and_shows_the_same_picture() {
     let i = (y * two.width as usize + x) * 4;
     assert_ne!(two.rgba[i..i + 3], bg);
     // A normal capture afterwards is back to normal.
-    s.request_capture(&ctx.device, &ctx.queue).unwrap();
+    s.request_capture().unwrap();
     let again = finish_capture(&ctx, &mut s);
     assert_eq!(again, one);
 }
@@ -212,8 +211,7 @@ fn a_scaled_capture_is_bigger_and_shows_the_same_picture() {
 fn a_scale_below_one_makes_a_smaller_picture() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
-    s.request_capture_scaled(&ctx.device, &ctx.queue, 0.5)
-        .unwrap();
+    s.request_capture_scaled(0.5).unwrap();
     let half = finish_capture(&ctx, &mut s);
     assert_eq!((half.width, half.height), (100, 50));
 }
@@ -223,11 +221,7 @@ fn bad_scales_are_rejected_and_free_the_slot() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
     for scale in [0.0, -1.0, f32::NAN, f32::INFINITY, 1e9, 1000.0, 0.001] {
-        assert!(
-            s.request_capture_scaled(&ctx.device, &ctx.queue, scale)
-                .is_err(),
-            "scale {scale}"
-        );
+        assert!(s.request_capture_scaled(scale).is_err(), "scale {scale}");
     }
-    assert!(s.request_capture(&ctx.device, &ctx.queue).is_ok());
+    assert!(s.request_capture().is_ok());
 }

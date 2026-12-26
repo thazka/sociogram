@@ -15,7 +15,7 @@
 </p>
 <p align="center"><sub>Concept illustration. sociogram is the graph engine (layout and rendering). Dashboards like the one in the picture are built on top of it and are not part of this repository yet.</sub></p>
 
-GPU-accelerated graph visualization for the browser, written in Rust and compiled to WebAssembly. Force-directed layout and rendering both run on the GPU through WebGPU (wgpu), so large networks stay interactive.
+GPU-accelerated graph visualization for the browser, written in Rust and compiled to WebAssembly. Force-directed layout and rendering both run on the GPU through WebGPU (wgpu), so large networks stay interactive. Where there is no WebGPU, [smaller graphs run on the CPU](#without-webgpu).
 
 > **Status: early (0.1).** It works and is tested, but the API will change and it is not yet published to npm or crates.io. See [Status and limits](#status-and-limits).
 
@@ -70,10 +70,32 @@ const png: Blob = await view.screenshot();
 view.destroy(); // releases the GPU; safe to call twice
 ```
 
-`create()` rejects with `WebGpuUnsupportedError` when the browser cannot run WebGPU, and with `WasmLoadError` when the engine file cannot be loaded. Invalid data makes `setData()` throw and keeps the previous graph.
+`create()` rejects with `WasmLoadError` when the engine file cannot be loaded, and with `WebGpuUnsupportedError` when WebGPU is there but cannot be started. Invalid data makes `setData()` throw and keeps the previous graph.
 
 `await view.whenIdle()` resolves once the GPU has finished what was submitted so far (shaders compiled, graph uploaded, first frame drawn); on the development machine that took about 0.25 s for 100,000 nodes. `mountSociogram(...).ready` is the same wait after the view is created and the initial props are applied; it resolves `undefined` instead of rejecting when creation failed or the mount was destroyed. Use them to hide a loading state. They do not speed anything up: in 6 cold-start runs here (headless Chrome, Intel integrated GPU) the first seconds showed no multi-second stall either way, so the occasional stall seen earlier in a benchmark page is still unexplained.
 
+### Without WebGPU
+
+In a browser or on a computer without WebGPU, the same view computes the layout on the CPU and draws on a 2D canvas. Nothing has to be changed for it: events, selection, dragging, the keyboard, labels, search, filters and screenshots work the same. The user is not told; `view.renderer` is `"webgpu"` or `"cpu"`, and the console says it once.
+
+```ts
+import { CpuLimitError, SociogramView } from "sociogram";
+
+const view = await SociogramView.create(canvas, {
+  renderer: "auto",                       // default; "webgpu" rejects without it, "cpu" never uses the GPU
+  cpuLimit: { nodes: 3000, links: 9000 }, // default; false for no limit; no effect with WebGPU
+});
+
+try {
+  view.setData(graph);
+} catch (e) {
+  if (e instanceof CpuLimitError) console.log(e.size, e.limit); // { nodes, links } each
+}
+```
+
+- A CPU is much slower, so the size of graphs is limited to what still moves smoothly. `setData()` and `updateData()` throw `CpuLimitError` for a larger graph, and the graph on screen stays. The React and Vue components show their `fallback` until they get data that fits.
+- While the picture moves and the computer cannot keep up, long links are left out; they are back as soon as it rests. `setLinkFade("off")` always draws everything.
+- Not there yet, and ignored without an error: clusters, collision, node shapes and images, and arrows, dashes, curves and gradients of links. Nodes are circles, links are straight lines.
 
 ## Dragging, pinning and selection
 
@@ -692,7 +714,7 @@ export function Graph({ graph }: { graph: GraphData }) {
       <Sociogram
         data={graph}
         onNodeClick={(index) => console.log("clicked", index)}
-        fallback={<p>WebGPU is not available in this browser.</p>}
+        fallback={(error) => <p>The graph cannot be shown: {error.message}</p>}
       />
     </div>
   );
@@ -712,7 +734,7 @@ const graph = shallowRef({ nodeCount: 3, edges: [0, 1, 1, 2] }); // shallowRef: 
 <template>
   <div style="height: 480px">
     <Sociogram :data="graph" @node-click="(index) => console.log('clicked', index)">
-      <template #fallback>WebGPU is not available in this browser.</template>
+      <template #fallback="{ error }">The graph cannot be shown: {{ error.message }}</template>
     </Sociogram>
   </div>
 </template>
@@ -742,13 +764,13 @@ In Angular, add `schemas: [CUSTOM_ELEMENTS_SCHEMA]` to the component and write `
 ]
 ```
 
-All three take `data`, `linkFade` and `options`, report `nodeClick`, `nodeHover`, `ready` and `error` (lower case on the Web Component: `nodeclick`, `nodehover`), and offer `fitView(options)`, `reheat()` and `screenshot(options)`. In React and Vue, `onError` and `@error` also receive the phase (`create`, `data`, `render` or `callback`), and the `fallback` is shown only for `create`.
+All three take `data`, `linkFade` and `options`, report `nodeClick`, `nodeHover`, `ready` and `error` (lower case on the Web Component: `nodeclick`, `nodehover`), and offer `fitView(options)`, `reheat()` and `screenshot(options)`. In React and Vue, `onError` and `@error` also receive the phase (`create`, `data`, `render` or `callback`), and the `fallback` is shown when the view cannot be created or the data is [too large without WebGPU](#without-webgpu).
 
 **Bundlers.** Vite, Next.js (webpack and Turbopack) and Nuxt find the engine's WebAssembly file without any configuration. Angular needs the asset above. For any other setup, copy `node_modules/sociogram/dist/wasm/sociogram_web_bg.wasm` somewhere public and pass its URL as the `wasmUrl` option; a failed load throws `WasmLoadError` with that hint.
 
 ## Build from source
 
-Requirements: Rust (stable), Node.js, and a browser with WebGPU (a current Chrome or Edge).
+Requirements: Rust (stable), Node.js, and for the browser tests a current Chrome or Edge with WebGPU.
 
 ```bash
 rustup target add wasm32-unknown-unknown
@@ -798,6 +820,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 
 - 100,000 nodes and 300,000 links: about 60 frames per second while panning or zooming once the layout has settled, and the layout converges into clear clusters on a community-structured test graph. Rendering long links is the main cost, which is why large graphs (50,000 links or more) fade them out by default. While the picture moves, more of them are left out as needed for 60 frames per second (less while the layout runs); 0.2 seconds after it comes to rest it is drawn once more with all links of the usual range. A screenshot always has them. A range you set yourself never changes, and `setLinkFade("off")` always draws everything.
 - Layout speed: about 15 ms per step at 100,000 nodes and 500,000 links natively, without drawing. In the browser, with the graph drawn after each step (1280x800, three links per node), about 29 steps per second at 100,000 nodes, 65 at 30,000 and 126 at 10,000. Dragging a node keeps that speed. Panning or zooming draws extra frames: at 100,000 nodes a running layout then makes about 13 steps per second, at about 52 frames per second, because a camera that is short of time gets the GPU before the layout. At most two frames wait on the GPU, so the picture follows the pointer within about 40 ms.
+- Without WebGPU, at the default limit of 3,000 nodes and 9,000 links (1280x800): 57 frames per second while the layout runs and about 59 while zooming with no GPU at all, 115 to 132 when the browser draws the 2D canvas on a GPU. A slower processor needs a lower `cpuLimit`: with the CPU slowed down two times, about 25 frames per second at 3,000 nodes and 52 at 1,000; slowed down four times, single digits at 3,000 and about 20 at 500 (without any GPU).
 - A one-time stall of several seconds was seen at startup in an early benchmark and never explained. It did not come back in about 50 later starts at 1,000 to 100,000 nodes (first layout step within 0.2 s); a first start with an empty shader cache was not measured.
 - Only Chrome and Edge on one GPU have been tested. Firefox, Safari, high-end GPUs and fractional display scaling (125%, 150%) are untested.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.

@@ -1,3 +1,4 @@
+import { scaledCanvas } from "./canvas-painter.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
 export interface ScreenshotOptions {
@@ -26,6 +27,25 @@ export function screenshotScale(options: ScreenshotOptions | undefined, width: n
   return scale;
 }
 
+function encode(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encoding failed"))), "image/png"),
+  );
+}
+
+/** A PNG of a view without WebGPU, whose canvas is `width` by `height` pixels. */
+export function drawPng(
+  engine: Sociogram,
+  scale: number,
+  width: number,
+  height: number,
+  decorate?: (ctx: CanvasRenderingContext2D) => void,
+): Promise<Blob> {
+  const ctx = scaledCanvas(engine, scale, width, height);
+  decorate?.(ctx);
+  return encode(ctx.canvas);
+}
+
 /**
  * Wait for the capture that was just requested and encode it as a PNG.
  * `engine` returns `undefined` once the view is destroyed.
@@ -50,9 +70,7 @@ export async function capturePng(
       capture.free();
       ctx.putImageData(new ImageData(pixels, scratch.width, scratch.height), 0, 0);
       decorate?.(ctx);
-      return new Promise((resolve, reject) =>
-        scratch.toBlob((b) => (b ? resolve(b) : reject(new Error("PNG encoding failed"))), "image/png"),
-      );
+      return encode(scratch);
     }
     if (performance.now() - start > timeoutMs) throw new Error("screenshot timed out");
     await new Promise((r) => setTimeout(r, 4));

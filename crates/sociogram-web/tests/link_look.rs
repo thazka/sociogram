@@ -10,28 +10,25 @@ const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// One link from x = -40 to x = 40, nodes small, link 4 px wide and opaque.
 fn scene(ctx: &sociogram_gpu::GpuContext) -> Scene {
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    s.set_data(
-        &ctx.device,
-        GraphData {
-            node_count: 2,
-            edges: vec![[0, 1]],
-            positions: Some(vec![[-40.0, 0.0], [40.0, 0.0]]),
-            sizes: Some(vec![1.0, 1.0]),
-            colors: Some(vec![RED, BLUE]),
-        },
-    )
+    let mut s = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    s.set_data(GraphData {
+        node_count: 2,
+        edges: vec![[0, 1]],
+        positions: Some(vec![[-40.0, 0.0], [40.0, 0.0]]),
+        sizes: Some(vec![1.0, 1.0]),
+        colors: Some(vec![RED, BLUE]),
+    })
     .unwrap();
     s.fit_view(0.0, 0.1).unwrap();
-    s.style_link_widths(&ctx.device, 0, &[], [f32::NAN, f32::NAN], Some(4.0))
+    s.style_link_widths(0, &[], [f32::NAN, f32::NAN], Some(4.0))
         .unwrap();
-    s.style_link_colors(&ctx.device, 0, &[], &[], &[], &[], &[0.0, 1.0, 0.0, 1.0])
+    s.style_link_colors(0, &[], &[], &[], &[], &[0.0, 1.0, 0.0, 1.0])
         .unwrap();
     s
 }
 
 fn picture(ctx: &sociogram_gpu::GpuContext, s: &mut Scene) -> Vec<u8> {
-    s.request_capture(&ctx.device, &ctx.queue).unwrap();
+    s.request_capture().unwrap();
     finish_capture(ctx, s).rgba
 }
 
@@ -74,13 +71,13 @@ fn dashed_and_dotted_links_have_gaps_and_solid_ones_do_not() {
     let mut s = scene(&ctx);
     let solid = picture(&ctx, &mut s);
     assert_eq!(covered(&s, &solid), 61);
-    s.set_link_patterns(&ctx.device, &[1]).unwrap();
+    s.set_link_patterns(&[1]).unwrap();
     let dashed = covered_now(&ctx, &mut s);
     assert!((30..=55).contains(&dashed), "8 on 4 off: {dashed} of 61");
-    s.set_link_patterns(&ctx.device, &[2]).unwrap();
+    s.set_link_patterns(&[2]).unwrap();
     let dotted = covered_now(&ctx, &mut s);
     assert!((15..=45).contains(&dotted), "4 on 4 off: {dotted} of 61");
-    s.set_link_patterns(&ctx.device, &[]).unwrap();
+    s.set_link_patterns(&[]).unwrap();
     assert_eq!(picture(&ctx, &mut s), solid);
 }
 
@@ -88,7 +85,7 @@ fn dashed_and_dotted_links_have_gaps_and_solid_ones_do_not() {
 fn dash_settings_change_the_pattern() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
-    s.set_link_patterns(&ctx.device, &[1]).unwrap();
+    s.set_link_patterns(&[1]).unwrap();
     let before = covered_now(&ctx, &mut s);
     s.set_link_look(look(|l| l.dash_gap = 20.0)).unwrap();
     let after = covered_now(&ctx, &mut s);
@@ -100,7 +97,7 @@ fn an_arrow_widens_the_middle_of_the_link_only() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
     let plain = picture(&ctx, &mut s);
-    s.set_link_arrows(&ctx.device, &[1]).unwrap();
+    s.set_link_arrows(&[1]).unwrap();
     let arrowed = picture(&ctx, &mut s);
     // 4 px above the line, at the middle and near an end (zoom 2: 2 world units).
     let bg = background(&plain);
@@ -131,27 +128,13 @@ fn a_curved_link_leaves_the_straight_line_and_can_still_be_clicked() {
 
     let top = s.camera().world_to_screen([0.0, 10.0]);
     let hit = s
-        .select_at(
-            &ctx.device,
-            &ctx.queue,
-            top[0],
-            top[1],
-            false,
-            SelectOp::Replace,
-        )
+        .select_at(top[0], top[1], false, SelectOp::Replace)
         .unwrap();
     assert_eq!(hit, SelectHit::Link(0), "the click follows the curve");
-    s.clear_selection(&ctx.device, &ctx.queue);
+    s.clear_selection();
     let chord = s.camera().world_to_screen([0.0, 0.0]);
     let miss = s
-        .select_at(
-            &ctx.device,
-            &ctx.queue,
-            chord[0],
-            chord[1],
-            false,
-            SelectOp::Replace,
-        )
+        .select_at(chord[0], chord[1], false, SelectOp::Replace)
         .unwrap();
     assert_eq!(miss, SelectHit::None, "not where the straight line was");
 }
@@ -199,7 +182,7 @@ fn a_gradient_runs_from_the_source_colour_to_the_target_colour() {
         "blue near the target: {right:?}"
     );
     // It follows the node colours when they change.
-    s.style_node_colors(&ctx.device, 0, &[], &[], &[], &[], &[0.0, 1.0, 0.0, 1.0])
+    s.style_node_colors(0, &[], &[], &[], &[], &[0.0, 1.0, 0.0, 1.0])
         .unwrap();
     let p = picture(&ctx, &mut s);
     assert_eq!(at(&s, &p, [-35.0, 0.0]), [0, 255, 0]);
@@ -209,24 +192,21 @@ fn a_gradient_runs_from_the_source_colour_to_the_target_colour() {
 fn patterns_and_arrows_survive_a_colour_change_but_not_new_data() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
-    s.set_link_patterns(&ctx.device, &[1]).unwrap();
-    s.style_link_colors(&ctx.device, 0, &[], &[], &[], &[], &[1.0, 1.0, 0.0, 1.0])
+    s.set_link_patterns(&[1]).unwrap();
+    s.style_link_colors(0, &[], &[], &[], &[], &[1.0, 1.0, 0.0, 1.0])
         .unwrap();
     assert!(covered_now(&ctx, &mut s) < 61, "still dashed");
-    s.set_data(
-        &ctx.device,
-        GraphData {
-            node_count: 2,
-            edges: vec![[0, 1]],
-            positions: Some(vec![[-40.0, 0.0], [40.0, 0.0]]),
-            sizes: Some(vec![1.0, 1.0]),
-            ..Default::default()
-        },
-    )
+    s.set_data(GraphData {
+        node_count: 2,
+        edges: vec![[0, 1]],
+        positions: Some(vec![[-40.0, 0.0], [40.0, 0.0]]),
+        sizes: Some(vec![1.0, 1.0]),
+        ..Default::default()
+    })
     .unwrap();
     s.fit_view(0.0, 0.1).unwrap();
     // The new data has the default thin link again: widen it so the probe row hits it.
-    s.style_link_widths(&ctx.device, 0, &[], [f32::NAN, f32::NAN], Some(4.0))
+    s.style_link_widths(0, &[], [f32::NAN, f32::NAN], Some(4.0))
         .unwrap();
     assert_eq!(covered_now(&ctx, &mut s), 61);
 }
@@ -236,10 +216,10 @@ fn bad_input_is_an_error_and_changes_nothing() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
     let before = picture(&ctx, &mut s);
-    assert!(s.set_link_patterns(&ctx.device, &[3]).is_err());
-    assert!(s.set_link_patterns(&ctx.device, &[0, 0]).is_err());
-    assert!(s.set_link_arrows(&ctx.device, &[2]).is_err());
-    assert!(s.set_link_arrows(&ctx.device, &[1, 1]).is_err());
+    assert!(s.set_link_patterns(&[3]).is_err());
+    assert!(s.set_link_patterns(&[0, 0]).is_err());
+    assert!(s.set_link_arrows(&[2]).is_err());
+    assert!(s.set_link_arrows(&[1, 1]).is_err());
     assert!(s.set_link_look(look(|l| l.opacity = 2.0)).is_err());
     assert!(s.set_link_look(look(|l| l.curve_segments = 1)).is_err());
     assert!(s.set_link_look(look(|l| l.dash_length = f32::NAN)).is_err());
@@ -249,10 +229,10 @@ fn bad_input_is_an_error_and_changes_nothing() {
 #[test]
 fn an_empty_graph_takes_the_look_without_effect() {
     let Some(ctx) = context() else { return };
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    s.set_data(&ctx.device, GraphData::default()).unwrap();
+    let mut s = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    s.set_data(GraphData::default()).unwrap();
     s.set_link_look(look(|l| l.curved = true)).unwrap();
-    assert!(s.set_link_patterns(&ctx.device, &[]).is_ok());
-    assert!(s.set_link_arrows(&ctx.device, &[]).is_ok());
+    assert!(s.set_link_patterns(&[]).is_ok());
+    assert!(s.set_link_arrows(&[]).is_ok());
     picture(&ctx, &mut s);
 }

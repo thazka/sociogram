@@ -5,13 +5,14 @@
 use crate::lod::LinkFade;
 use crate::scene::{Scene, SceneOptions};
 use crate::SelectHit;
+use screen::{GpuScreen, Screen};
 use sociogram_core::{GraphData, SelectOp};
-use sociogram_gpu::GpuContext;
 use std::fmt::Display;
 use wasm_bindgen::prelude::*;
 use web_sys::HtmlCanvasElement;
 
 mod camera;
+mod canvas;
 mod capture;
 mod clusters;
 mod keyboard;
@@ -20,6 +21,7 @@ mod legend;
 mod link_hover;
 mod links;
 mod node_look;
+mod screen;
 mod simulation;
 mod style;
 mod update;
@@ -29,9 +31,7 @@ fn js_error(e: impl Display) -> JsError {
 }
 
 struct Inner {
-    ctx: GpuContext,
-    surface: wgpu::Surface<'static>,
-    config: wgpu::SurfaceConfiguration,
+    screen: Screen,
     scene: Scene,
     /// Something changed that the canvas does not show yet. Set by every method
     /// that takes `inner_mut` (so a forgotten one costs a redraw, never a stale
@@ -62,48 +62,34 @@ fn pairs<const N: usize, T: Copy>(
     Ok(values.as_chunks::<N>().0.to_vec())
 }
 
-#[wasm_bindgen]
 impl Sociogram {
-    /// Create a view on `canvas`. Rejects when WebGPU is unavailable.
-    pub async fn create(canvas: HtmlCanvasElement) -> Result<Sociogram, JsError> {
-        console_error_panic_hook::set_once();
-        let (width, height) = (canvas.width().max(1), canvas.height().max(1));
-        let (ctx, surface) = GpuContext::new_for_surface(wgpu::SurfaceTarget::Canvas(canvas))
-            .await
-            .map_err(js_error)?;
-
-        let caps = surface.get_capabilities(&ctx.adapter);
-        // Prefer a non-sRGB format: colors are written as given, not re-encoded.
-        let format = caps
-            .formats
-            .iter()
-            .copied()
-            .find(|f| !f.is_srgb())
-            .or_else(|| caps.formats.first().copied())
-            .ok_or_else(|| JsError::new("the canvas surface supports no texture format"))?;
-        let mut config = surface
-            .get_default_config(&ctx.adapter, width, height)
-            .ok_or_else(|| JsError::new("the adapter cannot present to this canvas"))?;
-        config.format = format;
-        config.present_mode = wgpu::PresentMode::Fifo;
-        surface.configure(&ctx.device, &config);
-
-        let scene = Scene::new(
-            &ctx.device,
-            format,
-            [width as f32, height as f32],
-            SceneOptions::default(),
-        );
-        Ok(Sociogram {
+    fn with(screen: Screen, scene: Scene) -> Self {
+        Sociogram {
             inner: Some(Inner {
-                ctx,
-                surface,
-                config,
+                screen,
                 scene,
                 dirty: true,
                 blank: true,
             }),
-        })
+        }
+    }
+}
+
+#[wasm_bindgen]
+impl Sociogram {
+    /// Create a view that draws on `canvas` with WebGPU. Rejects without it.
+    pub async fn create(canvas: HtmlCanvasElement) -> Result<Sociogram, JsError> {
+        console_error_panic_hook::set_once();
+        let (width, height) = (canvas.width().max(1), canvas.height().max(1));
+        let screen = GpuScreen::open(canvas, width, height).await?;
+        let scene = Scene::new(
+            &screen.ctx.device,
+            &screen.ctx.queue,
+            screen.config.format,
+            [width as f32, height as f32],
+            SceneOptions::default(),
+        );
+        Ok(Self::with(Screen::Gpu(Box::new(screen)), scene))
     }
 
     /// Access for a method that may change what is on screen.
@@ -132,12 +118,13 @@ impl Sociogram {
         positions: Option<Vec<f32>>,
         sizes: Option<Vec<f32>>,
         colors: Option<Vec<f32>>,
-    ) -> Result<(), JsError> {
+    ) -> Result<(), JsValue> {
         let n = node_count as usize;
         if !edges.len().is_multiple_of(2) {
             return Err(JsError::new(
                 "invalid graph: edges must contain a source and a target per edge",
-            ));
+            )
+            .into());
         }
         let data = GraphData {
             node_count: n,
@@ -151,22 +138,20 @@ impl Sociogram {
                 .transpose()?,
         };
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_data(&inner.ctx.device, data)
-            .map_err(js_error)
+        inner.scene.set_data(data).map_err(canvas::data_error)
     }
 
     /// Resize the drawing buffer (physical pixels).
     pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner.config.width = width.max(1);
-        inner.config.height = height.max(1);
-        inner.surface.configure(&inner.ctx.device, &inner.config);
+        let (width, height) = (width.max(1), height.max(1));
+        if let Screen::Gpu(screen) = &mut inner.screen {
+            screen.config.width = width;
+            screen.config.height = height;
+            screen.configure();
+        }
         inner.blank = true;
-        inner
-            .scene
-            .resize(inner.config.width as f32, inner.config.height as f32);
+        inner.scene.resize(width as f32, height as f32);
         Ok(())
     }
 
@@ -174,7 +159,8 @@ impl Sociogram {
     /// something was changed through this API, or the layout is moving nodes.
     /// A still graph costs no GPU work and leaves the canvas as it is, and so
     /// does a GPU that is behind with earlier work (see `awaits_gpu`). Returns
-    /// whether a frame was presented. `now` is a monotonic time in milliseconds
+    /// whether a frame was presented; without a GPU, that there is a new
+    /// `picture` to draw. `now` is a monotonic time in milliseconds
     /// (the `requestAnimationFrame` timestamp) that drives camera animations.
     pub fn frame(&mut self, now: f64) -> Result<bool, JsError> {
         let inner = self.inner_quiet()?;
@@ -185,20 +171,24 @@ impl Sociogram {
             return Ok(false);
         }
         inner.scene.advance_camera(now);
-        match inner.surface.get_current_texture() {
+        let Screen::Gpu(screen) = &inner.screen else {
+            inner.scene.advance();
+            inner.dirty = false;
+            inner.blank = false;
+            return Ok(true);
+        };
+        match screen.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture)
             | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
                 let view = texture.texture.create_view(&Default::default());
-                inner
-                    .scene
-                    .frame(&inner.ctx.device, &inner.ctx.queue, &view);
-                inner.ctx.queue.present(texture);
+                inner.scene.frame(&view);
+                screen.ctx.queue.present(texture);
                 inner.dirty = false;
                 inner.blank = false;
                 Ok(true)
             }
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                inner.surface.configure(&inner.ctx.device, &inner.config);
+                screen.configure();
                 inner.dirty = true;
                 inner.blank = true;
                 Ok(false)
@@ -262,7 +252,7 @@ impl Sociogram {
     /// Start waiting for the GPU to finish everything submitted so far; check with `poll_idle`.
     pub fn request_idle(&mut self) -> Result<(), JsError> {
         let inner = self.inner_quiet()?;
-        inner.scene.request_idle(&inner.ctx.queue);
+        inner.scene.request_idle();
         Ok(())
     }
 
@@ -282,10 +272,7 @@ impl Sociogram {
     /// false when a copy of earlier ones is still in flight: ask again.
     pub fn request_snapshot(&mut self) -> Result<bool, JsError> {
         let inner = self.inner_quiet()?;
-        Ok(inner.scene.snapshot_is_current()
-            || inner
-                .scene
-                .request_snapshot(&inner.ctx.device, &inner.ctx.queue))
+        Ok(inner.scene.snapshot_is_current() || inner.scene.request_snapshot())
     }
 
     /// Returns true when a requested snapshot arrived and was applied.
@@ -374,10 +361,7 @@ impl Sociogram {
     /// Pin exactly these nodes; an empty list unpins all.
     pub fn set_pinned(&mut self, indices: &[u32]) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_pinned(&inner.ctx.queue, indices)
-            .map_err(js_error)
+        inner.scene.set_pinned(indices).map_err(js_error)
     }
 
     pub fn pinned(&mut self) -> Result<Vec<u32>, JsError> {
@@ -390,7 +374,7 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .select_nodes(&inner.ctx.device, &inner.ctx.queue, indices, op)
+            .select_nodes(indices, op)
             .map(|_| ())
             .map_err(js_error)
     }
@@ -407,7 +391,7 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .select_in_rect(&inner.ctx.device, &inner.ctx.queue, [x0, y0], [x1, y1], op)
+            .select_in_rect([x0, y0], [x1, y1], op)
             .map(|_| ())
             .map_err(js_error)
     }
@@ -424,7 +408,7 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .select_in_polygon(&inner.ctx.device, &inner.ctx.queue, &polygon, op)
+            .select_in_polygon(&polygon, op)
             .map(|_| ())
             .map_err(js_error)
     }
@@ -436,7 +420,7 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         let hit = inner
             .scene
-            .select_at(&inner.ctx.device, &inner.ctx.queue, x, y, neighbours, op)
+            .select_at(x, y, neighbours, op)
             .map_err(js_error)?;
         Ok(match hit {
             SelectHit::None => 0,
@@ -448,9 +432,7 @@ impl Sociogram {
 
     pub fn clear_selection(&mut self) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .clear_selection(&inner.ctx.device, &inner.ctx.queue);
+        inner.scene.clear_selection();
         Ok(())
     }
 
@@ -469,9 +451,7 @@ impl Sociogram {
     /// Dim everything outside the selection (default) or draw it normally.
     pub fn set_dim_unselected(&mut self, on: bool) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_dim_unselected(&inner.ctx.device, &inner.ctx.queue, on);
+        inner.scene.set_dim_unselected(on);
         Ok(())
     }
 

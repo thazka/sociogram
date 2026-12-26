@@ -21,14 +21,14 @@ fn path() -> GraphData {
 }
 
 fn scene(ctx: &GpuContext) -> Scene {
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    s.set_data(&ctx.device, path()).unwrap();
+    let mut s = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    s.set_data(path()).unwrap();
     s.fit_view(0.0, 0.1).unwrap();
     s
 }
 
-fn update(ctx: &GpuContext, s: &mut Scene, change: Change) -> sociogram_web::Updated {
-    s.update_data(&ctx.device, &ctx.queue, change).unwrap()
+fn update(s: &mut Scene, change: Change) -> sociogram_web::Updated {
+    s.update_data(change).unwrap()
 }
 
 /// The positions the GPU holds now.
@@ -37,7 +37,7 @@ fn positions(ctx: &GpuContext, s: &mut Scene) -> Vec<[f32; 2]> {
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
     s.poll_snapshot();
-    assert!(s.request_snapshot(&ctx.device, &ctx.queue));
+    assert!(s.request_snapshot());
     ctx.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -46,7 +46,7 @@ fn positions(ctx: &GpuContext, s: &mut Scene) -> Vec<[f32; 2]> {
 }
 
 fn pixel(ctx: &GpuContext, s: &mut Scene, world: [f32; 2]) -> [u8; 3] {
-    s.request_capture(&ctx.device, &ctx.queue).unwrap();
+    s.request_capture().unwrap();
     let rgba = finish_capture(ctx, s).rgba;
     let p = s.camera().world_to_screen(world);
     let i = (p[1] as usize * W as usize + p[0] as usize) * 4;
@@ -59,7 +59,6 @@ fn kept_nodes_stay_where_they_are_and_new_ones_appear() {
     let mut s = scene(&ctx);
     let camera = *s.camera();
     let done = update(
-        &ctx,
         &mut s,
         Change {
             add_nodes: 1,
@@ -89,7 +88,6 @@ fn added_nodes_without_positions_start_next_to_their_neighbours() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
     update(
-        &ctx,
         &mut s,
         Change {
             add_nodes: 1,
@@ -107,26 +105,15 @@ fn added_nodes_without_positions_start_next_to_their_neighbours() {
 fn look_selection_pins_highlight_and_focus_follow_their_items() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
-    s.style_node_colors(
-        &ctx.device,
-        1,
-        &[],
-        &[BLUE, BLUE, RED, BLUE].concat(),
-        &[],
-        &[],
-        &[],
-    )
-    .unwrap();
-    s.set_pinned(&ctx.queue, &[0, 2]).unwrap();
-    s.select_nodes(&ctx.device, &ctx.queue, &[2, 3], SelectOp::Replace)
+    s.style_node_colors(1, &[], &[BLUE, BLUE, RED, BLUE].concat(), &[], &[], &[])
         .unwrap();
-    s.set_link_highlight(&ctx.device, &ctx.queue, Some(&[2]))
-        .unwrap();
-    s.set_focused_link(&ctx.device, Some(2)).unwrap();
+    s.set_pinned(&[0, 2]).unwrap();
+    s.select_nodes(&[2, 3], SelectOp::Replace).unwrap();
+    s.set_link_highlight(Some(&[2])).unwrap();
+    s.set_focused_link(Some(2)).unwrap();
     s.set_label_weights(&[1.0, 2.0, 3.0, 4.0]).unwrap();
 
     update(
-        &ctx,
         &mut s,
         Change {
             remove_nodes: &[0],
@@ -184,9 +171,7 @@ fn a_change_that_is_refused_changes_nothing() {
         },
     ];
     for change in bad {
-        assert!(s
-            .update_data(&ctx.device, &ctx.queue, change.clone())
-            .is_err());
+        assert!(s.update_data(change.clone()).is_err());
     }
     assert_eq!((s.node_count(), s.edge_count()), (4, 3));
     assert_eq!(pixel(&ctx, &mut s, [-20.0, 0.0]), before);
@@ -197,7 +182,6 @@ fn a_graph_can_be_emptied_and_filled_again() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx);
     update(
-        &ctx,
         &mut s,
         Change {
             remove_nodes: &[0, 1, 2, 3],
@@ -206,7 +190,6 @@ fn a_graph_can_be_emptied_and_filled_again() {
     );
     assert_eq!((s.node_count(), s.edge_count()), (0, 0));
     let done = update(
-        &ctx,
         &mut s,
         Change {
             add_nodes: 2,
@@ -226,17 +209,23 @@ fn a_settled_layout_is_warmed_and_a_stopped_one_stays_stopped() {
         add_edges: &[[0, 4]],
         ..Default::default()
     };
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], SceneOptions::default());
-    s.set_data(&ctx.device, path()).unwrap();
+    let mut s = Scene::new(
+        &ctx.device,
+        &ctx.queue,
+        FORMAT,
+        [W, H],
+        SceneOptions::default(),
+    );
+    s.set_data(path()).unwrap();
     s.start(0.0).unwrap();
     assert_eq!(s.simulation_state(), SimulationState::Stopped);
-    update(&ctx, &mut s, add());
+    update(&mut s, add());
     assert_eq!(s.simulation_state(), SimulationState::Running);
     assert!((s.energy() - 0.3).abs() < 1e-6);
 
-    s.set_data(&ctx.device, path()).unwrap();
+    s.set_data(path()).unwrap();
     s.stop();
-    update(&ctx, &mut s, add());
+    update(&mut s, add());
     assert_eq!(s.simulation_state(), SimulationState::Stopped);
     assert_eq!(s.energy(), 0.0);
 }
@@ -266,8 +255,14 @@ fn a_new_layout_takes_over_positions_and_velocities() {
 #[test]
 fn a_moving_layout_goes_on_from_where_the_gpu_has_it() {
     let Some(ctx) = context() else { return };
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], SceneOptions::default());
-    s.set_data(&ctx.device, path()).unwrap();
+    let mut s = Scene::new(
+        &ctx.device,
+        &ctx.queue,
+        FORMAT,
+        [W, H],
+        SceneOptions::default(),
+    );
+    s.set_data(path()).unwrap();
     let target = ctx.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
@@ -284,7 +279,7 @@ fn a_moving_layout_goes_on_from_where_the_gpu_has_it() {
     });
     let view = target.create_view(&Default::default());
     for _ in 0..30 {
-        s.frame(&ctx.device, &ctx.queue, &view);
+        s.frame(&view);
         ctx.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
@@ -292,7 +287,6 @@ fn a_moving_layout_goes_on_from_where_the_gpu_has_it() {
     // The CPU copy is still the initial one; the GPU has moved on.
     let stale = s.snapshot().to_vec();
     update(
-        &ctx,
         &mut s,
         Change {
             add_nodes: 1,

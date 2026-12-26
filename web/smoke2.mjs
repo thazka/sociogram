@@ -11,7 +11,9 @@ import { legendChecks } from "./smoke-legend.mjs";
 import { histogramChecks } from "./smoke-histogram.mjs";
 import { timelineChecks } from "./smoke-timeline.mjs";
 import { touchChecks } from "./smoke-touch.mjs";
-import { keyboardChecks } from "./smoke-keyboard.mjs";
+import { keyboardChecks, keyboardSpeedChecks } from "./smoke-keyboard.mjs";
+import { installPictureReader } from "./picture-reader.mjs";
+import { cpuChecks } from "./smoke-cpu.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -512,6 +514,7 @@ try {
   await page.evaluate(`window.__view.setLabels({ show: true }); document.querySelector("canvas").parentElement.style.removeProperty("--sociogram-label-color")`);
 
   // ---- colours and sizes: strategies, the engine and the picture agree
+  await installPictureReader(page);
   await page.evaluate(`(async () => {
     const v = window.__view;
     v.setSimulationEnabled(false);
@@ -521,24 +524,6 @@ try {
     v.setData({ nodeCount: 5, edges: [1, 0, 0, 1, 1, 2, 1, 3, 1, 4], positions, sizes: new Float32Array(5).fill(6) });
     v.fitView({ duration: 0, padding: 0.2 });
     await new Promise((r) => setTimeout(r, 500));
-    window.__t = {
-      ratio: () => document.querySelector("canvas").width / document.querySelector("canvas").getBoundingClientRect().width,
-      shot: async () => {
-        const bmp = await createImageBitmap(await v.screenshot({ labels: false }));
-        const c = new OffscreenCanvas(bmp.width, bmp.height);
-        const g = c.getContext("2d");
-        g.drawImage(bmp, 0, 0);
-        return { w: bmp.width, h: bmp.height, d: g.getImageData(0, 0, bmp.width, bmp.height).data };
-      },
-      px: (s, wx, wy) => {
-        const p = v.worldToScreen(wx, wy);
-        const x = Math.round(p.x * window.__t.ratio()), y = Math.round(p.y * window.__t.ratio());
-        const i = (y * s.w + x) * 4;
-        return [s.d[i], s.d[i + 1], s.d[i + 2]];
-      },
-      lit: (s) => { let n = 0; for (let i = 0; i < s.d.length; i += 4) if (s.d[i] !== s.d[0] || s.d[i + 1] !== s.d[1] || s.d[i + 2] !== s.d[2]) n++; return n; },
-      same: (a, b) => a.d.length === b.d.length && a.d.every((x, i) => x === b.d[i]),
-    };
     window.__base = await window.__t.shot();
     return true;
   })()`);
@@ -1012,6 +997,7 @@ try {
   await frameChecks(page, check, sleep);
   await touchChecks(page, check, sleep);
   await keyboardChecks(page, check, sleep);
+  await keyboardSpeedChecks(page, check);
   await searchChecks(page, check, sleep);
   await hoverChecks(page, check, sleep);
   await loaderChecks(page, check);
@@ -1044,13 +1030,21 @@ try {
   check("destroy() twice is safe and later calls throw", destroyed.d && destroyed.threw);
   await page.close();
 
-  // ---- no WebGPU
+  // ---- a browser that does not know WebGPU at all
   const p2 = await browser.newPage();
   await p2.evaluateOnNewDocument("Object.defineProperty(navigator, 'gpu', { value: undefined, configurable: true }); delete Navigator.prototype.gpu;");
   await p2.goto(base + "/");
   await p2.waitForFunction("window.__ready || window.__error", { timeout: 30000 });
-  const err = await p2.evaluate("window.__error ?? ''");
-  check("clear error when WebGPU is missing", err.startsWith("WebGpuUnsupportedError"), err);
+  const old = await p2.evaluate(`(async () => {
+    const { SociogramView } = await import("/packages/sociogram/dist/index.js");
+    const error = await SociogramView.create(document.createElement("canvas"), { renderer: "webgpu" }).catch((e) => e.name);
+    return [window.__error ?? "", window.__view?.renderer, error];
+  })()`);
+  check("without the WebGPU API a view runs on the CPU, or rejects if WebGPU was asked for", JSON.stringify(old) === '["","cpu","WebGpuUnsupportedError"]', JSON.stringify(old));
+  await p2.close();
+
+  // ---- a browser that has it, on a computer that cannot run it
+  await cpuChecks(base, check, sleep);
 } finally {
   await browser.close();
   server.close();

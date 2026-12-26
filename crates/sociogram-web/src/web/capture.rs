@@ -37,10 +37,7 @@ impl Sociogram {
     /// if a capture is already running or the size is out of range.
     pub fn request_capture(&mut self, scale: f32) -> Result<(), JsError> {
         let inner = self.inner_quiet()?;
-        inner
-            .scene
-            .request_capture_scaled(&inner.ctx.device, &inner.ctx.queue, scale)
-            .map_err(js_error)
+        inner.scene.request_capture_scaled(scale).map_err(js_error)
     }
 
     /// The finished capture, or `undefined` while it is still in flight.

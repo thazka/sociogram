@@ -81,10 +81,9 @@ fn interactions_partition_all_other_nodes_exactly_once() {
         for p in &positions {
             let (c0, _) = locate0(*p, &config);
             let mut total = 0;
-            visit_interactions(grid_dim, c0, |level, x, y| {
-                let d = (grid_dim >> level) as i32;
-                let idx = level_start(grid_dim, level) + (y * d + x) as usize;
-                total += cells[idx][0];
+            visit_interactions(grid_dim, c0, |level, y, xs| {
+                let row = level_start(grid_dim, level) + y * (grid_dim >> level) as usize;
+                total += cells[row..][xs].iter().map(|c| c[0]).sum::<i32>();
             });
             assert_eq!(total, n as i32, "grid_dim {grid_dim}");
         }
@@ -256,4 +255,69 @@ fn grid_config_also_validates_the_forces() {
     let mut config = GridLayoutConfig::default();
     config.base.friction = 1.0;
     assert!(config.validate().is_err());
+}
+
+fn two_linked() -> Graph {
+    Graph::new(GraphData {
+        node_count: 2,
+        edges: vec![[0, 1]],
+        positions: Some(vec![[0.0, 0.0], [90.0, 0.0]]),
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+#[test]
+fn bad_controls_are_errors_and_change_nothing() {
+    let graph = two_linked();
+    let mut l = GridLayout::new(&graph, GridLayoutConfig::default()).unwrap();
+    l.set_pinned(&[1]).unwrap();
+    assert!(l.set_pinned(&[0, 2]).is_err());
+    assert!(l.hold(2, [0.0; 2], 0.3).is_err());
+    assert!(l.hold(0, [f32::NAN, 0.0], 0.3).is_err());
+    assert!(l.hold(0, [0.0; 2], 1.5).is_err());
+    let bad = LayoutConfig {
+        friction: 7.0,
+        ..l.settings()
+    };
+    assert!(l.set_settings(bad).is_err());
+    assert_eq!(l.settings(), LayoutConfig::default());
+    assert!(!l.has_hold());
+    l.step(&graph);
+    assert_eq!(l.positions()[1], [90.0, 0.0], "still pinned");
+    assert_ne!(l.positions()[0], [0.0, 0.0]);
+    l.set_energy(f32::NAN);
+    assert_eq!(l.alpha(), 0.0);
+    l.set_energy(9.0);
+    assert_eq!(l.alpha(), 1.0);
+}
+
+#[test]
+fn a_hold_keeps_it_awake_and_a_held_step_moves_nothing_else() {
+    let graph = two_linked();
+    let mut l = GridLayout::new(&graph, GridLayoutConfig::default()).unwrap();
+    l.set_energy(0.0);
+    assert!(l.is_settled());
+    l.hold(0, [5.0, 6.0], 0.0).unwrap();
+    assert!(!l.is_settled());
+    l.step_held_only();
+    assert_eq!(l.positions(), [[5.0, 6.0], [90.0, 0.0]]);
+    assert_eq!(l.alpha(), 0.0);
+    l.release();
+    assert!(l.is_settled());
+}
+
+#[test]
+fn a_changed_graph_goes_on_moving() {
+    let graph = two_linked();
+    let config = GridLayoutConfig::default();
+    let mut old = GridLayout::new(&graph, config).unwrap();
+    old.step(&graph);
+    // Node 0 is gone and node 1 became node 0.
+    let mut new = GridLayout::new(&graph, config).unwrap();
+    new.carry_over(&old, &[(1, 0, 1)]);
+    assert_eq!(new.positions()[0], old.positions()[1]);
+    assert_eq!(new.velocities[0], old.velocities[1]);
+    assert_ne!(new.velocities[0], [0.0; 2]);
+    assert_eq!(new.positions()[1], [90.0, 0.0]);
 }

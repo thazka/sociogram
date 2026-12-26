@@ -139,7 +139,7 @@ fn unselected_nodes_are_dimmed_and_selected_ones_are_not() {
 }
 
 fn snapshot_now(ctx: &GpuContext, scene: &mut Scene) {
-    scene.request_snapshot(&ctx.device, &ctx.queue);
+    scene.request_snapshot();
     ctx.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -147,10 +147,10 @@ fn snapshot_now(ctx: &GpuContext, scene: &mut Scene) {
 }
 
 fn ready_scene(ctx: &GpuContext) -> Scene {
-    let mut scene = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    scene.set_data(&ctx.device, two_nodes()).unwrap();
+    let mut scene = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    scene.set_data(two_nodes()).unwrap();
     let view = target(ctx);
-    scene.frame(&ctx.device, &ctx.queue, &view);
+    scene.frame(&view);
     snapshot_now(ctx, &mut scene);
     scene
 }
@@ -176,7 +176,7 @@ fn dragging_a_node_moves_that_node_and_empty_space_starts_no_drag() {
     assert_eq!(scene.dragging(), Some(1));
     scene.drag_to(s[0] + 20.0, s[1]);
     for _ in 0..3 {
-        scene.frame(&ctx.device, &ctx.queue, &view);
+        scene.frame(&view);
     }
     snapshot_now(&ctx, &mut scene);
     let want = scene.camera().screen_to_world([s[0] + 20.0, s[1]]);
@@ -202,7 +202,7 @@ fn the_grab_offset_keeps_the_node_from_jumping_under_the_pointer() {
     let s = screen_of(&scene, [30.0, 0.0]);
     assert_eq!(scene.begin_drag(s[0] + 3.0, s[1] - 2.0), Some(1));
     scene.drag_to(s[0] + 3.0, s[1] - 2.0); // no pointer movement
-    scene.frame(&ctx.device, &ctx.queue, &view);
+    scene.frame(&view);
     snapshot_now(&ctx, &mut scene);
     assert!(
         (scene.snapshot()[1][0] - 30.0).abs() < 0.1,
@@ -215,14 +215,11 @@ fn the_grab_offset_keeps_the_node_from_jumping_under_the_pointer() {
 fn pinning_validates_input_and_new_data_starts_unpinned() {
     let Some(ctx) = context() else { return };
     let mut scene = ready_scene(&ctx);
-    scene.set_pinned(&ctx.queue, &[0]).unwrap();
+    scene.set_pinned(&[0]).unwrap();
     assert_eq!(scene.pinned(), &[0]);
-    assert!(matches!(
-        scene.set_pinned(&ctx.queue, &[5]),
-        Err(SceneError::Gpu(_))
-    ));
+    assert!(matches!(scene.set_pinned(&[5]), Err(SceneError::Gpu(_))));
     assert_eq!(scene.pinned(), &[0], "a rejected call changes nothing");
-    scene.set_data(&ctx.device, two_nodes()).unwrap();
+    scene.set_data(two_nodes()).unwrap();
     assert!(scene.pinned().is_empty(), "new data starts unpinned");
 }
 
@@ -230,23 +227,19 @@ fn pinning_validates_input_and_new_data_starts_unpinned() {
 fn selecting_nodes_reports_counts_and_validates_indices() {
     let Some(ctx) = context() else { return };
     let mut scene = ready_scene(&ctx);
-    let s = scene
-        .select_nodes(&ctx.device, &ctx.queue, &[0], SelectOp::Replace)
-        .unwrap();
+    let s = scene.select_nodes(&[0], SelectOp::Replace).unwrap();
     assert_eq!((s.nodes, s.links), (1, 0));
-    let s = scene
-        .select_nodes(&ctx.device, &ctx.queue, &[1], SelectOp::Add)
-        .unwrap();
+    let s = scene.select_nodes(&[1], SelectOp::Add).unwrap();
     assert_eq!(
         (s.nodes, s.links),
         (2, 1),
         "the link between them joins the selection"
     );
     assert!(matches!(
-        scene.select_nodes(&ctx.device, &ctx.queue, &[9], SelectOp::Add),
+        scene.select_nodes(&[9], SelectOp::Add),
         Err(SceneError::Selection(_))
     ));
-    scene.clear_selection(&ctx.device, &ctx.queue);
+    scene.clear_selection();
     assert!(!scene.selection().is_active());
 }
 
@@ -257,8 +250,6 @@ fn rectangle_and_polygon_select_by_screen_geometry() {
     let b = screen_of(&scene, [30.0, 0.0]);
     let s = scene
         .select_in_rect(
-            &ctx.device,
-            &ctx.queue,
             [b[0] + 10.0, b[1] + 10.0],
             [b[0] - 10.0, b[1] - 10.0],
             SelectOp::Replace,
@@ -273,9 +264,7 @@ fn rectangle_and_polygon_select_by_screen_geometry() {
         [a[0] + 10.0, a[1] - 10.0],
         [a[0], a[1] + 10.0],
     ];
-    scene
-        .select_in_polygon(&ctx.device, &ctx.queue, &tri, SelectOp::Replace)
-        .unwrap();
+    scene.select_in_polygon(&tri, SelectOp::Replace).unwrap();
     assert_eq!(scene.selection().selected_nodes(), vec![0]);
 }
 
@@ -285,19 +274,12 @@ fn clicking_selects_a_node_with_or_without_neighbours_and_links_by_their_segment
     let mut scene = ready_scene(&ctx);
     let a = screen_of(&scene, [-30.0, 0.0]);
     let hit = scene
-        .select_at(
-            &ctx.device,
-            &ctx.queue,
-            a[0],
-            a[1],
-            false,
-            SelectOp::Replace,
-        )
+        .select_at(a[0], a[1], false, SelectOp::Replace)
         .unwrap();
     assert_eq!(hit, SelectHit::Node(0));
     assert_eq!(scene.selection().selected_nodes(), vec![0]);
     scene
-        .select_at(&ctx.device, &ctx.queue, a[0], a[1], true, SelectOp::Replace)
+        .select_at(a[0], a[1], true, SelectOp::Replace)
         .unwrap();
     assert_eq!(
         scene.selection().selected_nodes(),
@@ -308,14 +290,7 @@ fn clicking_selects_a_node_with_or_without_neighbours_and_links_by_their_segment
     let mid = screen_of(&scene, [0.0, 0.0]);
     assert_eq!(scene.pick_link(mid[0], mid[1]), Some(0));
     let hit = scene
-        .select_at(
-            &ctx.device,
-            &ctx.queue,
-            mid[0],
-            mid[1],
-            false,
-            SelectOp::Replace,
-        )
+        .select_at(mid[0], mid[1], false, SelectOp::Replace)
         .unwrap();
     assert_eq!(hit, SelectHit::Link(0));
     assert_eq!(
@@ -324,9 +299,7 @@ fn clicking_selects_a_node_with_or_without_neighbours_and_links_by_their_segment
         "a link brings its endpoints"
     );
 
-    let hit = scene
-        .select_at(&ctx.device, &ctx.queue, 2.0, 2.0, false, SelectOp::Replace)
-        .unwrap();
+    let hit = scene.select_at(2.0, 2.0, false, SelectOp::Replace).unwrap();
     assert_eq!(hit, SelectHit::None);
 }
 
@@ -344,10 +317,8 @@ fn node_screen_position_matches_the_camera() {
 fn new_data_clears_the_selection() {
     let Some(ctx) = context() else { return };
     let mut scene = ready_scene(&ctx);
-    scene
-        .select_nodes(&ctx.device, &ctx.queue, &[0], SelectOp::Replace)
-        .unwrap();
-    scene.set_data(&ctx.device, two_nodes()).unwrap();
+    scene.select_nodes(&[0], SelectOp::Replace).unwrap();
+    scene.set_data(two_nodes()).unwrap();
     assert!(!scene.selection().is_active());
 }
 
@@ -356,22 +327,20 @@ fn a_capture_shows_the_dimming() {
     let Some(ctx) = context() else { return };
     let mut scene = ready_scene(&ctx);
     let px = |scene: &mut Scene, ctx: &GpuContext, world: [f32; 2]| {
-        scene.request_capture(&ctx.device, &ctx.queue).unwrap();
+        scene.request_capture().unwrap();
         let c = finish_capture(ctx, scene);
         let s = scene.camera().world_to_screen(world);
         let i = (s[1] as usize * c.width as usize + s[0] as usize) * 4;
         c.rgba[i] as u32 + c.rgba[i + 1] as u32 + c.rgba[i + 2] as u32
     };
     let before = px(&mut scene, &ctx, [30.0, 0.0]);
-    scene
-        .select_nodes(&ctx.device, &ctx.queue, &[0], SelectOp::Replace)
-        .unwrap();
+    scene.select_nodes(&[0], SelectOp::Replace).unwrap();
     let after = px(&mut scene, &ctx, [30.0, 0.0]);
     assert!(
         after < before,
         "the unselected node is darker in the exported image ({after} < {before})"
     );
-    scene.set_dim_unselected(&ctx.device, &ctx.queue, false);
+    scene.set_dim_unselected(false);
     assert_eq!(px(&mut scene, &ctx, [30.0, 0.0]), before, "dimming off");
 }
 
@@ -383,33 +352,18 @@ fn non_finite_pointer_input_is_ignored_or_rejected_and_changes_nothing() {
     assert_eq!(scene.dragging(), None);
     assert_eq!(scene.pick_link(f32::INFINITY, 0.0), None);
     assert!(matches!(
-        scene.select_in_rect(
-            &ctx.device,
-            &ctx.queue,
-            [f32::NAN, 0.0],
-            [1.0, 1.0],
-            SelectOp::Replace
-        ),
+        scene.select_in_rect([f32::NAN, 0.0], [1.0, 1.0], SelectOp::Replace),
         Err(SceneError::Gpu(_))
     ));
     assert!(matches!(
         scene.select_in_polygon(
-            &ctx.device,
-            &ctx.queue,
             &[[0.0, 0.0], [1.0, f32::NAN], [2.0, 2.0]],
             SelectOp::Replace
         ),
         Err(SceneError::Gpu(_))
     ));
     assert!(matches!(
-        scene.select_at(
-            &ctx.device,
-            &ctx.queue,
-            f32::NAN,
-            0.0,
-            false,
-            SelectOp::Replace
-        ),
+        scene.select_at(f32::NAN, 0.0, false, SelectOp::Replace),
         Err(SceneError::Gpu(_))
     ));
     assert!(
@@ -426,7 +380,7 @@ fn non_finite_pointer_input_is_ignored_or_rejected_and_changes_nothing() {
     scene.drag_to(f32::NAN, f32::NAN);
     scene.end_drag();
     let view = target(&ctx);
-    scene.frame(&ctx.device, &ctx.queue, &view);
+    scene.frame(&view);
     snapshot_now(&ctx, &mut scene);
     assert!(scene
         .snapshot()
@@ -440,16 +394,16 @@ fn oversized_lists_and_polygons_are_rejected() {
     let mut scene = ready_scene(&ctx);
     let too_many = vec![0u32; MAX_INDEX_LIST + 1];
     assert!(matches!(
-        scene.select_nodes(&ctx.device, &ctx.queue, &too_many, SelectOp::Replace),
+        scene.select_nodes(&too_many, SelectOp::Replace),
         Err(SceneError::Gpu(_))
     ));
     assert!(matches!(
-        scene.set_pinned(&ctx.queue, &too_many),
+        scene.set_pinned(&too_many),
         Err(SceneError::Gpu(_))
     ));
     let polygon = vec![[0.0f32, 0.0]; MAX_POLYGON_VERTICES + 1];
     assert!(matches!(
-        scene.select_in_polygon(&ctx.device, &ctx.queue, &polygon, SelectOp::Replace),
+        scene.select_in_polygon(&polygon, SelectOp::Replace),
         Err(SceneError::Gpu(_))
     ));
     assert!(!scene.selection().is_active());

@@ -32,7 +32,7 @@ fn background_rgb() -> [u8; 3] {
 
 /// True when the middle of the long link was drawn (differs from the background).
 fn middle_is_drawn(ctx: &GpuContext, scene: &mut Scene) -> bool {
-    scene.request_capture(&ctx.device, &ctx.queue).unwrap();
+    scene.request_capture().unwrap();
     let capture = finish_capture(ctx, scene);
     let i = (50 * capture.width as usize + 100) * 4;
     [capture.rgba[i], capture.rgba[i + 1], capture.rgba[i + 2]] != background_rgb()
@@ -46,8 +46,8 @@ fn scene_with(ctx: &GpuContext, links: usize, fade: LinkFade) -> Scene {
         link_width: 2.0,
         ..frozen()
     };
-    let mut scene = Scene::new(&ctx.device, FORMAT, [W, H], options);
-    scene.set_data(&ctx.device, long_link_graph(links)).unwrap();
+    let mut scene = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], options);
+    scene.set_data(long_link_graph(links)).unwrap();
     scene
 }
 
@@ -133,7 +133,7 @@ fn replacing_the_graph_updates_the_link_count_used_by_auto() {
     let Some(ctx) = context() else { return };
     let mut scene = scene_with(&ctx, LINK_FADE_AUTO_MIN_LINKS, LinkFade::Auto);
     assert!(!middle_is_drawn(&ctx, &mut scene));
-    scene.set_data(&ctx.device, long_link_graph(1)).unwrap();
+    scene.set_data(long_link_graph(1)).unwrap();
     assert!(middle_is_drawn(&ctx, &mut scene));
 }
 
@@ -247,7 +247,7 @@ fn wide_scene(ctx: &GpuContext) -> Scene {
         link_width: 2.0,
         ..frozen()
     };
-    let mut scene = Scene::new(&ctx.device, FORMAT, [1000.0, 100.0], options);
+    let mut scene = Scene::new(&ctx.device, &ctx.queue, FORMAT, [1000.0, 100.0], options);
     let data = GraphData {
         node_count: 4,
         edges: vec![[0, 1]; LINK_FADE_AUTO_MIN_LINKS],
@@ -255,7 +255,7 @@ fn wide_scene(ctx: &GpuContext) -> Scene {
         sizes: Some(vec![4.0; 4]),
         ..Default::default()
     };
-    scene.set_data(&ctx.device, data).unwrap();
+    scene.set_data(data).unwrap();
     scene.stop();
     let length_px = scene.camera().zoom * 60.0;
     assert!((110.0..125.0).contains(&length_px), "{length_px} px");
@@ -304,7 +304,7 @@ fn long_links_are_left_out_while_the_camera_moves_and_come_back_when_it_rests() 
 }
 
 fn middle_in_capture(ctx: &GpuContext, scene: &mut Scene) -> bool {
-    scene.request_capture(&ctx.device, &ctx.queue).unwrap();
+    scene.request_capture().unwrap();
     let c = finish_capture(ctx, scene);
     let i = (50 * c.width as usize + 500) * 4;
     [c.rgba[i], c.rgba[i + 1], c.rgba[i + 2]] != background_rgb()
@@ -342,7 +342,7 @@ fn a_new_graph_starts_from_the_generous_setting() {
     let mut scene = wide_scene(&ctx);
     strain(&ctx, &mut scene);
     assert!(scene.link_lod_scale() < 0.2);
-    scene.set_data(&ctx.device, long_link_graph(1)).unwrap();
+    scene.set_data(long_link_graph(1)).unwrap();
     scene.pan_by_pixels(0.0, 0.0);
     assert_eq!(scene.link_lod_scale(), 1.0);
 }

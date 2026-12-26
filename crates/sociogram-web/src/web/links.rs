@@ -77,18 +77,12 @@ impl Sociogram {
     /// One pattern per link (0 solid, 1 dashed, 2 dotted), or none for all solid.
     pub fn set_link_patterns(&mut self, patterns: &[u8]) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_link_patterns(&inner.ctx.device, patterns)
-            .map_err(js_error)
+        inner.scene.set_link_patterns(patterns).map_err(js_error)
     }
 
     /// One flag per link (1 arrow), or none for no arrows.
     pub fn set_link_arrows(&mut self, arrows: &[u8]) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner
-            .scene
-            .set_link_arrows(&inner.ctx.device, arrows)
-            .map_err(js_error)
+        inner.scene.set_link_arrows(arrows).map_err(js_error)
     }
 }

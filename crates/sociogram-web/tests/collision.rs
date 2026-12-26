@@ -17,20 +17,20 @@ fn pair(size: f32) -> GraphData {
 }
 
 fn scene(ctx: &GpuContext, size: f32) -> Scene {
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    s.set_data(&ctx.device, pair(size)).unwrap();
+    let mut s = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    s.set_data(pair(size)).unwrap();
     s
 }
 
 fn settle(ctx: &GpuContext, s: &mut Scene) -> Vec<[f32; 2]> {
     let view = target(ctx);
     for _ in 0..80 {
-        s.frame(&ctx.device, &ctx.queue, &view);
+        s.frame(&view);
         ctx.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
     }
-    assert!(s.request_snapshot(&ctx.device, &ctx.queue));
+    assert!(s.request_snapshot());
     ctx.device
         .poll(wgpu::PollType::wait_indefinitely())
         .unwrap();
@@ -53,7 +53,7 @@ fn on(strength: f32) -> CollisionSettings {
 fn nodes_keep_apart_by_their_sizes() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx, 10.0);
-    s.set_collision_settings(&ctx.device, on(1.0)).unwrap();
+    s.set_collision_settings(on(1.0)).unwrap();
     let d = gap(&settle(&ctx, &mut s));
     assert!((19.0..24.0).contains(&d), "{d}");
 }
@@ -74,7 +74,7 @@ fn a_fixed_radius_and_padding_replace_and_add_to_the_sizes() {
         radius: 5.0,
         padding: 2.0,
     };
-    s.set_collision_settings(&ctx.device, fixed).unwrap();
+    s.set_collision_settings(fixed).unwrap();
     let d = gap(&settle(&ctx, &mut s));
     assert!((13.0..17.0).contains(&d), "{d} (two radii of 7)");
 }
@@ -83,19 +83,15 @@ fn a_fixed_radius_and_padding_replace_and_add_to_the_sizes() {
 fn radii_follow_the_sizes_when_they_change() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx, 1.0);
-    s.set_collision_settings(&ctx.device, on(1.0)).unwrap();
+    s.set_collision_settings(on(1.0)).unwrap();
     // Sizes of 1 do not overlap at a distance of 8.
     assert_eq!(settle(&ctx, &mut s), [[-4.0, 0.0], [4.0, 0.0]]);
-    s.update_data(
-        &ctx.device,
-        &ctx.queue,
-        Change {
-            add_nodes: 1,
-            positions: &[[0.0, 1.0]],
-            sizes: &[10.0],
-            ..Default::default()
-        },
-    )
+    s.update_data(Change {
+        add_nodes: 1,
+        positions: &[[0.0, 1.0]],
+        sizes: &[10.0],
+        ..Default::default()
+    })
     .unwrap();
     let p = settle(&ctx, &mut s);
     // The big new node sits between the two small ones and pushes them off.
@@ -127,11 +123,11 @@ fn settings_are_checked_kept_for_new_data_and_can_be_read() {
             ..Default::default()
         },
     ] {
-        assert!(s.set_collision_settings(&ctx.device, bad).is_err());
+        assert!(s.set_collision_settings(bad).is_err());
     }
     assert_eq!(s.collision_settings(), CollisionSettings::default());
-    s.set_collision_settings(&ctx.device, on(0.5)).unwrap();
-    s.set_data(&ctx.device, pair(10.0)).unwrap();
+    s.set_collision_settings(on(0.5)).unwrap();
+    s.set_data(pair(10.0)).unwrap();
     assert_eq!(s.collision_settings().strength, 0.5);
     let d = gap(&settle(&ctx, &mut s));
     assert!(d > 18.0, "collision applies to the new data too: {d}");
@@ -143,15 +139,11 @@ fn the_impulse_of_an_update_sets_how_hard_the_layout_is_warmed() {
     let energy_after = |impulse: Option<f32>| {
         let mut s = scene(&ctx, 4.0);
         s.start(0.0).unwrap();
-        s.update_data(
-            &ctx.device,
-            &ctx.queue,
-            Change {
-                add_nodes: 1,
-                impulse,
-                ..Default::default()
-            },
-        )
+        s.update_data(Change {
+            add_nodes: 1,
+            impulse,
+            ..Default::default()
+        })
         .unwrap();
         s.energy()
     };
@@ -165,15 +157,11 @@ fn a_bad_impulse_changes_nothing() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx, 4.0);
     for impulse in [-0.1, 1.5, f32::INFINITY] {
-        let err = s.update_data(
-            &ctx.device,
-            &ctx.queue,
-            Change {
-                add_nodes: 1,
-                impulse: Some(impulse),
-                ..Default::default()
-            },
-        );
+        let err = s.update_data(Change {
+            add_nodes: 1,
+            impulse: Some(impulse),
+            ..Default::default()
+        });
         assert!(err.is_err(), "{impulse}");
     }
     assert_eq!(s.node_count(), 2);

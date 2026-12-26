@@ -29,6 +29,11 @@ function numbers(values: ArrayLike<number> | undefined, count: number, perNode: 
 export abstract class DataMethods extends LinkMethods {
   /** Stop a drag or an area selection: its indices are about to change. */
   protected abstract cancelGesture(): void;
+  /** Hand new data to the engine: `CpuLimitError` for a graph too large to show without WebGPU. */
+  protected sendData<T>(call: () => T): T {
+    return call();
+  }
+
   /** The graph was replaced or changed; `hadSelection`: the selection may differ now. */
   protected abstract graphChanged(hadSelection: boolean): void;
 
@@ -72,7 +77,9 @@ export abstract class DataMethods extends LinkMethods {
     this.cancelGesture();
     this.keepScales();
     const hadSelection = engine.selection_active();
-    const maps = engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks, clusters, impulse);
+    const maps = this.sendData(() =>
+      engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks, clusters, impulse),
+    );
     // 0xFFFFFFFF, "removed", reads as -1.
     const nodeMap = new Int32Array(maps.slice(0, nodes).buffer);
     const linkMap = new Int32Array(maps.slice(nodes).buffer);

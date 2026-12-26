@@ -23,8 +23,8 @@ fn star(sizes: Option<Vec<f32>>) -> GraphData {
 }
 
 fn scene(ctx: &sociogram_gpu::GpuContext, data: GraphData) -> Scene {
-    let mut scene = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    scene.set_data(&ctx.device, data).unwrap();
+    let mut scene = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    scene.set_data(data).unwrap();
     // The camera fits the graph; 1 unit = 1 pixel is easier to read in the checks.
     scene.fit_view(0.0, 0.0).unwrap();
     scene
@@ -61,7 +61,7 @@ fn explicit_weights_win_and_new_data_goes_back_to_the_defaults() {
     let mut s = scene(&ctx, star(None));
     s.set_label_weights(&[0.0, 0.0, 0.0, 5.0, 6.0]).unwrap();
     assert_eq!(ids(&s, 2), vec![4, 3]);
-    s.set_data(&ctx.device, star(None)).unwrap();
+    s.set_data(star(None)).unwrap();
     assert_eq!(ids(&s, 1), vec![0]);
 }
 
@@ -100,8 +100,7 @@ fn positions_are_screen_pixels_and_follow_the_camera() {
 fn a_selection_changes_who_is_labelled_and_who_is_dimmed() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx, star(None));
-    s.select_nodes(&ctx.device, &ctx.queue, &[4], SelectOp::Replace)
-        .unwrap();
+    s.select_nodes(&[4], SelectOp::Replace).unwrap();
     let picks = s.label_picks(&[], 2, 0, 100, true).unwrap();
     let order: Vec<u32> = picks.iter().map(|p| p.index).collect();
     assert_eq!(order, vec![4, 0, 1]);
@@ -113,7 +112,7 @@ fn a_selection_changes_who_is_labelled_and_who_is_dimmed() {
     let only = s.label_picks(&[], 2, 0, 100, false).unwrap();
     assert_eq!(only.len(), 1);
     // Clearing the selection brings the normal order and no dimming back.
-    s.clear_selection(&ctx.device, &ctx.queue);
+    s.clear_selection();
     assert!(s
         .label_picks(&[], 2, 0, 100, true)
         .unwrap()
@@ -125,8 +124,7 @@ fn a_selection_changes_who_is_labelled_and_who_is_dimmed() {
 fn an_empty_selection_dims_every_label() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx, star(None));
-    s.select_nodes(&ctx.device, &ctx.queue, &[], SelectOp::Replace)
-        .unwrap();
+    s.select_nodes(&[], SelectOp::Replace).unwrap();
     let picks = s.label_picks(&[], 3, 0, 100, true).unwrap();
     assert_eq!(picks.len(), 3);
     assert!(picks.iter().all(|p| p.dimmed));
@@ -147,8 +145,8 @@ fn oversized_requests_are_rejected() {
 #[test]
 fn an_empty_graph_has_no_labels() {
     let Some(ctx) = context() else { return };
-    let mut s = Scene::new(&ctx.device, FORMAT, [W, H], frozen());
-    s.set_data(&ctx.device, GraphData::default()).unwrap();
+    let mut s = Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], frozen());
+    s.set_data(GraphData::default()).unwrap();
     assert!(s.label_picks(&[], 5, 5, 5, true).unwrap().is_empty());
     assert!(s.set_label_weights(&[]).is_ok());
     assert!(s.set_label_weights(&[1.0]).is_err());

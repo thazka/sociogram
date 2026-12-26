@@ -69,25 +69,21 @@ impl NodeLookState {
 
 impl Scene {
     /// New data: circles again and no images. Pictures still on their way are dropped.
-    pub(super) fn reset_node_look(&mut self, device: &wgpu::Device) {
+    pub(super) fn reset_node_look(&mut self) {
         let had_images = !self.node_look.loaded.is_empty();
         let generation = self.node_look.generation.wrapping_add(1);
         self.node_look = NodeLookState {
             generation,
             ..Default::default()
         };
-        self.renderer.set_node_extras(device, &[]);
+        self.painter.set_node_extras(&[]);
         if had_images {
-            self.renderer.new_image_atlas(device, 0);
+            self.painter.new_image_atlas(0);
         }
     }
 
     /// One shape code per node (see `sociogram_core::shapes`); empty means circles.
-    pub fn set_node_shapes(
-        &mut self,
-        device: &wgpu::Device,
-        shapes: &[u8],
-    ) -> Result<(), SceneError> {
+    pub fn set_node_shapes(&mut self, shapes: &[u8]) -> Result<(), SceneError> {
         if !shapes.is_empty() && shapes.len() != self.node_count() {
             return Err(invalid(format!(
                 "shapes need one entry per node ({} expected, got {})",
@@ -100,7 +96,7 @@ impl Scene {
         }
         self.node_look.shapes = shapes.to_vec();
         self.node_look.dirty = true;
-        self.flush_node_look(device);
+        self.flush_node_look();
         Ok(())
     }
 
@@ -110,7 +106,6 @@ impl Scene {
     /// generation to pass to [`Scene::add_image`].
     pub fn set_node_images(
         &mut self,
-        device: &wgpu::Device,
         slots: &[i32],
         radii: &[f32],
         slot_count: usize,
@@ -148,9 +143,9 @@ impl Scene {
         state.loaded = vec![false; if slots.is_empty() { 0 } else { slot_count }];
         state.dirty = true;
         let generation = state.generation;
-        self.renderer.new_image_atlas(device, slot_count);
-        self.renderer.set_image_look(look);
-        self.flush_node_look(device);
+        self.painter.new_image_atlas(slot_count);
+        self.painter.set_image_look(look);
+        self.flush_node_look();
         Ok(generation)
     }
 
@@ -158,7 +153,6 @@ impl Scene {
     /// doing nothing, for a picture of an older batch.
     pub fn add_image(
         &mut self,
-        queue: &wgpu::Queue,
         generation: u32,
         slot: usize,
         rgba: &[u8],
@@ -177,20 +171,20 @@ impl Scene {
             return Err(invalid("an image slot is out of range"));
         };
         *loaded = true;
-        self.renderer.write_image(queue, slot, rgba);
+        self.painter.write_image(slot, rgba);
         self.node_look.dirty = true;
         Ok(true)
     }
 
     /// Send changed node records to the GPU (once per frame, however many
     /// pictures arrived).
-    pub(super) fn flush_node_look(&mut self, device: &wgpu::Device) {
+    pub(super) fn flush_node_look(&mut self) {
         if !self.node_look.dirty {
             return;
         }
         self.node_look.dirty = false;
         let records = self.node_look.records(self.node_count());
-        self.renderer.set_node_extras(device, &records);
+        self.painter.set_node_extras(&records);
         self.update_pick_extent();
     }
 

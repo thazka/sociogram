@@ -77,7 +77,7 @@ export function App() {
             onError={(error, phase) => setStatus(`error (${phase}): ${error.message}`)}
             onNodeClick={() => setClicks((c) => c + 1)}
             onNodeHover={setHover}
-            fallback={(error) => <p style={{ padding: 16 }}>WebGPU is not available: {error.message}</p>}
+            fallback={(error) => <p style={{ padding: 16 }}>The graph cannot be shown: {error.message}</p>}
           />
         </div>
       )}

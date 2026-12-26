@@ -1,7 +1,8 @@
 //! Adding and removing nodes and links from JavaScript. Input checks live in
 //! `Scene`; here only the flat lists are cut into pairs and fours.
 
-use super::{js_error, Sociogram};
+use super::canvas::data_error;
+use super::Sociogram;
 use crate::Change;
 use wasm_bindgen::prelude::*;
 
@@ -30,30 +31,26 @@ impl Sociogram {
         remove_edges: &[u32],
         clusters: &[u32],
         impulse: f32,
-    ) -> Result<Vec<u32>, JsError> {
+    ) -> Result<Vec<u32>, JsValue> {
         let positions = groups::<f32, 2>(positions, "positions")?;
         let colors = groups::<f32, 4>(colors, "colors")?;
         let add_edges = groups::<u32, 2>(add_edges, "links")?;
         let inner = self.inner_mut()?;
         let updated = inner
             .scene
-            .update_data(
-                &inner.ctx.device,
-                &inner.ctx.queue,
-                Change {
-                    add_nodes: add_nodes as usize,
-                    positions: &positions,
-                    sizes,
-                    colors: &colors,
-                    label_weights,
-                    add_edges: &add_edges,
-                    remove_nodes,
-                    remove_edges,
-                    clusters,
-                    impulse: (!impulse.is_nan()).then_some(impulse),
-                },
-            )
-            .map_err(js_error)?;
+            .update_data(Change {
+                add_nodes: add_nodes as usize,
+                positions: &positions,
+                sizes,
+                colors: &colors,
+                label_weights,
+                add_edges: &add_edges,
+                remove_nodes,
+                remove_edges,
+                clusters,
+                impulse: (!impulse.is_nan()).then_some(impulse),
+            })
+            .map_err(data_error)?;
         let mut maps = updated.node_map;
         maps.extend(updated.edge_map);
         Ok(maps)

@@ -120,7 +120,7 @@ impl Sociogram {
             .map_err(js_error)?;
         inner
             .scene
-            .set_collision_settings(&inner.ctx.device, collision)
+            .set_collision_settings(collision)
             .map_err(js_error)
     }
 }

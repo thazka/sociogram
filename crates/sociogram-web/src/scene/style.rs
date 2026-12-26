@@ -183,13 +183,13 @@ impl Scene {
         self.graph.as_ref().map_or(0, |g| g.edge_count())
     }
 
-    pub(super) fn upload_nodes(&mut self, device: &wgpu::Device) {
+    pub(super) fn upload_nodes(&mut self) {
         let nodes = node_instances(&self.style.node_sizes, &self.style.node_colors);
-        self.renderer.set_nodes(device, &nodes);
+        self.painter.set_nodes(&nodes);
         self.update_pick_extent();
     }
 
-    pub(super) fn upload_links(&mut self, device: &wgpu::Device) {
+    pub(super) fn upload_links(&mut self) {
         if let Some(graph) = &self.graph {
             let links = link_instances(
                 graph,
@@ -197,28 +197,26 @@ impl Scene {
                 &self.style.link_widths,
                 &self.style.link_styles(),
             );
-            self.renderer.set_links(device, &links);
+            self.painter.set_links(&links);
         }
-        self.rebuild_emphasis(device);
+        self.rebuild_emphasis();
     }
 
     /// Sizes of the nodes by a strategy; see `sociogram_core::style::node_sizes`.
     /// `default` is `None` for the engine's own default.
     pub fn style_node_sizes(
         &mut self,
-        device: &wgpu::Device,
         mode: u8,
         values: &[f32],
         range: [f32; 2],
         default: Option<f32>,
     ) -> Result<(), SceneError> {
-        self.style_node_sizes_within(device, mode, values, range, default, None)
+        self.style_node_sizes_within(mode, values, range, default, None)
     }
 
     /// [`Scene::style_node_sizes`] with chosen outlier bounds (quantiles, 0..=1).
     pub fn style_node_sizes_within(
         &mut self,
-        device: &wgpu::Device,
         mode: u8,
         values: &[f32],
         range: [f32; 2],
@@ -239,8 +237,8 @@ impl Scene {
             quantiles,
         )?;
         self.style.node_sizes = sizes;
-        self.upload_nodes(device);
-        self.sync_collision(device)?;
+        self.upload_nodes();
+        self.sync_collision()?;
         Ok(())
     }
 
@@ -249,7 +247,6 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     pub fn style_node_colors(
         &mut self,
-        device: &wgpu::Device,
         mode: u8,
         values: &[f32],
         direct: &[f32],
@@ -257,16 +254,13 @@ impl Scene {
         unknown: &[f32],
         default: &[f32],
     ) -> Result<(), SceneError> {
-        self.style_node_colors_within(
-            device, mode, values, direct, palette, unknown, default, None,
-        )
+        self.style_node_colors_within(mode, values, direct, palette, unknown, default, None)
     }
 
     /// [`Scene::style_node_colors`] with chosen outlier bounds (quantiles, 0..=1).
     #[allow(clippy::too_many_arguments)]
     pub fn style_node_colors_within(
         &mut self,
-        device: &wgpu::Device,
         mode: u8,
         values: &[f32],
         direct: &[f32],
@@ -291,7 +285,7 @@ impl Scene {
             quantiles,
         )?;
         self.style.node_colors = colors;
-        self.upload_nodes(device);
+        self.upload_nodes();
         Ok(())
     }
 
@@ -299,7 +293,6 @@ impl Scene {
     #[allow(clippy::too_many_arguments)]
     pub fn style_link_colors(
         &mut self,
-        device: &wgpu::Device,
         mode: u8,
         values: &[f32],
         direct: &[f32],
@@ -322,14 +315,13 @@ impl Scene {
             one_color(default, "default colour", self.options.link_color)?,
         )?;
         self.style.link_colors = colors;
-        self.upload_links(device);
+        self.upload_links();
         Ok(())
     }
 
     /// Widths of the links (one per edge) by a strategy.
     pub fn style_link_widths(
         &mut self,
-        device: &wgpu::Device,
         mode: u8,
         values: &[f32],
         range: [f32; 2],
@@ -350,40 +342,40 @@ impl Scene {
         )?;
         self.style.link_widths = widths;
         self.style.widths_changed();
-        self.upload_links(device);
+        self.upload_links();
         Ok(())
     }
 
     /// Back to the sizes the data gave.
-    pub fn reset_node_sizes(&mut self, device: &wgpu::Device) {
+    pub fn reset_node_sizes(&mut self) {
         if let Some(graph) = &self.graph {
             self.style.node_sizes = graph.sizes().to_vec();
-            self.upload_nodes(device);
+            self.upload_nodes();
         }
         // Cannot fail: the sizes are the ones the graph was checked with.
-        let _ = self.sync_collision(device);
+        let _ = self.sync_collision();
     }
 
     /// Back to the colours the data gave.
-    pub fn reset_node_colors(&mut self, device: &wgpu::Device) {
+    pub fn reset_node_colors(&mut self) {
         if let Some(graph) = &self.graph {
             self.style.node_colors = graph.colors().to_vec();
-            self.upload_nodes(device);
+            self.upload_nodes();
         }
     }
 
     /// Back to the link colour of the scene options.
-    pub fn reset_link_colors(&mut self, device: &wgpu::Device) {
+    pub fn reset_link_colors(&mut self) {
         let color = self.options.link_color;
         self.style.link_colors.fill(color);
-        self.upload_links(device);
+        self.upload_links();
     }
 
     /// Back to the link width of the scene options.
-    pub fn reset_link_widths(&mut self, device: &wgpu::Device) {
+    pub fn reset_link_widths(&mut self) {
         let width = self.options.link_width;
         self.style.link_widths.fill(width);
         self.style.widths_changed();
-        self.upload_links(device);
+        self.upload_links();
     }
 }

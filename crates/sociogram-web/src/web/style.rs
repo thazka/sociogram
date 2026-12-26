@@ -40,7 +40,6 @@ impl Sociogram {
         inner
             .scene
             .style_node_sizes_within(
-                &inner.ctx.device,
                 mode,
                 values,
                 [min, max],
@@ -69,7 +68,6 @@ impl Sociogram {
         inner
             .scene
             .style_node_colors_within(
-                &inner.ctx.device,
                 mode,
                 values,
                 direct,
@@ -94,15 +92,7 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .style_link_colors(
-                &inner.ctx.device,
-                mode,
-                values,
-                direct,
-                palette,
-                unknown,
-                default,
-            )
+            .style_link_colors(mode, values, direct, palette, unknown, default)
             .map_err(js_error)
     }
 
@@ -118,31 +108,31 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .style_link_widths(&inner.ctx.device, mode, values, [min, max], given(default))
+            .style_link_widths(mode, values, [min, max], given(default))
             .map_err(js_error)
     }
 
     pub fn reset_node_sizes(&mut self) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner.scene.reset_node_sizes(&inner.ctx.device);
+        inner.scene.reset_node_sizes();
         Ok(())
     }
 
     pub fn reset_node_colors(&mut self) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner.scene.reset_node_colors(&inner.ctx.device);
+        inner.scene.reset_node_colors();
         Ok(())
     }
 
     pub fn reset_link_colors(&mut self) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner.scene.reset_link_colors(&inner.ctx.device);
+        inner.scene.reset_link_colors();
         Ok(())
     }
 
     pub fn reset_link_widths(&mut self) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
-        inner.scene.reset_link_widths(&inner.ctx.device);
+        inner.scene.reset_link_widths();
         Ok(())
     }
 }

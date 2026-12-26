@@ -291,7 +291,7 @@ impl Scene {
     }
 
     /// Run the layout steps this frame calls for (see [`StepPlan`]).
-    pub(super) fn advance_layout(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub(super) fn advance_layout(&mut self) {
         let plan = self.step_plan();
         // Back-pressure: never queue a new batch of layout steps while the
         // previous one is still running. Without this the CPU submits work
@@ -303,7 +303,7 @@ impl Scene {
         if self.yields_to_camera() {
             return;
         }
-        let Some(layout) = &mut self.layout else {
+        let (Some(layout), Some(graph)) = (&mut self.layout, &self.graph) else {
             return;
         };
         let mut ticks = 0;
@@ -311,11 +311,11 @@ impl Scene {
         match plan {
             StepPlan::Idle => {}
             StepPlan::HeldOnly => {
-                layout.step_held_only(device, queue);
+                layout.step_held_only();
                 moved = true;
             }
             StepPlan::Single => {
-                layout.step(device, queue);
+                layout.step(graph);
                 (ticks, moved) = (1, true);
             }
             StepPlan::Run => {
@@ -323,7 +323,7 @@ impl Scene {
                     if layout.is_settled() {
                         break;
                     }
-                    layout.step(device, queue);
+                    layout.step(graph);
                     (ticks, moved) = (ticks + 1, true);
                 }
             }
@@ -331,12 +331,12 @@ impl Scene {
         if !moved {
             return;
         }
-        self.renderer
-            .set_positions(device, layout.positions_buffer());
+        self.painter.set_positions(layout);
         self.snapshot_stale = true;
         self.layout_busy.store(true, Ordering::Release);
         let busy = Arc::clone(&self.layout_busy);
-        queue.on_submitted_work_done(move || busy.store(false, Ordering::Release));
+        self.backend
+            .when_done(move || busy.store(false, Ordering::Release));
         self.steps_taken(ticks);
     }
 }
@@ -353,13 +353,19 @@ mod tests {
             return;
         };
         let format = wgpu::TextureFormat::Rgba8Unorm;
-        let mut s = Scene::new(&ctx.device, format, [200.0, 100.0], SceneOptions::default());
+        let mut s = Scene::new(
+            &ctx.device,
+            &ctx.queue,
+            format,
+            [200.0, 100.0],
+            SceneOptions::default(),
+        );
         let data = GraphData {
             node_count: 2,
             edges: vec![[0, 1]],
             ..Default::default()
         };
-        s.set_data(&ctx.device, data).unwrap();
+        s.set_data(data).unwrap();
         assert!(!s.awaits_layout(), "no step was started yet");
         // Set by hand: the GPU may finish so small a step before we look.
         s.layout_busy.store(true, Ordering::Release);

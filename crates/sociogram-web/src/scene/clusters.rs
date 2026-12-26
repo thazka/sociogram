@@ -29,7 +29,6 @@ impl Scene {
     /// Empty `ids` remove all clusters. The layout is warmed so the nodes move.
     pub fn set_clusters(
         &mut self,
-        device: &wgpu::Device,
         ids: &[u32],
         count: usize,
         fixed: &[f32],
@@ -46,7 +45,7 @@ impl Scene {
                 Err(invalid("there are no nodes to put in clusters"))
             };
         };
-        layout.set_clusters(device, ids, count, pairs, strength)?;
+        layout.set_clusters(ids, count, pairs, strength)?;
         self.clusters = ClusterState {
             ids: ids.to_vec(),
             count: if ids.is_empty() { 0 } else { count },

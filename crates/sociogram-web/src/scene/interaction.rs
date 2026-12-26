@@ -104,7 +104,7 @@ impl Scene {
             ..Default::default()
         };
         // The renderer's flag buffers belong to the old graph.
-        self.renderer.reset_selection_state();
+        self.painter.reset_selection_state();
     }
 
     // ---- dragging
@@ -170,12 +170,12 @@ impl Scene {
         &self.interaction.pinned
     }
 
-    pub fn set_pinned(&mut self, queue: &wgpu::Queue, indices: &[u32]) -> Result<(), SceneError> {
+    pub fn set_pinned(&mut self, indices: &[u32]) -> Result<(), SceneError> {
         if indices.len() > MAX_INDEX_LIST {
             return Err(too_many(indices.len()));
         }
         if let Some(layout) = &mut self.layout {
-            layout.set_pinned(queue, indices)?;
+            layout.set_pinned(indices)?;
         } else if !indices.is_empty() {
             return Err(SceneError::Gpu(sociogram_gpu::GpuError::InvalidInput(
                 "there are no nodes to pin".into(),
@@ -229,17 +229,17 @@ impl Scene {
     }
 
     /// Choose whether unselected items are dimmed (default) or drawn normally.
-    pub fn set_dim_unselected(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, on: bool) {
+    pub fn set_dim_unselected(&mut self, on: bool) {
         self.interaction.dim = on;
         let nodes = if on { DIM_NODE_ALPHA } else { 1.0 };
         // Links keep their alpha: a highlight greys them whatever this says.
-        self.renderer.set_dim_alpha(queue, nodes, DIM_LINK_ALPHA);
-        self.push_dimming(device, queue);
+        self.painter.set_dim_alpha(nodes, DIM_LINK_ALPHA);
+        self.push_dimming();
     }
 
     /// Upload what is dimmed: nodes outside the selection, and links outside
     /// the selection, the highlight or the link filter.
-    pub(super) fn push_dimming(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub(super) fn push_dimming(&mut self) {
         let state = &self.interaction;
         let sel = &state.selection;
         let nodes: Option<Vec<u32>> = sel
@@ -261,36 +261,25 @@ impl Scene {
             }
             links
         });
-        self.renderer
-            .set_dimming(device, queue, nodes.as_deref(), links.as_deref());
+        self.painter.set_dimming(nodes.as_deref(), links.as_deref());
     }
 
     /// Grey out every link not listed (an empty list greys all of them); `None`
     /// draws them all normally again. Independent of the selection.
-    pub fn set_link_highlight(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        links: Option<&[u32]>,
-    ) -> Result<(), SceneError> {
+    pub fn set_link_highlight(&mut self, links: Option<&[u32]>) -> Result<(), SceneError> {
         self.interaction.highlight = links.map(|l| self.link_flags(l)).transpose()?;
-        self.push_dimming(device, queue);
+        self.push_dimming();
         Ok(())
     }
 
     /// Grey out every link the filters do not leave; `None` when no filter is
     /// about links. The highlight stays as it is.
-    pub fn set_link_filter(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        links: Option<&[u32]>,
-    ) -> Result<(), SceneError> {
+    pub fn set_link_filter(&mut self, links: Option<&[u32]>) -> Result<(), SceneError> {
         if links.is_none() && self.interaction.link_filter.is_none() {
             return Ok(());
         }
         self.interaction.link_filter = links.map(|l| self.link_flags(l)).transpose()?;
-        self.push_dimming(device, queue);
+        self.push_dimming();
         Ok(())
     }
 
@@ -315,8 +304,6 @@ impl Scene {
 
     pub fn select_nodes(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         indices: &[u32],
         op: SelectOp,
     ) -> Result<SelectionSummary, SceneError> {
@@ -335,14 +322,12 @@ impl Scene {
             ));
         };
         self.interaction.selection.apply_nodes(graph, indices, op)?;
-        self.push_dimming(device, queue);
+        self.push_dimming();
         Ok(self.summary())
     }
 
     pub fn select_in_rect(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         a: [f32; 2],
         b: [f32; 2],
         op: SelectOp,
@@ -355,13 +340,11 @@ impl Scene {
             self.camera.screen_to_world(b),
         );
         let found = nodes_in_rect(&self.snapshot, wa, wb);
-        self.select_nodes(device, queue, &found, op)
+        self.select_nodes(&found, op)
     }
 
     pub fn select_in_polygon(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         screen_polygon: &[[f32; 2]],
         op: SelectOp,
     ) -> Result<SelectionSummary, SceneError> {
@@ -379,7 +362,7 @@ impl Scene {
             .map(|&p| self.camera.screen_to_world(p))
             .collect();
         let found = nodes_in_polygon(&self.snapshot, &world);
-        self.select_nodes(device, queue, &found, op)
+        self.select_nodes(&found, op)
     }
 
     /// Link under the pointer (edge index), by distance to its segment.
@@ -397,8 +380,6 @@ impl Scene {
     /// pointer leaves the selection unchanged and returns [`SelectHit::None`].
     pub fn select_at(
         &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
         x: f32,
         y: f32,
         neighbours: bool,
@@ -414,7 +395,7 @@ impl Scene {
                     nodes.extend_from_slice(g.neighbors_of(node));
                 }
             }
-            self.select_nodes(device, queue, &nodes, op)?;
+            self.select_nodes(&nodes, op)?;
             return Ok(SelectHit::Node(node));
         }
         if let Some(edge) = self.pick_link(x, y) {
@@ -427,16 +408,16 @@ impl Scene {
                 self.interaction
                     .selection
                     .apply_link(graph, edge as u32, op, ends)?;
-                self.push_dimming(device, queue);
+                self.push_dimming();
             }
             return Ok(SelectHit::Link(edge));
         }
         Ok(SelectHit::None)
     }
 
-    pub fn clear_selection(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
+    pub fn clear_selection(&mut self) {
         self.interaction.selection.clear();
-        self.push_dimming(device, queue);
+        self.push_dimming();
     }
 
     /// Screen position (canvas pixels) of a node from the latest snapshot.

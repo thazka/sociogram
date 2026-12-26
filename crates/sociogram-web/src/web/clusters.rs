@@ -18,7 +18,7 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner
             .scene
-            .set_clusters(&inner.ctx.device, ids, count as usize, fixed, strength)
+            .set_clusters(ids, count as usize, fixed, strength)
             .map_err(js_error)
     }
 

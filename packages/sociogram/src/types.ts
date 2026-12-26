@@ -10,6 +10,7 @@ import type { LinkOptions } from "./link-options.js";
 import type { NodeData } from "./search.js";
 import type { StyleSpecs } from "./style-spec.js";
 import type { ClickSelection, SelectLinkOnClick } from "./pointer.js";
+import type { CpuLimit, Renderer } from "./renderer.js";
 import type { LayoutSettings } from "./simulation.js";
 
 export interface GraphData extends StyleSpecs {
@@ -87,6 +88,18 @@ export type LinkFadeMode = "auto" | "off" | { startPx: number; endPx: number };
 export interface SociogramOptions {
   /** Where to load `sociogram_web_bg.wasm` from. Defaults to next to the module. */
   wasmUrl?: string | URL;
+  /**
+   * What computes and draws. `"auto"` (default) takes WebGPU, or the CPU and a
+   * 2D canvas where there is none. `"webgpu"` rejects with
+   * `WebGpuUnsupportedError` instead; `"cpu"` never uses the GPU.
+   */
+  renderer?: Renderer | "auto";
+  /**
+   * The largest graph shown without WebGPU, where a larger one would not move
+   * smoothly: `setData` throws `CpuLimitError` for it. Default 3,000 nodes and
+   * 9,000 links; `false` takes any size. With WebGPU it has no effect.
+   */
+  cpuLimit?: CpuLimit | false;
   /** Upper bound for the device pixel ratio used for the drawing buffer. */
   maxPixelRatio?: number;
   /** Dragging a node moves it, dragging empty space pans. Default `true`. */

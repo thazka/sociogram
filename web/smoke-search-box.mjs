@@ -188,6 +188,68 @@ export async function searchBoxChecks(page, check, sleep) {
   await type("ann");
   check("the for attribute finds the view", (await state()).items.length === 1, JSON.stringify(await state()));
 
+  await listHeightChecks(page, check, sleep, type);
+
   await page.evaluate("window.__box.remove(); window.__holder.remove(); window.__view.clearSelection(); window.__view.setFocusedNode(null)");
   page.off("pageerror", onError);
+}
+
+/** The list is as high as `maxVisibleItems` results, but stays inside the window. */
+async function listHeightChecks(page, check, sleep, type) {
+  const window0 = page.viewport();
+  await page.evaluate(`(() => {
+    const n = 40;
+    window.__view.setData({ nodeCount: n, edges: [], labels: Array.from({ length: n }, (_, i) => (i < 3 ? "Rare " : "Common ") + i),
+      nodeData: { team: Array(n).fill("red") } });
+    Object.assign(window.__box, { limit: 50, resultFields: { label: "", team: "Team" }, showFooter: true });
+  })()`);
+  const look = () => page.evaluate(`(() => {
+    const root = window.__box.shadowRoot, list = root.querySelector(".list"), items = [...root.querySelectorAll(".option")];
+    const panel = root.querySelector(".panel").getBoundingClientRect(), shown = list.getBoundingClientRect();
+    const active = root.querySelector('[aria-selected="true"]')?.getBoundingClientRect();
+    return { top: Math.round(panel.top), bottom: Math.round(panel.bottom), window: innerHeight, items: items.length,
+      height: Math.round(shown.height), rows: +(shown.height / items[0].offsetHeight).toFixed(1), scrolls: list.scrollHeight > list.clientHeight + 1,
+      footer: Math.round(root.querySelector(".footer").getBoundingClientRect().bottom),
+      last: active !== undefined && active.top >= shown.top - 1 && active.bottom <= shown.bottom + 1 };
+  })()`);
+
+  await page.setViewport({ ...window0, height: 900 });
+  await type("common");
+  const usual = await look();
+  check("results of several lines do not make the list higher than 420 pixels", usual.height === 420 && usual.scrolls, JSON.stringify(usual));
+  await page.setViewport(window0);
+  await page.evaluate("window.__box.style.setProperty('--sociogram-search-max-height', '2000px')");
+
+  await type("common");
+  await page.keyboard.press("ArrowUp"); // to the last result
+  const small = await look();
+  check("a list too long for the window ends inside it, footer and last result included",
+    small.items === 37 && small.scrolls && small.bottom === small.window - 8 && small.footer <= small.bottom && small.last, JSON.stringify(small));
+
+  await page.setViewport({ ...window0, height: 260 });
+  await sleep(200);
+  const lower = await look();
+  await page.setViewport({ ...window0, height: 900 });
+  await sleep(200);
+  const high = await look();
+  check("the open list follows the height of the window, up to maxVisibleItems",
+    lower.window === 260 && lower.bottom === 252 && high.rows === 10 && high.scrolls, JSON.stringify([lower, high]));
+
+  await type("rare");
+  const few = await look();
+  await page.evaluate("window.__box.maxVisibleItems = 2");
+  await sleep(200);
+  const two = await look();
+  check("few results are shown without scrolling, unless maxVisibleItems is lower",
+    few.rows === 3 && !few.scrolls && two.rows === 2 && two.scrolls, JSON.stringify([few, two]));
+
+  await page.setViewport(window0);
+  await page.evaluate("Object.assign(window.__box, { maxVisibleItems: 10, openUpwards: true }); Object.assign(window.__box.style, { top: 'auto', bottom: '4px' })");
+  await type("common");
+  const up = await look();
+  check("a list that opens upwards ends inside the window too", up.top === 8 && up.scrolls, JSON.stringify(up));
+  await page.evaluate("window.__box.style.bottom = (innerHeight - 40) + 'px'");
+  await type("common");
+  const cramped = await look();
+  check("without any room the list keeps a usable height", cramped.rows > 1 && cramped.rows < 3 && cramped.scrolls, JSON.stringify(cramped));
 }

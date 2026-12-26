@@ -454,7 +454,7 @@ Events are `onResults`, `onSelect`, `onEnter`, `onSelectAll`, `onClear`, `onSear
 | `match`, `caseSensitive` | `"contains"`, `false` | as in [Search](#search) |
 | `placeholder`, `disabled` | `"Search..."`, `false` | also attributes |
 | `minSearchLength`, `debounceTime` | `2`, `300` ms | when a search starts |
-| `limit`, `maxVisibleItems` | `50`, `10` | results listed, and visible before scrolling |
+| `limit`, `maxVisibleItems` | `50`, `10` | results listed, and visible before scrolling (fewer when they are higher than `--sociogram-search-max-height`, 420px by default, or than the window has room for) |
 | `highlightMatch`, `truncateLength` | `true`, `50` | mark the match; characters shown around it (`0`: all) |
 | `zoom`, `duration` | `3`, `250` ms | camera move to a picked node; `zoom: 0` leaves the camera |
 | `focusOnSelect` | `true` | give the picked node the focus label |
@@ -465,7 +465,7 @@ Events are `onResults`, `onSelect`, `onEnter`, `onSelectAll`, `onClear`, `onSear
 
 Events: `results`, `select` (`{ index, row, neighbors }`), `enter`, `selectall`, `clear`, `searcherror`. Methods: `focus()`, `blur()`, `clear()`, `close()`. Keys: arrows move in the list, Enter picks, Escape closes and then empties.
 
-Style it with `--sociogram-search-color`, `-background`, `-border`, `-radius`, `-accent`, `-hover`, `-match-color`, `-match-background`, `-z-index`, or `::part(input)`, `::part(panel)`, `::part(option)`, `::part(footer)`. Colours follow the page's `color-scheme`.
+Style it with `--sociogram-search-color`, `-background`, `-border`, `-radius`, `-accent`, `-hover`, `-match-color`, `-match-background`, `-max-height` (of the list), `-z-index`, or `::part(input)`, `::part(panel)`, `::part(option)`, `::part(footer)`. Colours follow the page's `color-scheme`.
 
 Removing the box from the page gives its search up, and a view that was destroyed is left alone. If the data changes while results are listed, picking one searches again rather than acting on old node numbers.
 

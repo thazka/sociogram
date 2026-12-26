@@ -11,7 +11,7 @@ export const SEARCH_STYLE = `
 button { font: inherit; color: inherit; background: transparent; border: 0; cursor: pointer; padding: 4px 10px; }
 .panel { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: var(--sociogram-search-z-index, 10); overflow: hidden; }
 .panel.up { top: auto; bottom: calc(100% + 4px); }
-.list { list-style: none; margin: 0; padding: 0; overflow-y: auto; max-height: 360px; }
+.list { list-style: none; margin: 0; padding: 0; overflow-y: auto; }
 .option { padding: 6px 10px; cursor: pointer; overflow-wrap: anywhere; }
 .option:hover, .option[aria-selected="true"] { background: var(--sociogram-search-hover, color-mix(in srgb, var(--sociogram-search-accent, Highlight) 22%, transparent)); }
 .title { opacity: 0.65; }

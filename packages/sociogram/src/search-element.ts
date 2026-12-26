@@ -30,6 +30,11 @@ declare global {
   }
 }
 
+/** Space kept free between the list and the edge of the window, in pixels. */
+const EDGE = 8;
+/** The list is never lower than this, even without room: the page may scroll. */
+const MIN_LIST_HEIGHT = 80;
+
 let boxes = 0;
 
 /** Register the element (once; later calls return the existing class). Browser only. */
@@ -162,6 +167,7 @@ export function defineSociogramSearch(tagName = "sociogram-search"): CustomEleme
 
     close(): void {
       this.#panel.hidden = true;
+      window.visualViewport?.removeEventListener("resize", this.#fit);
       this.#input.setAttribute("aria-expanded", "false");
       this.#input.removeAttribute("aria-activedescendant");
       this.#active = -1;
@@ -309,7 +315,7 @@ export function defineSociogramSearch(tagName = "sociogram-search"): CustomEleme
           return item;
         }),
       );
-      const { noResultsText, showFooter, maxVisibleItems } = this.#settings;
+      const { noResultsText, showFooter } = this.#settings;
       this.#empty.textContent = noResultsText;
       this.#empty.hidden = rows.length > 0 || noResultsText === null;
       this.#footer.hidden = !showFooter || rows.length === 0;
@@ -319,14 +325,29 @@ export function defineSociogramSearch(tagName = "sociogram-search"): CustomEleme
       // Only for someone at the box: results must not pop up after they left.
       if (this.shadowRoot?.activeElement !== this.#input) return;
       this.#open();
-      const first = this.#list.firstElementChild as HTMLElement | null;
-      const height = first?.offsetHeight ?? 0;
-      this.#list.style.maxHeight = height > 0 && rows.length > maxVisibleItems ? `${height * maxVisibleItems}px` : "";
+      this.#fit();
       this.#list.scrollTop = 0;
     }
 
+    /** As high as `maxVisibleItems` results, but no higher than the style allows or fits in the window. */
+    #fit = (): void => {
+      const { maxVisibleItems, openUpwards } = this.#settings;
+      const items = this.#list.children;
+      const wanted = items.length > maxVisibleItems ? (items[0] as HTMLElement).offsetHeight * maxVisibleItems : Infinity;
+      // What can be seen: less than the window with an on-screen keyboard.
+      const seen = window.visualViewport;
+      const top = seen?.offsetTop ?? 0;
+      const bottom = top + (seen?.height ?? window.innerHeight);
+      const panel = this.#panel.getBoundingClientRect();
+      const around = panel.height - this.#list.getBoundingClientRect().height; // footer and borders
+      const room = (openUpwards ? panel.bottom - top : bottom - panel.top) - around - EDGE;
+      const height = Math.min(wanted, Math.max(room, MIN_LIST_HEIGHT));
+      this.#list.style.maxHeight = `min(${height}px, var(--sociogram-search-max-height, 420px))`;
+    };
+
     #open(): void {
       this.#panel.hidden = false;
+      window.visualViewport?.addEventListener("resize", this.#fit);
       this.#input.setAttribute("aria-expanded", "true");
     }
 

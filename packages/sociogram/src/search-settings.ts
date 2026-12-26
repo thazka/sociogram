@@ -29,7 +29,7 @@ export interface SearchBoxSettings {
   debounceTime: number;
   /** Most results listed. */
   limit: number;
-  /** Results visible before the list scrolls. */
+  /** Results visible before the list scrolls; fewer when they are higher than `--sociogram-search-max-height` or the window. */
   maxVisibleItems: number;
   highlightMatch: boolean;
   /** Characters shown on each side of a match; `0` shows everything. */

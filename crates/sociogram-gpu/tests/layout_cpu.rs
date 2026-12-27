@@ -170,7 +170,8 @@ fn collision_matches_the_cpu_layout() {
     }
 }
 
-/// In a crowd the order of the contacts differs, but not how well they part.
+/// In a crowd the order of the contacts differs, and with it what is left of the
+/// overlaps: 0.5 to 0.9 % on either, in 16 runs that differed only in that order.
 #[test]
 fn a_crowd_with_a_huge_node_parts_as_well_as_on_the_gpu() {
     let Some(ctx) = context() else { return };
@@ -199,7 +200,7 @@ fn a_crowd_with_a_huge_node_parts_as_well_as_on_the_gpu() {
         cpu.step(&graph);
     }
     let (on_gpu, on_cpu) = (overlap(&gpu.read_positions(d, q)), overlap(cpu.positions()));
-    println!("overlap {before} -> GPU {on_gpu}, CPU {on_cpu}");
-    assert!(on_cpu < before * 0.05, "{before} -> {on_cpu}");
-    assert!(on_cpu < on_gpu * 1.25 + 1.0, "GPU {on_gpu}, CPU {on_cpu}");
+    for (layout, left) in [("GPU", on_gpu), ("CPU", on_cpu)] {
+        assert!(left < before * 0.02, "{layout}: {before} -> {left}");
+    }
 }

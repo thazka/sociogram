@@ -141,8 +141,9 @@ impl Sociogram {
         inner.scene.set_data(data).map_err(canvas::data_error)
     }
 
-    /// Resize the drawing buffer (physical pixels).
-    pub fn resize(&mut self, width: u32, height: u32) -> Result<(), JsError> {
+    /// Resize the drawing buffer (physical pixels). `denser` is how many times
+    /// more pixels a CSS pixel has than before; see `Scene::rescale`.
+    pub fn resize(&mut self, width: u32, height: u32, denser: f32) -> Result<(), JsError> {
         let inner = self.inner_mut()?;
         let (width, height) = (width.max(1), height.max(1));
         if let Screen::Gpu(screen) = &mut inner.screen {
@@ -151,6 +152,7 @@ impl Sociogram {
             screen.configure();
         }
         inner.blank = true;
+        inner.scene.rescale(denser);
         inner.scene.resize(width as f32, height as f32);
         Ok(())
     }

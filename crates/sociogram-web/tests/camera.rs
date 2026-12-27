@@ -225,3 +225,44 @@ fn bad_scales_are_rejected_and_free_the_slot() {
     }
     assert!(s.request_capture().is_ok());
 }
+
+#[test]
+fn a_denser_screen_shows_the_same_part_as_large_as_before() {
+    let Some(ctx) = context() else { return };
+    let mut s = scene(&ctx);
+    s.set_zoom(3.0, 0.0).unwrap();
+    s.pan_by_pixels(20.0, 10.0);
+    let before = *s.camera();
+    s.rescale(1.5);
+    s.resize(W * 1.5, H * 1.5);
+    let (was, is) = (
+        before.world_to_screen([30.0, 7.0]),
+        s.camera().world_to_screen([30.0, 7.0]),
+    );
+    assert!(near(is[0], was[0] * 1.5) && near(is[1], was[1] * 1.5));
+
+    // An animation goes on, to a target as large as was asked for.
+    s.set_zoom(4.0, 200.0).unwrap();
+    s.advance_camera(0.0);
+    s.rescale(2.0);
+    s.advance_camera(0.0);
+    assert!(near(s.camera().zoom, 9.0), "it does not jump");
+    s.advance_camera(200.0);
+    assert!(near(s.camera().zoom, 8.0));
+
+    for wrong in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+        s.rescale(wrong);
+        assert!(near(s.camera().zoom, 8.0));
+    }
+}
+
+#[test]
+fn a_denser_screen_keeps_the_automatic_fit() {
+    let Some(ctx) = context() else { return };
+    let mut s = scene(&ctx);
+    s.resize(W, H);
+    let fitted = *s.camera();
+    s.rescale(1.5);
+    s.resize(W, H);
+    assert_eq!(*s.camera(), fitted);
+}

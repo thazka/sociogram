@@ -25,17 +25,20 @@ const firefoxes = {
 
 export const inFirefox = process.env.BROWSER === "firefox";
 
-/** The browser of the tests, with or without WebGPU. */
-export function launchBrowser({ webgpu }) {
+/** The browser of the tests, with or without WebGPU, on a screen scaled by `scale` if given. */
+export function launchBrowser({ webgpu, scale }) {
+  const scaled = scale === undefined ? {} : { defaultViewport: null };
   if (!inFirefox) {
     const args = webgpu ? ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist"] : ["--disable-gpu"];
-    return puppeteer.launch({ executablePath: chromePath(), headless: true, args });
+    if (scale !== undefined) args.push(`--force-device-scale-factor=${scale}`);
+    return puppeteer.launch({ executablePath: chromePath(), headless: true, args, ...scaled });
   }
   const executablePath = process.env.FIREFOX ?? (firefoxes[process.platform] ?? []).find((p) => existsSync(p));
   if (!executablePath) throw new Error("No Firefox found. Install it, or set the FIREFOX environment variable to its executable.");
   // Firefox has WebGPU only with a window, and draws less in one that is covered.
   const extraPrefsFirefox = { "dom.webgpu.enabled": webgpu, "widget.windows.window_occlusion_tracking.enabled": false };
-  return puppeteer.launch({ browser: "firefox", executablePath, headless: !webgpu, extraPrefsFirefox });
+  if (scale !== undefined) extraPrefsFirefox["layout.css.devPixelsPerPx"] = String(scale);
+  return puppeteer.launch({ browser: "firefox", executablePath, headless: !webgpu, extraPrefsFirefox, ...scaled });
 }
 
 export function chromePath() {

@@ -16,6 +16,19 @@ pub enum LinkFade {
     Px { start: f32, end: f32 },
 }
 
+impl LinkFade {
+    /// The same fade on a picture that is `factor` times larger.
+    pub fn scaled(self, factor: f32) -> Self {
+        match self {
+            LinkFade::Px { start, end } => LinkFade::Px {
+                start: start * factor,
+                end: end * factor,
+            },
+            other => other,
+        }
+    }
+}
+
 /// Graphs with fewer links than this are never faded by [`LinkFade::Auto`].
 pub const LINK_FADE_AUTO_MIN_LINKS: usize = 50_000;
 

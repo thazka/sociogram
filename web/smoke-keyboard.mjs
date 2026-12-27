@@ -30,6 +30,8 @@ export async function keyboardChecks(page, check, sleep) {
     })()`);
   const press = async (...keys) => {
     for (const k of keys) await page.keyboard.press(k);
+    // The ring moves with the next frame, and that can be late.
+    await page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
     await sleep(60);
     return state();
   };

@@ -14,6 +14,7 @@ import { touchChecks } from "./smoke-touch.mjs";
 import { keyboardChecks, keyboardSpeedChecks } from "./smoke-keyboard.mjs";
 import { installPictureReader } from "./picture-reader.mjs";
 import { cpuChecks } from "./smoke-cpu.mjs";
+import { scaleChecks } from "./smoke-scale.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -1048,6 +1049,7 @@ try {
 
   // ---- a browser that has it, on a computer that cannot run it
   await cpuChecks(base, check, sleep);
+  await scaleChecks(base, check, sleep);
 } finally {
   await browser.close();
   server.close();

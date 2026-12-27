@@ -408,8 +408,8 @@ export class SociogramView extends KeyboardMethods {
       canvas,
       this.#maxPixelRatio,
       () => this.#engine !== undefined,
-      (width, height) => {
-        this.#engine?.resize(width, height);
+      (width, height, denser) => {
+        this.#engine?.resize(width, height, denser);
         this.labelsInvalidate();
       },
       (undo) => this.#cleanup.push(undo),

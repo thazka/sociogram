@@ -117,6 +117,22 @@ impl Scene {
         true
     }
 
+    /// The screen is `factor` times denser than before: another monitor, or the
+    /// zoom of the browser. What is given in pixels grows along, so that the
+    /// graph stays as large as it was. Call [`Scene::resize`] after it.
+    pub fn rescale(&mut self, factor: f32) {
+        if !factor.is_finite() || factor <= 0.0 {
+            return;
+        }
+        let grown = |zoom: f32| (zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.camera.zoom = grown(self.camera.zoom);
+        if let Some(mv) = &mut self.camera_move {
+            mv.from_zoom = grown(mv.from_zoom);
+            mv.to_zoom = grown(mv.to_zoom);
+        }
+        self.link_fade = self.link_fade.scaled(factor);
+    }
+
     /// Go to `center` and `zoom`. Stops auto-fit; a zero duration jumps there.
     fn move_camera(&mut self, center: [f32; 2], zoom: f32, duration_ms: f32) {
         self.auto_fit = false;

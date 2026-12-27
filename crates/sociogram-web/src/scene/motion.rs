@@ -178,8 +178,8 @@ impl Scene {
     /// of the picture, `scale` its size relative to the screen (1 on screen) and
     /// `detail` the share of the range that `Auto` uses.
     pub(super) fn apply_link_fade(&mut self, side: f32, scale: f32, detail: f32) {
-        let (start, end) = match self.link_fade {
-            LinkFade::Px { start, end } => (start * scale, end * scale),
+        let (start, end) = match self.link_fade.scaled(scale) {
+            LinkFade::Px { start, end } => (start, end),
             LinkFade::Auto if self.fades_by_itself(detail) => {
                 (side * 0.125 * detail, side * 0.375 * detail)
             }

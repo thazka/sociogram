@@ -1,6 +1,6 @@
 //! Offscreen capture: render the current view into a texture and read it back.
 
-use super::canvas::Picture;
+use super::canvas::{Picture, Simpler};
 use super::interaction::invalid;
 use super::painter::OffscreenPicture;
 use super::{Scene, SceneError};
@@ -63,6 +63,7 @@ impl Scene {
     /// [`Scene::request_capture_scaled`]). Only for a scene without a GPU.
     pub fn picture(&mut self, scale: f32) -> Result<Picture, SceneError> {
         self.look_scaled(scale)?;
+        self.painter.set_simpler(Simpler::No);
         let picture = self.picture_on_screen();
         self.painter.set_pixel_scale(1.0);
         picture.ok_or_else(|| invalid("this scene is drawn by the GPU"))

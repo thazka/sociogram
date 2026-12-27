@@ -30,6 +30,7 @@ export async function cpuChecks(base, checkAll, sleep) {
     await creationChecks(page, check);
     check("the developer is told once, on the console", told.length === 1 && /cpuLimit/.test(told[0]), JSON.stringify(told));
     await layoutChecks(page, check, sleep);
+    await looksChecks(page, check, sleep);
     await pictureChecks(page, check, sleep);
     await limitChecks(page, check);
     // The same checks as with WebGPU.
@@ -184,6 +185,69 @@ async function pictureChecks(page, check, sleep) {
   check("resizing draws the graph again", resized[0] === 600 && color[0] > 240, JSON.stringify({ resized, color }));
   await page.evaluate("document.querySelector('canvas').style.width = ''; for (const off of window.__offs) off();");
   await sleep(200);
+}
+
+/** Shapes, images and the looks of links, also all at once in a running layout. */
+async function looksChecks(page, check, sleep) {
+  const photo = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"><rect width="64" height="64" fill="#00ffff"/></svg>');
+  await page.evaluate(`(async () => {
+    const v = window.__view;
+    v.setSimulationEnabled(false);
+    v.setData({ nodeCount: 4, edges: [0, 1, 1, 2, 2, 3], positions: new Float32Array([-150, 0, -50, 0, 50, 0, 150, 0]), sizes: new Float32Array(4).fill(28), colors: new Float32Array(16).fill(1).map((_, i) => (i % 4 === 1 || i % 4 === 2 ? 0 : 1)) });
+    v.setZoom(1, { duration: 0 });
+    v.setNodeShapes({ values: ["star", "square", "person", "circle"] });
+    v.setNodeImages({ values: [null, null, null, ${JSON.stringify(photo)}] });
+    v.setLinkColors({ default: "#ffffff" });
+    v.setLinkArrows({ values: [true, false, false] });
+    v.setLinkStyles({ values: ["solid", "dashed", "solid"] });
+    await v.whenImagesLoaded();
+    await v.whenIdle();
+  })()`);
+  await sleep(100);
+  const at = await page.evaluate("[0, 1, 2, 3].map((i) => window.__view.nodeScreenPosition(i))");
+  const near = (i, dx, dy) => colorAt(page, { x: at[i].x + dx, y: at[i].y + dy });
+  const red = (c) => c[0] > 230 && c[1] < 40 && c[2] < 40, dark = (c) => Math.max(...c) < 60;
+  const star = [await near(0, 0, 0), await near(0, 12, 12)], square = [await near(1, 13, 13)], person = [await near(2, 0, -5), await near(2, 14, 0)], image = [await near(3, 0, 0)];
+  const seen = JSON.stringify({ star, square, person, image, at });
+  check("shapes, icons and images are drawn", red(star[0]) && dark(star[1]) && red(square[0]) && person[0][1] > 230 && red(person[1]) && image[0][1] > 230 && image[0][0] < 30, seen);
+  // Along the links: the arrow is wider than its link, a dashed link has gaps.
+  const png = PNG.sync.read(await page.screenshot());
+  const lit = (x, y) => { const i = (Math.round(y * 2) * png.width + Math.round(x * 2)) * 4; return Math.max(...png.data.subarray(i, i + 3)) > 60; };
+  const along = (i) => Array.from({ length: 50 }, (_, k) => lit(at[i].x + 25 + k, at[i].y));
+  const share = (list) => list.filter(Boolean).length / list.length;
+  const looks = { solid: share(along(2)), dashed: share(along(1)), arrow: lit(at[0].x + 49, at[0].y + 1.5), none: lit(at[2].x + 49, at[2].y + 1.5) };
+  check("arrows and dashes are drawn", looks.solid > 0.95 && looks.dashed > 0.3 && looks.dashed < 0.8 && looks.arrow && !looks.none, JSON.stringify(looks));
+
+  const all = await page.evaluate(`(async () => {
+    const v = window.__view, n = 400, list = (f) => Array.from({ length: n }, (_, i) => f(i));
+    v.setSimulationEnabled(true);
+    v.setData({ nodeCount: n, edges: new Uint32Array(2 * n).map((_, i) => (i * 7) % n), colors: new Float32Array(4 * n).map((_, i) => (i % 4 === 3 ? 1 : (i * 37 % 100) / 100)), sizes: new Float32Array(n).map((_, i) => 3 + i % 9) });
+    v.setNodeShapes({ values: list((i) => ["star", "square", "person", "circle", "organization", "cross", "media"][i % 7]) });
+    v.setNodeImages({ values: list((i) => (i % 3 ? null : ${JSON.stringify(photo)})) });
+    v.setLinkArrows({ default: true });
+    v.setLinkStyles({ values: list((i) => ["solid", "dashed", "dotted"][i % 3]) });
+    v.setLinkOptions({ curved: true, gradient: true });
+    v.setClusters({ values: list((i) => "c" + (i % 4)), strength: 0.2 });
+    v.setLayoutSettings({ collision: 0.7 });
+    await v.whenImagesLoaded();
+    let ticks = 0;
+    const off = v.on("simulationTick", () => ticks++);
+    v.startSimulation(1);
+    await new Promise((r) => setTimeout(r, 1500));
+    off();
+    v.stopSimulation();
+    v.fitView({ duration: 0 });
+    await new Promise((r) => setTimeout(r, 300));
+    const image = await createImageBitmap(await v.screenshot());
+    const ctx = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height }).getContext("2d");
+    ctx.drawImage(image, 0, 0);
+    const px = ctx.getImageData(0, 0, image.width, image.height).data;
+    let cyan = 0, lit = 0;
+    for (let i = 0; i < px.length; i += 4) { if (Math.max(px[i], px[i + 1], px[i + 2]) > 60) lit++; if (px[i] < 40 && px[i + 1] > 200 && px[i + 2] > 200) cyan++; }
+    v.setLinkColors(undefined); v.setNodeShapes(undefined); v.setNodeImages(undefined); v.setLinkArrows(undefined); v.setLinkStyles(undefined); v.setLinkOptions({ curved: false, gradient: false }); v.setClusters(null); v.setLayoutSettings({ collision: 0 }); v.setSimulationEnabled(false);
+    return { ticks, cyan, lit, size: image.width * image.height };
+  })()`);
+  check("all looks work together with clusters and collision", all.ticks > 20 && all.cyan > 300 && all.lit > 5000, JSON.stringify(all));
 }
 
 async function limitChecks(page, check) {

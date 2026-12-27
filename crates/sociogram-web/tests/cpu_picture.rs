@@ -2,6 +2,7 @@
 
 mod common;
 
+use common::canvas::{Host, CIRCLE, LINE};
 use common::{context, draw, frozen, two_nodes, FORMAT, H, W};
 use sociogram_core::links::LinkLook;
 use sociogram_core::{GraphData, SelectOp};
@@ -17,9 +18,49 @@ fn on_cpu(data: GraphData) -> Scene {
     s
 }
 
-fn picture(s: &mut Scene) -> Picture {
+/// A picture of straight solid links under round nodes, as separate lists.
+#[derive(Debug, Default, PartialEq)]
+struct Lists {
+    background: [f32; 4],
+    /// From and to, and per run the count, width and colour.
+    links: Vec<f32>,
+    link_runs: Vec<f32>,
+    /// Middle and radius, and per run the count and colour.
+    nodes: Vec<f32>,
+    node_runs: Vec<f32>,
+}
+
+fn lists(p: Picture) -> Lists {
+    let mut out = Lists {
+        background: p.background,
+        ..Default::default()
+    };
+    let mut values = p.items.values.into_iter();
+    for run in p.items.runs.chunks(8) {
+        let count = run[1] as usize;
+        if run[0] as u32 == LINE {
+            assert!(out.nodes.is_empty(), "links are below the nodes");
+            for _ in 0..count {
+                assert_eq!(values.next(), Some(2.0));
+                out.links.extend(values.by_ref().take(4));
+            }
+            out.link_runs.extend([run[1], run[3]]);
+            out.link_runs.extend(&run[4..]);
+        } else {
+            assert_eq!(run[0] as u32, CIRCLE);
+            out.nodes.extend(values.by_ref().take(3 * count));
+            out.node_runs.push(run[1]);
+            out.node_runs.extend(&run[4..]);
+        }
+    }
+    assert_eq!(values.next(), None);
+    assert!(p.stamps.runs.is_empty());
+    out
+}
+
+fn picture(s: &mut Scene) -> Lists {
     s.advance();
-    s.picture_on_screen().unwrap()
+    lists(s.picture_on_screen().unwrap())
 }
 
 /// Nodes at -60, -20, 20 and 60 with a link between neighbours, one pixel per unit.
@@ -204,7 +245,7 @@ fn a_scaled_picture_shows_the_same_larger_and_leaves_the_screen_alone() {
         end: 60.0,
     });
     let screen = picture(&mut s);
-    let large = s.picture(3.0).unwrap();
+    let large = lists(s.picture(3.0).unwrap());
     near(
         &large.links,
         &screen.links.iter().map(|v| v * 3.0).collect::<Vec<_>>(),
@@ -231,42 +272,6 @@ fn only_a_scene_without_a_gpu_has_a_picture() {
     assert!(s.picture(1.0).is_err());
 }
 
-/// Colour in a picture the way a 2D canvas does: an item covers a pixel by how
-/// far its edge is from the middle of it.
-fn paint(p: &Picture) -> Vec<[f32; 3]> {
-    let rgb = [p.background[0], p.background[1], p.background[2]];
-    let mut out = vec![rgb; (W * H) as usize];
-    let mut cover = |look: &[f32], distance: &dyn Fn(f32, f32) -> f32| {
-        for (i, px) in out.iter_mut().enumerate() {
-            let (x, y) = (i as f32 % W, (i as f32 / W).floor());
-            let a = (0.5 - distance(x + 0.5, y + 0.5)).clamp(0.0, 1.0) * look[3];
-            for k in 0..3 {
-                px[k] += (look[k] - px[k]) * a;
-            }
-        }
-    };
-    let mut links = p.links.chunks(4);
-    for run in p.link_runs.chunks(6) {
-        for l in links.by_ref().take(run[0] as usize) {
-            let (dx, dy) = (l[2] - l[0], l[3] - l[1]);
-            cover(&run[2..], &|x, y| {
-                let (px, py) = (x - l[0], y - l[1]);
-                let t = ((px * dx + py * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-                (px - t * dx).hypot(py - t * dy) - run[1] / 2.0
-            });
-        }
-    }
-    let mut nodes = p.nodes.chunks(3);
-    for run in p.node_runs.chunks(5) {
-        for n in nodes.by_ref().take(run[0] as usize) {
-            // An edge one pixel wide gives a circle 1/12 more; a browser goes by its area.
-            let r = (n[2] * n[2] - 1.0 / 12.0).sqrt();
-            cover(&run[1..], &|x, y| (x - n[0]).hypot(y - n[1]) - r);
-        }
-    }
-    out
-}
-
 #[test]
 fn small_nodes_are_as_bright_as_on_the_gpu() {
     let Some(ctx) = context() else { return };
@@ -291,7 +296,11 @@ fn small_nodes_are_as_bright_as_on_the_gpu() {
         let base = frozen().background.r as f32;
         let want = draw(&ctx, &mut gpu, W as u32, H as u32);
         let want: f32 = want.chunks(4).map(|p| f32::from(p[0]) / 255.0 - base).sum();
-        let got: f32 = paint(&picture(&mut cpu)).iter().map(|p| p[0] - base).sum();
+        let got: f32 = Host::default()
+            .frame(&mut cpu)
+            .iter()
+            .map(|p| p[0] - base)
+            .sum();
         println!("size {size}: {}", got / want);
         assert!(
             (got / want - 1.0).abs() < 0.15,
@@ -337,7 +346,7 @@ fn it_looks_like_the_picture_of_the_gpu() {
     set(&mut gpu);
     set(&mut cpu);
     let want = draw(&ctx, &mut gpu, W as u32, H as u32);
-    let got = paint(&picture(&mut cpu));
+    let got = Host::default().frame(&mut cpu);
     let (mut sum, mut worst, mut lit) = (0.0f32, 0.0f32, 0);
     for (w, g) in want.chunks(4).zip(&got) {
         let off = (0..3)

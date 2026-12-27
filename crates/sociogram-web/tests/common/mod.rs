@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod canvas;
+
 use sociogram_core::{GraphData, GridLayoutConfig, LayoutConfig};
 use sociogram_gpu::GpuContext;
 use sociogram_web::{Scene, SceneOptions};

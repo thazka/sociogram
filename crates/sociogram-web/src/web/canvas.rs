@@ -1,7 +1,7 @@
 //! A view without WebGPU: the host draws the pictures on a 2D canvas.
 
 use super::{js_error, Screen, Sociogram};
-use crate::scene::{GraphSize, Picture, Scene, SceneError, SceneOptions};
+use crate::scene::{GraphSize, NewImages, Picture, Scene, SceneError, SceneOptions};
 use wasm_bindgen::prelude::*;
 
 /// What to draw; see `Picture`. Every list is copied when it is read.
@@ -15,28 +15,54 @@ impl CanvasPicture {
         self.0.background.to_vec()
     }
 
-    /// `x0, y0, x1, y1` per link.
+    /// `kind, count, together, width, r, g, b, a` per run of items.
     #[wasm_bindgen(getter)]
-    pub fn links(&self) -> Vec<f32> {
-        self.0.links.clone()
+    pub fn runs(&self) -> Vec<f32> {
+        self.0.items.runs.clone()
     }
 
-    /// `count, width, r, g, b, a` per run of links that look the same.
     #[wasm_bindgen(getter)]
-    pub fn link_runs(&self) -> Vec<f32> {
-        self.0.link_runs.clone()
+    pub fn items(&self) -> Vec<f32> {
+        self.0.items.values.clone()
     }
 
-    /// `x, y, radius` per node.
+    /// The same two lists for the sheet of stamps, to be drawn first.
     #[wasm_bindgen(getter)]
-    pub fn nodes(&self) -> Vec<f32> {
-        self.0.nodes.clone()
+    pub fn stamp_runs(&self) -> Vec<f32> {
+        self.0.stamps.runs.clone()
     }
 
-    /// `count, r, g, b, a` per run of nodes that look the same.
     #[wasm_bindgen(getter)]
-    pub fn node_runs(&self) -> Vec<f32> {
-        self.0.node_runs.clone()
+    pub fn stamp_items(&self) -> Vec<f32> {
+        self.0.stamps.values.clone()
+    }
+
+    /// Whether the sheet of stamps has to be emptied before.
+    #[wasm_bindgen(getter)]
+    pub fn new_stamps(&self) -> bool {
+        self.0.new_stamps
+    }
+}
+
+/// Images for the sheet of the host; see `NewImages`.
+#[wasm_bindgen]
+pub struct CanvasImages(NewImages);
+
+#[wasm_bindgen]
+impl CanvasImages {
+    #[wasm_bindgen(getter)]
+    pub fn cells(&self) -> Option<u32> {
+        self.0.cells
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn slots(&self) -> Vec<u32> {
+        self.0.slots.clone()
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn rgba(&self) -> Vec<u8> {
+        self.0.rgba.clone()
     }
 }
 
@@ -73,6 +99,12 @@ impl Sociogram {
             .picture_on_screen()
             .map(CanvasPicture)
             .ok_or_else(|| JsError::new("this view is drawn by the GPU"))
+    }
+
+    /// Images to put on the sheet before drawing the next picture, if any.
+    pub fn take_new_images(&mut self) -> Result<Option<CanvasImages>, JsError> {
+        let new = self.inner_quiet()?.scene.take_new_images();
+        Ok(new.map(CanvasImages))
     }
 
     /// The same view `scale` times larger and in full detail, for a screenshot.

@@ -51,12 +51,6 @@ impl FrameBudget {
         Self::new(40.0, 22.0, 1.03)
     }
 
-    /// For a running layout without a GPU. There a step is short, and it is
-    /// drawing the links that takes the time.
-    pub fn for_layout_on_cpu() -> Self {
-        Self::new(19.0, 17.2, 1.01)
-    }
-
     fn new(slow_ms: f32, fast_ms: f32, growth: f32) -> Self {
         FrameBudget {
             slow_ms,

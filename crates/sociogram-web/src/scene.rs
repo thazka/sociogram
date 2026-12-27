@@ -41,7 +41,7 @@ pub use simulation::SimulationState;
 pub use update::{Change, Updated};
 
 use crate::lod::{auto_space_half, LinkFade};
-pub use canvas::Picture;
+pub use canvas::{Items, NewImages, Picture};
 use capture::CaptureJob;
 pub use capture::{Capture, MAX_CAPTURE_SIDE};
 
@@ -277,7 +277,7 @@ impl Scene {
         let (nodes, links) =
             instances_from_graph(&graph, self.options.link_color, self.options.link_width);
         self.link_count = links.len();
-        self.motion.reset(self.on_gpu());
+        self.motion.reset();
         self.painter.set_nodes(&nodes);
         self.painter.set_links(&links);
         self.painter.set_positions(&layout);
@@ -382,12 +382,18 @@ impl Scene {
 
     /// What the 2D canvas should show now, in the detail the last
     /// [`Scene::advance`] chose. `None` when the GPU draws.
-    pub fn picture_on_screen(&self) -> Option<Picture> {
+    pub fn picture_on_screen(&mut self) -> Option<Picture> {
         let positions = match &self.layout {
             Some(Layout::Cpu(l)) => l.positions(),
             _ => &[],
         };
         self.painter.picture(positions, self.options.background)
+    }
+
+    /// Images of nodes that the host has to put on its sheet before it draws the
+    /// next picture. `None` when there are none, or when the GPU draws.
+    pub fn take_new_images(&mut self) -> Option<NewImages> {
+        self.painter.take_new_images()
     }
 
     /// Start copying the current positions to the CPU (for picking and fitting).

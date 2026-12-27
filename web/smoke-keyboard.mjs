@@ -78,8 +78,13 @@ export async function keyboardChecks(page, check, sleep) {
   const moved = await press("ArrowRight");
   await page.keyboard.up("Shift");
   await press("0");
-  await sleep(500);
-  const all = [await at(3), await at(5)];
+  // The camera glides there; how long that takes depends on the computer.
+  let all, before;
+  for (let i = 0; i < 50 && (all === undefined || text(all) !== text(before)); i++) {
+    before = all;
+    await sleep(200);
+    all = [await at(3), await at(5)];
+  }
   const width = await page.evaluate("document.querySelector('canvas').clientWidth");
   check("Shift and an arrow move the view, 0 shows everything", Math.abs(back.ring[0] - moved.ring[0] - 60) < 1 && all[0].x > 0 && all[1].x < width, text(back.ring, moved.ring, all));
 

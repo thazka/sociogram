@@ -1,7 +1,7 @@
 //! What a scene is drawn with. The scene tells it what every node and link
 //! looks like; the painter keeps that until the next frame.
 
-use super::canvas::{CanvasPainter, Picture};
+use super::canvas::{CanvasPainter, NewImages, Picture, Simpler};
 use super::layout::Layout;
 use super::readback::{map_for_reading, MapStatus};
 use sociogram_core::links::LinkLook;
@@ -10,7 +10,6 @@ use sociogram_gpu::{ImageLook, LinkInstance, NodeExtra, NodeInstance, Renderer};
 
 pub(super) enum Painter {
     Gpu(Box<OnGpu>),
-    /// Shapes and images of nodes are not drawn here yet.
     Canvas(Box<CanvasPainter>),
 }
 
@@ -125,34 +124,57 @@ impl Painter {
     pub(super) fn set_node_extras(&mut self, extras: &[NodeExtra]) {
         match self {
             Painter::Gpu(g) => g.renderer.set_node_extras(&g.device, extras),
-            Painter::Canvas(_) => {}
+            Painter::Canvas(c) => c.set_node_extras(extras),
         }
     }
 
     pub(super) fn new_image_atlas(&mut self, images: usize) {
         match self {
             Painter::Gpu(g) => g.renderer.new_image_atlas(&g.device, images),
-            Painter::Canvas(_) => {}
+            Painter::Canvas(c) => c.new_image_atlas(images),
         }
     }
 
     pub(super) fn write_image(&mut self, slot: usize, rgba: &[u8]) {
         match self {
             Painter::Gpu(g) => g.renderer.write_image(&g.queue, slot, rgba),
-            Painter::Canvas(_) => {}
+            Painter::Canvas(c) => c.write_image(slot, rgba),
         }
     }
 
     pub(super) fn set_image_look(&mut self, look: ImageLook) {
         match self {
             Painter::Gpu(g) => g.renderer.set_image_look(look),
-            Painter::Canvas(_) => {}
+            Painter::Canvas(c) => c.set_image_look(look),
+        }
+    }
+
+    /// Images for the host's sheet; `None` without new ones or when the GPU draws.
+    pub(super) fn take_new_images(&mut self) -> Option<NewImages> {
+        match self {
+            Painter::Gpu(_) => None,
+            Painter::Canvas(c) => c.take_new_images(),
+        }
+    }
+
+    /// What to leave out of the look of links. The GPU always draws all of it.
+    pub(super) fn set_simpler(&mut self, simpler: Simpler) {
+        if let Painter::Canvas(c) = self {
+            c.set_simpler(simpler);
+        }
+    }
+
+    /// See [`CanvasPainter::simpler_ways`].
+    pub(super) fn simpler_ways(&self) -> Vec<Simpler> {
+        match self {
+            Painter::Gpu(_) => Vec::new(),
+            Painter::Canvas(c) => c.simpler_ways(),
         }
     }
 
     /// What to draw on a 2D canvas; `None` when the GPU draws.
     pub(super) fn picture(
-        &self,
+        &mut self,
         positions: &[[f32; 2]],
         background: wgpu::Color,
     ) -> Option<Picture> {

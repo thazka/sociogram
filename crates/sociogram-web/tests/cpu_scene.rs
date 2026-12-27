@@ -3,7 +3,9 @@
 
 mod common;
 
+use common::canvas::{of_kind, LINE, POLYGON};
 use common::{frozen, two_nodes, H, W};
+use sociogram_core::links::LinkLook;
 use sociogram_core::GraphData;
 use sociogram_web::{
     Change, CollisionSettings, GraphSize, LinkFade, Picture, Scene, SceneError, SceneOptions,
@@ -165,11 +167,13 @@ fn a_graph_over_the_limit_is_refused_and_the_old_one_stays() {
 
 /// The longest link in a picture, in pixels.
 fn longest_in(p: &Picture) -> f32 {
-    let length = |l: &[f32]| (l[2] - l[0]).hypot(l[3] - l[1]);
-    p.links.chunks(4).map(length).fold(0.0, f32::max)
+    let length = |l: &Vec<f32>| (l[2] - l[0]).hypot(l[3] - l[1]);
+    let links = of_kind(p, LINE);
+    let all = links.iter().flat_map(|g| &g.items);
+    all.map(length).fold(0.0, f32::max)
 }
 
-fn longest(s: &Scene) -> f32 {
+fn longest(s: &mut Scene) -> f32 {
     longest_in(&s.picture_on_screen().unwrap())
 }
 
@@ -194,9 +198,9 @@ fn long_links_are_left_out_only_while_a_slow_picture_moves() {
         now
     };
     zoom(&mut s, 10.0, 60);
-    assert!(longest(&s) > 50.0, "a fast one shows everything");
+    assert!(longest(&mut s) > 50.0, "a fast one shows everything");
     let now = zoom(&mut s, 60.0, 60);
-    assert_eq!(longest(&s), 0.0);
+    assert_eq!(longest(&mut s), 0.0);
     assert!(!s.lacks_detail(), "not before it rests");
     assert!(
         longest_in(&s.picture(1.0).unwrap()) > 50.0,
@@ -205,30 +209,105 @@ fn long_links_are_left_out_only_while_a_slow_picture_moves() {
     s.set_time(now + 1000.0);
     assert!(s.lacks_detail());
     s.advance();
-    assert!(longest(&s) > 50.0);
+    assert!(longest(&mut s) > 50.0);
     assert!(!s.lacks_detail());
 
     // The host's own choice is left alone.
     let mut off = wide();
     off.set_link_fade(LinkFade::Off);
     zoom(&mut off, 60.0, 60);
-    assert!(longest(&off) > 50.0);
+    assert!(longest(&mut off) > 50.0);
+}
+
+/// A ring whose links have every look, with the layout running.
+fn styled() -> Scene {
+    let mut s = Scene::new_on_cpu([W, H], SceneOptions::default());
+    let colors = (0..30).map(|i| [(i % 2) as f32, 0.5, 1.0, 1.0]);
+    s.set_data(GraphData {
+        colors: Some(colors.collect()),
+        ..ring(30)
+    })
+    .unwrap();
+    s.set_link_look(LinkLook {
+        curved: true,
+        gradient: true,
+        ..Default::default()
+    })
+    .unwrap();
+    s.set_link_patterns(&[1; 30]).unwrap();
+    s.set_link_arrows(&[1; 30]).unwrap();
+    s
+}
+
+/// What is left of the look: arrows, dashes or gradients, and how many links.
+fn detail(p: &Picture) -> (bool, bool, usize) {
+    let lines: usize = of_kind(p, LINE).iter().map(|g| g.items.len()).sum();
+    (!of_kind(p, POLYGON).is_empty(), lines > 30, lines)
 }
 
 #[test]
-fn a_running_layout_aims_for_sixty_frames() {
-    let mut s = running(30);
-    for _ in 0..30 {
+fn a_slow_moving_picture_gets_simpler_step_by_step_and_detail_waits_for_a_rest() {
+    let mut s = styled();
+    let run = |s: &mut Scene, ms: f32, frames: u32| {
+        for _ in 0..frames {
+            s.reheat();
+            s.advance();
+            s.report_frame_time(ms);
+        }
         s.advance();
-        s.report_frame_time(25.0);
-    }
-    assert!(s.link_lod_scale() < 0.2, "{}", s.link_lod_scale());
-    for _ in 0..400 {
+        detail(&s.picture_on_screen().unwrap())
+    };
+    assert!(matches!(run(&mut s, 16.0, 30), (true, true, _)));
+    // Arrows and dashes go first; the gradient still takes several pieces.
+    assert!(matches!(run(&mut s, 25.0, 4), (false, true, _)));
+    assert_eq!(run(&mut s, 25.0, 4), (false, false, 30));
+    assert_eq!(s.link_lod_scale(), 1.0, "every link is still there");
+    run(&mut s, 25.0, 4);
+    assert!(s.link_lod_scale() < 1.0, "the longest links go last");
+    let least = run(&mut s, 60.0, 100);
+    assert!(least.2 < 30, "{least:?}");
+    // Quick frames in the same movement bring nothing back, so nothing flickers.
+    let scale = s.link_lod_scale();
+    assert!(matches!(run(&mut s, 5.0, 300), (false, false, _)));
+    assert_eq!(s.link_lod_scale(), scale);
+    // A screenshot has everything all the same, and changes nothing.
+    assert!(matches!(detail(&s.picture(1.0).unwrap()), (true, true, _)));
+    assert!(matches!(run(&mut s, 5.0, 1), (false, false, _)));
+    assert!(!s.lacks_detail());
+    s.stop();
+    assert!(s.lacks_detail());
+    s.advance();
+    let rest = detail(&s.picture_on_screen().unwrap());
+    assert!(matches!(rest, (true, true, _)), "{rest:?}");
+    assert!(!s.lacks_detail());
+
+    // Also when only the arrows and dashes are missing.
+    let mut s = styled();
+    assert!(matches!(run(&mut s, 25.0, 5), (false, true, _)));
+    s.stop();
+    assert!(s.lacks_detail());
+}
+
+#[test]
+fn a_link_fade_of_the_host_keeps_the_whole_look() {
+    for fade in [
+        LinkFade::Off,
+        LinkFade::Px {
+            start: 500.0,
+            end: 900.0,
+        },
+    ] {
+        let mut s = styled();
+        s.set_link_fade(fade);
+        for _ in 0..60 {
+            s.advance();
+            s.report_frame_time(60.0);
+            s.reheat();
+        }
         s.advance();
-        s.report_frame_time(16.0);
-        s.reheat();
+        let left = detail(&s.picture_on_screen().unwrap());
+        assert!(matches!(left, (true, true, _)), "{left:?}");
     }
-    assert!(s.link_lod_scale() > 0.9, "{}", s.link_lod_scale());
 }
 
 /// Six nodes on a line, and what happens to them in 100 frames.

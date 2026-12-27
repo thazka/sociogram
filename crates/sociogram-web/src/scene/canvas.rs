@@ -2,36 +2,38 @@
 //! where every node and link is on screen and in which colour, by the same
 //! rules as the shaders. It is plain numbers, so the host only repeats them.
 
-use sociogram_core::links::{LinkLook, NO_DIM_BIT};
-use sociogram_core::Camera;
-use sociogram_gpu::{LinkInstance, NodeInstance, DIM_LINK_ALPHA, DIM_NODE_ALPHA};
+mod links;
+mod nodes;
+mod picture;
+mod shapes;
+mod stamps;
 
-/// The shaders soften the edge of a circle inwards over 1.5 pixels, a canvas
-/// around the line. A circle gives as much light on both if its squared radius
-/// is the mean over the soft edge: the square of its middle, this much further
-/// in, and its variance, `1.5 * 1.5 / 20` for a smoothstep.
-const SOFT_EDGE_PX: f32 = 0.75;
-const SOFT_EDGE_VARIANCE: f32 = 0.1125;
+pub use nodes::NewImages;
+pub use picture::{Items, Picture};
+
+use nodes::NodeLooks;
+use picture::Look;
+use sociogram_core::links::{LinkLook, ARROW_BIT, NO_DIM_BIT, PATTERN_SOLID};
+use sociogram_core::Camera;
+use sociogram_gpu::{
+    ImageLook, LinkInstance, NodeExtra, NodeInstance, DIM_LINK_ALPHA, DIM_NODE_ALPHA,
+};
+use stamps::Stamps;
+
 /// Links that are fading out share this many shades.
 const FADE_STEPS: usize = 8;
-/// The same for nodes that are drawn fainter because they are very small.
-const SMALL_NODE_STEPS: f32 = 64.0;
 
-/// A picture for a 2D canvas: links first, then nodes on top, both in order,
-/// except that links which are fading out come before the others.
-/// A run is a number of items in a row that look the same.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Picture {
-    /// Red, green, blue and alpha, 0 to 1.
-    pub background: [f32; 4],
-    /// `x0, y0, x1, y1` per link, in drawing-buffer pixels with y down.
-    pub links: Vec<f32>,
-    /// `count, width, r, g, b, a` per run of links.
-    pub link_runs: Vec<f32>,
-    /// `x, y, radius` per node.
-    pub nodes: Vec<f32>,
-    /// `count, r, g, b, a` per run of nodes.
-    pub node_runs: Vec<f32>,
+/// What a picture that moves leaves out of the look of links to stay quick,
+/// the heaviest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+pub(super) enum Simpler {
+    #[default]
+    No,
+    /// Arrows and dashes.
+    Plain,
+    /// Also most pieces of curves, the course of gradients, and the order in
+    /// which links lie on each other: those of one colour are drawn together.
+    Coarse,
 }
 
 /// Remembers what the scene sent, like the renderer on the GPU does.
@@ -48,6 +50,9 @@ pub(super) struct CanvasPainter {
     node_flags: Option<Vec<u32>>,
     link_flags: Option<Vec<u32>>,
     dim_alpha: [f32; 2],
+    node_looks: NodeLooks,
+    stamps: Stamps,
+    simpler: Simpler,
 }
 
 impl Default for CanvasPainter {
@@ -63,6 +68,9 @@ impl Default for CanvasPainter {
             node_flags: None,
             link_flags: None,
             dim_alpha: [DIM_NODE_ALPHA, DIM_LINK_ALPHA],
+            node_looks: NodeLooks::default(),
+            stamps: Stamps::default(),
+            simpler: Simpler::No,
         }
     }
 }
@@ -74,6 +82,7 @@ impl CanvasPainter {
 
     pub(super) fn set_nodes(&mut self, nodes: &[NodeInstance]) {
         self.nodes = nodes.to_vec();
+        self.stamps.clear();
     }
 
     pub(super) fn set_links(&mut self, links: &[LinkInstance]) {
@@ -113,7 +122,46 @@ impl CanvasPainter {
         self.link_flags = None;
     }
 
-    pub(super) fn picture(&self, positions: &[[f32; 2]], background: wgpu::Color) -> Picture {
+    pub(super) fn set_node_extras(&mut self, extras: &[NodeExtra]) {
+        self.node_looks.set_extras(extras);
+    }
+
+    pub(super) fn new_image_atlas(&mut self, images: usize) {
+        self.node_looks.new_sheet(images);
+    }
+
+    pub(super) fn write_image(&mut self, slot: usize, rgba: &[u8]) {
+        self.node_looks.add_image(slot, rgba);
+    }
+
+    pub(super) fn set_image_look(&mut self, look: ImageLook) {
+        self.node_looks.set_image_look(look);
+    }
+
+    pub(super) fn take_new_images(&mut self) -> Option<NewImages> {
+        self.node_looks.take_new_images()
+    }
+
+    pub(super) fn set_simpler(&mut self, simpler: Simpler) {
+        self.simpler = simpler;
+    }
+
+    /// The simpler ways that make a difference to these links, in order.
+    pub(super) fn simpler_ways(&self) -> Vec<Simpler> {
+        let styled =
+            |l: &LinkInstance| l.style & ARROW_BIT != 0 || l.style & 3 != PATTERN_SOLID.into();
+        let mut ways = Vec::new();
+        if self.links.iter().any(styled) {
+            ways.push(Simpler::Plain);
+        }
+        let mixed = |l: &[LinkInstance]| l[0].color != l[1].color || l[0].width != l[1].width;
+        if self.look.curved || self.look.gradient || self.links.windows(2).any(mixed) {
+            ways.push(Simpler::Coarse);
+        }
+        ways
+    }
+
+    pub(super) fn picture(&mut self, positions: &[[f32; 2]], background: wgpu::Color) -> Picture {
         let mut picture = Picture {
             background: [background.r, background.g, background.b, background.a].map(|v| v as f32),
             ..Default::default()
@@ -130,21 +178,31 @@ impl CanvasPainter {
         for (i, link) in self.links.iter().enumerate() {
             shades[self.shade(&screen, link)].push(i as u32);
         }
-        for (shade, links) in shades.iter().enumerate().skip(1) {
-            for &i in links {
-                let i = i as usize;
-                self.add_link(&mut picture, &screen, &self.links[i], shade, dimmed(i));
+        let mut arrows = Vec::new();
+        for (shade, links) in shades.iter_mut().enumerate().skip(1) {
+            if self.simpler >= Simpler::Coarse {
+                links.sort_by_cached_key(|&i| self.coarse_look(i as usize, dimmed(i as usize)));
             }
+            for &i in links.iter() {
+                let i = i as usize;
+                let link = &self.links[i];
+                self.add_link(&mut picture, &mut arrows, &screen, link, shade, dimmed(i));
+            }
+            add_arrows(&mut picture, &mut arrows);
         }
         for link in &self.emphasis {
             debug_assert!(link.style & NO_DIM_BIT != 0);
             let shade = self.shade(&screen, link);
-            self.add_link(&mut picture, &screen, link, shade, false);
+            self.add_link(&mut picture, &mut arrows, &screen, link, shade, false);
+            add_arrows(&mut picture, &mut arrows);
         }
-        for (i, node) in self.nodes.iter().enumerate() {
+        let mut stamps = std::mem::take(&mut self.stamps);
+        stamps.begin(&mut picture);
+        for (i, &at) in screen.iter().enumerate().take(self.nodes.len()) {
             let dimmed = self.node_flags.as_ref().is_some_and(|f| f[i] == 0);
-            self.add_node(&mut picture, screen[i], node, dimmed);
+            self.add_node(&mut stamps, &mut picture, i, at, dimmed);
         }
+        self.stamps = stamps;
         picture
     }
 
@@ -162,74 +220,18 @@ impl CanvasPainter {
         (shown * FADE_STEPS as f32).round() as usize
     }
 
-    fn add_link(
-        &self,
-        picture: &mut Picture,
-        screen: &[[f32; 2]],
-        link: &LinkInstance,
-        shade: usize,
-        dim: bool,
-    ) {
-        let (a, b) = (screen[link.src as usize], screen[link.dst as usize]);
-        let ps = self.pixel_scale;
-        let mut width = link.width * self.look.width_scale;
-        if self.look.scale_with_zoom {
-            width *= (self.camera.zoom / ps).sqrt();
-        }
-        let width = width.max(1.0) * ps;
-        if self.outside(a, b, width) {
-            return;
-        }
-        let shown = shade as f32 / FADE_STEPS as f32;
-        let dim = if dim { self.dim_alpha[1] } else { 1.0 };
-        let [r, g, b_, alpha] = link.color;
-        let alpha = alpha * self.look.opacity * shown * dim;
-        if alpha <= 0.0 {
-            return;
-        }
-        picture.links.extend([a[0], a[1], b[0], b[1]]);
-        add_to_run(&mut picture.link_runs, [width, r, g, b_, alpha]);
-    }
-
-    fn add_node(&self, picture: &mut Picture, at: [f32; 2], node: &NodeInstance, dim: bool) {
-        let ps = self.pixel_scale;
-        let radius = (node.size * (self.camera.zoom / ps).sqrt()).max(1.0) * ps;
-        if self.outside(at, at, 2.0 * radius) {
-            return;
-        }
-        let dim = if dim { self.dim_alpha[0] } else { 1.0 };
-        let [r, g, b, alpha] = node.color;
-        let mut alpha = alpha * dim;
-        if alpha <= 0.0 {
-            return;
-        }
-        // Browsers draw circles of less than a pixel's radius several times
-        // slower: such a node is drawn that large, and fainter instead.
-        let light = (radius - SOFT_EDGE_PX).powi(2) + SOFT_EDGE_VARIANCE;
-        if light < 1.0 {
-            alpha *= (light * SMALL_NODE_STEPS).round() / SMALL_NODE_STEPS;
-        }
-        picture.nodes.extend([at[0], at[1], light.max(1.0).sqrt()]);
-        add_to_run(&mut picture.node_runs, [r, g, b, alpha]);
-    }
-
-    /// Whether a line of this width from `a` to `b` misses the picture.
-    fn outside(&self, a: [f32; 2], b: [f32; 2], width: f32) -> bool {
+    /// Whether everything within `margin` of these points misses the picture.
+    fn outside(&self, points: &[[f32; 2]], margin: f32) -> bool {
         (0..2).any(|k| {
-            let (lo, hi) = (a[k].min(b[k]), a[k].max(b[k]));
-            hi < -width || lo > self.camera.viewport[k] + width
+            let of = points.iter().map(|p| p[k]);
+            let (lo, hi) = of.fold((f32::MAX, f32::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            hi < -margin || lo > self.camera.viewport[k] + margin
         })
     }
 }
 
-/// One more item with this look: in the last run if that has the same.
-fn add_to_run<const N: usize>(runs: &mut Vec<f32>, look: [f32; N]) {
-    if let Some(last) = runs.len().checked_sub(N + 1) {
-        if runs[last + 1..] == look {
-            runs[last] += 1.0;
-            return;
-        }
+fn add_arrows(picture: &mut Picture, arrows: &mut Vec<(Look, [[f32; 2]; 3])>) {
+    for (look, points) in arrows.drain(..) {
+        picture.items.add_points(look, &points);
     }
-    runs.push(1.0);
-    runs.extend(look);
 }

@@ -2,11 +2,10 @@
 
 use super::readback::Readback;
 use sociogram_core::{ConfigError, Graph, GridLayout, LayoutConfig};
-use sociogram_gpu::{check_clusters, GpuError, GpuLayout};
+use sociogram_gpu::{GpuError, GpuLayout};
 
 pub(super) enum Layout {
     Gpu(Box<OnGpu>),
-    /// Clusters and collision are not simulated here yet.
     Cpu(Box<GridLayout>),
 }
 
@@ -129,21 +128,21 @@ impl Layout {
             Layout::Gpu(g) => g
                 .layout
                 .set_clusters(&g.device, ids, count, fixed, strength),
-            Layout::Cpu(l) => check_clusters(l.node_count(), ids, count, fixed, strength),
+            Layout::Cpu(l) => l.set_clusters(ids, count, fixed, strength).map_err(invalid),
         }
     }
 
     pub(super) fn has_collision(&self) -> bool {
         match self {
             Layout::Gpu(g) => g.layout.has_collision(),
-            Layout::Cpu(_) => false,
+            Layout::Cpu(l) => l.has_collision(),
         }
     }
 
     pub(super) fn set_collision(&mut self, radii: &[f32], strength: f32) -> Result<(), GpuError> {
         match self {
             Layout::Gpu(g) => g.layout.set_collision(&g.device, radii, strength),
-            Layout::Cpu(_) => Ok(()),
+            Layout::Cpu(l) => l.set_collision(radii, strength).map_err(invalid),
         }
     }
 

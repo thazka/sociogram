@@ -39,8 +39,11 @@ export async function collisionChecks(page, check, sleep) {
     v.setData(data); // the settings stay for new data
     v.fitView({ duration: 0 });
     v.setZoom(1, { duration: 0 });
+    // Until it rests: how many steps fit in a second differs between machines.
+    const rested = new Promise((r) => { const off = v.on("simulationEnd", () => { off(); r(); }); });
     v.startSimulation(1);
-    await wait(3000);
+    await Promise.race([rested, wait(30000)]);
+    await wait(200);
     out.with = overlapping();
     try { v.setLayoutSettings({ collision: 2 }); out.bad = "no error"; } catch (e) { out.bad = e instanceof RangeError ? "ok" : String(e); }
     v.setLayoutSettings(saved);

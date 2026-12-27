@@ -203,6 +203,9 @@ pub struct GridLayout {
     /// Pinned nodes ignore the forces.
     pinned: Vec<bool>,
     held: Option<Hold>,
+    clusters: Option<Clusters>,
+    collision: Option<Collision>,
+    steps: u32,
 }
 
 impl GridLayout {
@@ -215,6 +218,9 @@ impl GridLayout {
             config,
             pinned: vec![false; graph.node_count()],
             held: None,
+            clusters: None,
+            collision: None,
+            steps: 0,
         })
     }
 
@@ -249,6 +255,7 @@ impl GridLayout {
         let a = self.alpha;
         let half = cfg.space_half;
         let old = self.positions.clone();
+        self.collide(&old);
         let cells = self.accumulate(&old);
         let starts: Vec<usize> = (0..level_count(cfg.grid_dim))
             .map(|l| level_start(cfg.grid_dim, l))
@@ -294,6 +301,8 @@ impl GridLayout {
             );
         }
         let strength = c.repulsion * a;
+        let clusters = self.clusters.as_ref().filter(|c| c.pulls());
+        let places = clusters.map_or(Vec::new(), |c| c.places(&old, half));
 
         for i in 0..old.len() {
             if self.held.is_some_and(|h| h.node == i) {
@@ -349,6 +358,11 @@ impl GridLayout {
 
             v[0] -= p[0] * c.gravity * a;
             v[1] -= p[1] * c.gravity * a;
+            if let Some(clusters) = clusters {
+                let add = clusters.pull(&places, i, p, a);
+                v[0] += add[0];
+                v[1] += add[1];
+            }
             if c.center != 0.0 {
                 v[0] += (com[0] - p[0]) * c.center * a;
                 v[1] += (com[1] - p[1]) * c.center * a;
@@ -365,11 +379,16 @@ impl GridLayout {
         if let Some(hold) = self.held {
             self.place_held(hold);
         }
+        self.steps = self.steps.wrapping_add(1);
         self.cool();
     }
 }
 
+mod clusters;
+mod collision;
 mod control;
+use clusters::Clusters;
+use collision::Collision;
 use control::Hold;
 
 #[cfg(test)]

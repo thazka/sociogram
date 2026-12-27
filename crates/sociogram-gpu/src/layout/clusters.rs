@@ -4,13 +4,9 @@
 //! left alone, and a layout without clusters pays nothing for any of this.
 
 use super::{storage_init, GpuError, GpuLayout, MAX_GPU_NODES};
-use sociogram_core::clusters::NO_CLUSTER;
+use sociogram_core::clusters::{check_clusters, MAX_CLUSTER_STRENGTH, NO_CLUSTER};
 use sociogram_core::grid_layout::total_cells;
 
-/// Most clusters one layout holds.
-pub const MAX_CLUSTERS: usize = 65_536;
-/// Largest cluster strength accepted.
-pub const MAX_CLUSTER_STRENGTH: f32 = 1_000.0;
 /// Bytes per entry (a grid cell or a cluster) of the sums buffer: count, sum x, sum y, unused.
 const SUM_BYTES: usize = 16;
 
@@ -45,55 +41,6 @@ impl ClusterBuffers {
     }
 }
 
-/// Check what [`GpuLayout::set_clusters`] is given for a graph of `nodes` nodes.
-pub fn check_clusters(
-    nodes: usize,
-    ids: &[u32],
-    count: usize,
-    fixed: &[[f32; 2]],
-    strength: f32,
-) -> Result<(), GpuError> {
-    if ids.is_empty() {
-        return Ok(());
-    }
-    let bad = |message: String| Err(GpuError::InvalidInput(message));
-    if ids.len() != nodes {
-        return bad(format!(
-            "clusters need one entry per node ({} expected, got {})",
-            nodes,
-            ids.len()
-        ));
-    }
-    if count == 0 || count > MAX_CLUSTERS {
-        return bad(format!(
-            "there can be 1 to {MAX_CLUSTERS} clusters, not {count}"
-        ));
-    }
-    if let Some(&id) = ids
-        .iter()
-        .find(|&&id| id != NO_CLUSTER && id as usize >= count)
-    {
-        return bad(format!("cluster {id} is out of range ({count} clusters)"));
-    }
-    if !fixed.is_empty() && fixed.len() != count {
-        return bad(format!(
-            "cluster places need one entry per cluster ({count} expected, got {})",
-            fixed.len()
-        ));
-    }
-    if fixed.iter().flatten().any(|v| v.is_infinite())
-        || fixed.iter().any(|p| p[0].is_nan() != p[1].is_nan())
-    {
-        return bad("a cluster place is two finite numbers, or both NaN for none".into());
-    }
-    if !strength.is_finite() || !(0.0..=MAX_CLUSTER_STRENGTH).contains(&strength) {
-        return bad(format!(
-            "cluster strength must be from 0 to {MAX_CLUSTER_STRENGTH}"
-        ));
-    }
-    Ok(())
-}
-
 impl GpuLayout {
     /// Give the nodes their clusters: `ids` has one entry per node, a cluster
     /// number below `count` or [`NO_CLUSTER`]. `fixed` holds a place per cluster
@@ -116,7 +63,8 @@ impl GpuLayout {
             self.rebuild_binds(device);
             return Ok(());
         }
-        check_clusters(self.node_count as usize, ids, count, fixed, strength)?;
+        check_clusters(self.node_count as usize, ids, count, fixed, strength)
+            .map_err(|e| GpuError::InvalidInput(e.0))?;
         debug_assert!(self.node_count as usize <= MAX_GPU_NODES);
         let places: Vec<[f32; 3]> = (0..count)
             .map(|i| match fixed.get(i) {

@@ -1,7 +1,64 @@
-//! Where clusters are and how big they look: for labelling them.
+//! Clusters of nodes: what the layouts accept, and where they are and how big
+//! they look, for labelling them.
+
+use crate::grid_layout::ConfigError;
 
 /// Id of a node that belongs to no cluster.
 pub const NO_CLUSTER: u32 = u32::MAX;
+/// Most clusters one layout holds.
+pub const MAX_CLUSTERS: usize = 65_536;
+/// Largest cluster strength accepted.
+pub const MAX_CLUSTER_STRENGTH: f32 = 1_000.0;
+
+/// Check the clusters given to a layout of `nodes` nodes: `ids` has one entry per
+/// node, `fixed` one place per cluster (`NaN` for none) or nothing.
+pub fn check_clusters(
+    nodes: usize,
+    ids: &[u32],
+    count: usize,
+    fixed: &[[f32; 2]],
+    strength: f32,
+) -> Result<(), ConfigError> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let bad = |message: String| Err(ConfigError(message));
+    if ids.len() != nodes {
+        return bad(format!(
+            "clusters need one entry per node ({} expected, got {})",
+            nodes,
+            ids.len()
+        ));
+    }
+    if count == 0 || count > MAX_CLUSTERS {
+        return bad(format!(
+            "there can be 1 to {MAX_CLUSTERS} clusters, not {count}"
+        ));
+    }
+    if let Some(&id) = ids
+        .iter()
+        .find(|&&id| id != NO_CLUSTER && id as usize >= count)
+    {
+        return bad(format!("cluster {id} is out of range ({count} clusters)"));
+    }
+    if !fixed.is_empty() && fixed.len() != count {
+        return bad(format!(
+            "cluster places need one entry per cluster ({count} expected, got {})",
+            fixed.len()
+        ));
+    }
+    if fixed.iter().flatten().any(|v| v.is_infinite())
+        || fixed.iter().any(|p| p[0].is_nan() != p[1].is_nan())
+    {
+        return bad("a cluster place is two finite numbers, or both NaN for none".into());
+    }
+    if !strength.is_finite() || !(0.0..=MAX_CLUSTER_STRENGTH).contains(&strength) {
+        return bad(format!(
+            "cluster strength must be from 0 to {MAX_CLUSTER_STRENGTH}"
+        ));
+    }
+    Ok(())
+}
 
 /// A cluster as it is laid out now.
 #[derive(Debug, Clone, Copy, PartialEq)]

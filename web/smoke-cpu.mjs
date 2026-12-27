@@ -4,6 +4,8 @@ import puppeteer from "puppeteer-core";
 import { PNG } from "pngjs";
 import { chromePath } from "./chrome.mjs";
 import { installPictureReader } from "./picture-reader.mjs";
+import { clusterChecks } from "./smoke-clusters.mjs";
+import { collisionChecks } from "./smoke-collision.mjs";
 import { hoverChecks } from "./smoke-hover.mjs";
 import { histogramChecks } from "./smoke-histogram.mjs";
 import { keyboardChecks } from "./smoke-keyboard.mjs";
@@ -35,6 +37,8 @@ export async function cpuChecks(base, checkAll, sleep) {
     await keyboardChecks(page, check, sleep);
     await installPictureReader(page);
     await updateChecks(page, check, sleep);
+    await clusterChecks(page, check, sleep);
+    await collisionChecks(page, check, sleep);
     await hoverChecks(page, check, sleep);
     await legendChecks(page, check, sleep);
     await histogramChecks(page, check, sleep);

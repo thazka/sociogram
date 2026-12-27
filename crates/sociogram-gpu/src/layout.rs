@@ -11,8 +11,6 @@ mod collision;
 
 use binds::{make_binds, Buffers, Layouts};
 use clusters::ClusterBuffers;
-pub use clusters::{check_clusters, MAX_CLUSTERS, MAX_CLUSTER_STRENGTH};
-pub use collision::MAX_COLLISION_STRENGTH;
 use collision::{CollidePipelines, Collision};
 
 /// Per-cell fixed-point sums are `i32`; this many nodes in a single cell

@@ -6,7 +6,8 @@ mod common;
 use common::{frozen, two_nodes, H, W};
 use sociogram_core::GraphData;
 use sociogram_web::{
-    Change, GraphSize, LinkFade, Picture, Scene, SceneError, SceneOptions, SimulationState,
+    Change, CollisionSettings, GraphSize, LinkFade, Picture, Scene, SceneError, SceneOptions,
+    SimulationState,
 };
 
 fn ring(n: u32) -> GraphData {
@@ -228,4 +229,72 @@ fn a_running_layout_aims_for_sixty_frames() {
         s.reheat();
     }
     assert!(s.link_lod_scale() > 0.9, "{}", s.link_lod_scale());
+}
+
+/// Six nodes on a line, and what happens to them in 100 frames.
+fn row_after(prepare: impl Fn(&mut Scene)) -> Vec<[f32; 2]> {
+    let mut s = Scene::new_on_cpu([W, H], frozen());
+    s.set_data(GraphData {
+        node_count: 6,
+        edges: vec![[0, 1]], // without links the layout does not run
+        positions: Some((0..6).map(|i| [i as f32 * 8.0 - 20.0, 0.0]).collect()),
+        sizes: Some(vec![10.0; 6]),
+        ..Default::default()
+    })
+    .unwrap();
+    prepare(&mut s);
+    (0..100).for_each(|_| s.advance());
+    frame(&mut s)
+}
+
+fn closest(p: &[[f32; 2]]) -> f32 {
+    let far = |i: usize, j: usize| (p[i][0] - p[j][0]).hypot(p[i][1] - p[j][1]);
+    (0..p.len())
+        .flat_map(|i| (0..i).map(move |j| (i, j)))
+        .map(|(i, j)| far(i, j))
+        .fold(f32::MAX, f32::min)
+}
+
+#[test]
+fn collision_and_clusters_work_as_with_a_gpu() {
+    let still = row_after(|_| ());
+    assert!((closest(&still) - 8.0).abs() < 0.1, "{still:?}");
+    let keep_apart = |s: &mut Scene| {
+        let on = CollisionSettings {
+            strength: 1.0,
+            ..Default::default()
+        };
+        s.set_collision_settings(on).unwrap();
+    };
+    let apart = row_after(keep_apart);
+    assert!(closest(&apart) > 19.0, "{apart:?}");
+    // On and off again.
+    let off = row_after(|s| {
+        keep_apart(s);
+        s.set_collision_settings(CollisionSettings::default())
+            .unwrap();
+    });
+    assert_eq!(off, still);
+    // They follow the sizes of an update.
+    let joined = row_after(|s| {
+        keep_apart(s);
+        s.update_data(Change {
+            add_nodes: 1,
+            positions: &[[0.0, 1.0]],
+            sizes: &[30.0],
+            ..Default::default()
+        })
+        .unwrap();
+    });
+    let near = |i: usize| (joined[i][0] - joined[6][0]).hypot(joined[i][1] - joined[6][1]);
+    assert!((0..6).all(|i| near(i) > 38.0), "{joined:?}");
+    let grouped = row_after(|s| {
+        let places = [-50.0, 0.0, 50.0, 0.0];
+        s.set_clusters(&[0, 1, 0, 1, 0, 1], 2, &places, 0.5)
+            .unwrap();
+    });
+    for (i, p) in grouped.iter().enumerate() {
+        let x = [-50.0, 50.0][i % 2];
+        assert!((p[0] - x).abs() < 5.0, "{grouped:?}");
+    }
 }

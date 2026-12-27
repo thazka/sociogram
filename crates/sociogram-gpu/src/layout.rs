@@ -130,7 +130,7 @@ impl GpuLayout {
         });
         let step_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sociogram step layout"),
-            bind_group_layouts: &[Some(&layouts.main), None, Some(&layouts.read)],
+            bind_group_layouts: &[Some(&layouts.main), Some(&layouts.read)],
             immediate_size: 0,
         });
         let make = |entry: &str, layout: &wgpu::PipelineLayout| {
@@ -308,7 +308,7 @@ impl GpuLayout {
             });
             pass.set_pipeline(&self.step);
             pass.set_bind_group(0, &self.binds[self.current], &[]);
-            pass.set_bind_group(2, &self.cells_ro_bind, &[]);
+            pass.set_bind_group(1, &self.cells_ro_bind, &[]);
             pass.dispatch_workgroups(groups, 1, 1);
         }
         queue.submit([enc.finish()]);

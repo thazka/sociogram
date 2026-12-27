@@ -16,12 +16,14 @@ function play(outcomes: ("drawn" | "waiting" | "still")[]) {
   const times: number[] = [];
   const snapshots: number[] = [];
   const painted: number[] = [];
+  const nudged: number[] = [];
   const engine = {
     frame: () => outcomes[now / 10] === "drawn",
     awaits_gpu: () => outcomes[now / 10] === "waiting",
     report_frame_time: (ms: number) => void times.push(ms),
     request_snapshot: () => (snapshots.push(now / 10), true),
     poll_snapshot: () => false,
+    nudge_gpu: () => void nudged.push(now / 10),
   } as unknown as Sociogram;
   const stop = startFrameLoop({
     engine: () => engine,
@@ -35,7 +37,7 @@ function play(outcomes: ("drawn" | "waiting" | "still")[]) {
   });
   for (; now / 10 < outcomes.length; now += 10) next?.(now);
   stop();
-  return { times, snapshots, painted };
+  return { times, snapshots, painted, nudged };
 }
 
 describe("startFrameLoop", () => {
@@ -53,5 +55,19 @@ describe("startFrameLoop", () => {
 
   it("lets the host paint exactly the frames that have a new picture", () => {
     expect(play(["drawn", "waiting", "drawn", "still"]).painted).toEqual([0, 2]);
+  });
+
+  it("nudges the GPU between frames, in Firefox only", () => {
+    const outcomes = ["drawn", "waiting", "drawn", "still"] as const;
+    const agents = {
+      firefox: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:149.0) Gecko/20100101 Firefox/149.0",
+      chrome: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
+      safari: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+    };
+    const nudged = Object.entries(agents).map(([name, userAgent]) => {
+      vi.stubGlobal("navigator", { userAgent });
+      return [name, play([...outcomes]).nudged];
+    });
+    expect(nudged).toEqual([["firefox", [1, 3]], ["chrome", []], ["safari", []]]);
   });
 });

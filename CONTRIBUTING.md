@@ -23,6 +23,8 @@ node scripts/verify.mjs               # fmt, clippy (native + wasm32), tests, pa
 node scripts/verify.mjs --no-browser  # the same without the headless-Chrome checks
 ```
 
+`npm run test:firefox` in `web` runs the browser tests in Firefox, which has WebGPU only with a visible window: leave that window alone while it runs. Set `FIREFOX` to point it at a specific executable. Run it when you change shaders, bind groups or the frame loop.
+
 **CI does not run the GPU tests.** Free CI runners have no GPU, so those tests skip themselves there (CI prints how many were skipped). That means a green CI badge says nothing about rendering or layout. `scripts/verify.mjs` sets `SOCIOGRAM_REQUIRE_GPU=1`, so on your machine a missing GPU is a failure, not a skip. Please run it for any change to `sociogram-gpu`, `sociogram-web` or the browser API, try more than one backend when you can (`WGPU_BACKEND=dx12`, `vulkan`, `gl`, `metal`), and say in the pull request what you ran it on.
 
 To run it automatically before every push: `git config core.hooksPath .githooks`.

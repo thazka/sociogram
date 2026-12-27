@@ -3,6 +3,7 @@
 //! frame drawn a moment later shows the newest camera and positions anyway.
 
 use super::backend::Backend;
+use super::readback::Readback;
 use super::Scene;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
@@ -37,6 +38,23 @@ impl Scene {
     pub fn awaits_gpu(&self, changed: bool) -> bool {
         (changed || self.is_animating())
             && (self.frames.full() || (!changed && self.awaits_layout()))
+    }
+
+    /// Whether the GPU still has to say that it is done with something.
+    pub fn expects_gpu(&self) -> bool {
+        self.frames.0.load(Ordering::Acquire) > 0
+            || self.layout_busy.load(Ordering::Acquire)
+            || matches!(self.readback, Some(Readback::Gpu { .. }))
+            || self.capture.is_some()
+            || (self.idle_waiting && !self.idle_done.load(Ordering::Acquire))
+    }
+
+    /// Give the GPU a new, empty piece of work if something is expected of it.
+    /// Firefox looks only every 100 ms whether work is done, unless there is more.
+    pub fn nudge_gpu(&self) {
+        if self.expects_gpu() {
+            self.backend.nudge();
+        }
     }
 }
 
@@ -112,12 +130,38 @@ mod tests {
             view_formats: &[],
         });
         let view = target.create_view(&Default::default());
+        assert!(!s.expects_gpu());
         s.frame(&view);
+        assert!(s.expects_gpu());
         // Natively it is only counted down when the device is polled or gets more work.
         assert_eq!(s.frames.0.load(Ordering::Acquire), 1);
         ctx.device
             .poll(wgpu::PollType::wait_indefinitely())
             .unwrap();
         assert_eq!(s.frames.0.load(Ordering::Acquire), 0);
+        assert!(!s.expects_gpu());
+    }
+
+    #[test]
+    fn copies_and_an_idle_gpu_are_expected_until_they_are_fetched() {
+        let Some(ctx) = pollster::block_on(sociogram_gpu::testing::test_context()) else {
+            return;
+        };
+        let mut s = scene(&ctx);
+        let finish = |s: &Scene| {
+            assert!(s.expects_gpu());
+            s.nudge_gpu();
+            let wait = wgpu::PollType::wait_indefinitely();
+            ctx.device.poll(wait).unwrap();
+        };
+        assert!(s.request_snapshot());
+        finish(&s);
+        assert!(s.poll_snapshot() && !s.expects_gpu());
+        s.request_capture().unwrap();
+        finish(&s);
+        assert!(s.poll_capture().is_some() && !s.expects_gpu());
+        s.request_idle();
+        finish(&s);
+        assert!(s.poll_idle() && !s.expects_gpu());
     }
 }

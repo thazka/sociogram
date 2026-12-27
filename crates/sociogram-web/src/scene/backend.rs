@@ -62,4 +62,11 @@ impl Backend {
             Backend::Cpu => done(),
         }
     }
+
+    /// Submit nothing.
+    pub(super) fn nudge(&self) {
+        if let Backend::Gpu { queue, .. } = self {
+            queue.submit([]);
+        }
+    }
 }

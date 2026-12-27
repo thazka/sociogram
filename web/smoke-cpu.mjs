@@ -1,8 +1,7 @@
-// Browser checks in a Chrome without WebGPU: the same view, computed on the CPU
+// Browser checks in a browser without WebGPU: the same view, computed on the CPU
 // and drawn on a 2D canvas. Run by smoke2.mjs, which owns the server.
-import puppeteer from "puppeteer-core";
 import { PNG } from "pngjs";
-import { chromePath } from "./chrome.mjs";
+import { launchBrowser } from "./chrome.mjs";
 import { installPictureReader } from "./picture-reader.mjs";
 import { clusterChecks } from "./smoke-clusters.mjs";
 import { collisionChecks } from "./smoke-collision.mjs";
@@ -16,7 +15,7 @@ import { updateChecks } from "./smoke-update.mjs";
 
 export async function cpuChecks(base, checkAll, sleep) {
   const check = (name, ...rest) => checkAll(`without WebGPU: ${name}`, ...rest);
-  const browser = await puppeteer.launch({ executablePath: chromePath(), headless: true, args: ["--disable-gpu"] });
+  const browser = await launchBrowser({ webgpu: false });
   try {
     const page = await browser.newPage();
     const told = [], broken = [];

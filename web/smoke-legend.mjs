@@ -58,7 +58,8 @@ export async function legendChecks(page, check, sleep) {
     await sleep(150);
   };
   const selection = () => page.evaluate("[...window.__view.getSelection()]");
-  const events = () => page.evaluate(`window.__events.filter(([, n]) => n !== "legendhover").map(([k, n, d]) => [k, n, d.pick ?? null, d.nodes ? [...d.nodes] : null])`);
+  // As text: Firefox leaves out an object that is there for the second time.
+  const events = async () => JSON.parse(await page.evaluate(`JSON.stringify(window.__events.filter(([, n]) => n !== "legendhover").map(([k, n, d]) => [k, n, d.pick ?? null, d.nodes ? [...d.nodes] : null]))`));
   const reset = () => page.evaluate("window.__events.length = 0; window.__view.clearSelection()");
   // The colour the graph draws each node with, at its centre.
   const drawn = () => page.evaluate(`(async () => {

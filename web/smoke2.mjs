@@ -17,9 +17,8 @@ import { cpuChecks } from "./smoke-cpu.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
-import puppeteer from "puppeteer-core";
 import { PNG } from "pngjs";
-import { chromePath } from "./chrome.mjs";
+import { inFirefox, launchBrowser } from "./chrome.mjs";
 
 const root = path.resolve(import.meta.dirname, "..");
 const types = { ".html": "text/html", ".js": "text/javascript", ".wasm": "application/wasm", ".map": "application/json" };
@@ -52,11 +51,7 @@ const check = (name, ok, detail = "") => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const browser = await puppeteer.launch({
-  executablePath: chromePath(),
-  headless: true,
-  args: ["--enable-unsafe-webgpu", "--ignore-gpu-blocklist"],
-});
+const browser = await launchBrowser({ webgpu: true });
 try {
   // ---- main scenario at device pixel ratio 2
   const page = await browser.newPage();
@@ -112,7 +107,8 @@ try {
   // wheel zoom changes what is on screen
   const a = PNG.sync.read(await page.screenshot());
   await page.mouse.move(240, 180);
-  await page.mouse.wheel({ deltaY: -400 });
+  // Chrome divides it by the emulated pixel density, Firefox does not.
+  await page.mouse.wheel({ deltaY: inFirefox ? -200 : -400 });
   await sleep(300);
   const b = PNG.sync.read(await page.screenshot());
   let diff = 0;
@@ -148,17 +144,24 @@ try {
   const pair = await page.evaluate(`(() => {
     const v = window.__view;
     const r = document.querySelector("canvas").getBoundingClientRect();
-    const pts = [];
-    for (let i = 0; i < 400; i++) {
-      const p = v.nodeScreenPosition(i);
-      if (p === undefined) break;
-      if (p.x > r.left + 30 && p.x < r.right - 30 && p.y > r.top + 30 && p.y < r.bottom - 30) pts.push({ i, x: p.x, y: p.y });
+    const from = v.getZoom();
+    // Where the nodes are depends on how far the layout got: if there are none
+    // here, look around other nodes and from other distances.
+    const places = [undefined, ...[1, 0.7, 1.5, 2].flatMap((closer) => Array.from({ length: 80 }, (_, k) => [k * 5, from * closer]))];
+    for (const place of places) {
+      if (place) v.zoomToNode(place[0], { duration: 0, zoom: place[1] });
+      const pts = [];
+      for (let i = 0; i < 400; i++) {
+        const p = v.nodeScreenPosition(i);
+        if (p === undefined) break;
+        if (p.x > r.left + 30 && p.x < r.right - 30 && p.y > r.top + 30 && p.y < r.bottom - 30) pts.push({ i, x: p.x, y: p.y });
+      }
+      const alone = pts.filter((a) => pts.every((b) => b.i === a.i || Math.hypot(a.x - b.x, a.y - b.y) > 25));
+      for (const a of alone) for (const b of alone) if (Math.hypot(b.x - a.x, b.y - a.y) > 120) return { a, b };
     }
-    const alone = (a) => pts.every((b) => b.i === a.i || Math.hypot(a.x - b.x, a.y - b.y) > 25);
-    const a = pts.find(alone);
-    const b = a && pts.find((p) => alone(p) && Math.hypot(p.x - a.x, p.y - a.y) > 120);
-    return a && b ? { a, b } : null;
+    return null;
   })()`);
+  await sleep(100);
   check("two isolated nodes are on the canvas for the pointer checks", pair !== null, JSON.stringify(pair));
   if (pair !== null) {
     // drag node a: it follows the pointer, the camera (and the far node b) do not move

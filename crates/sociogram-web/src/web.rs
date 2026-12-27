@@ -209,6 +209,13 @@ impl Sociogram {
             .is_some_and(|i| i.scene.awaits_gpu(i.dirty))
     }
 
+    /// Make Firefox tell sooner that the GPU is done; see `Scene::nudge_gpu`.
+    pub fn nudge_gpu(&self) {
+        if let Some(inner) = &self.inner {
+            inner.scene.nudge_gpu();
+        }
+    }
+
     pub fn pan_by(&mut self, dx: f32, dy: f32) -> Result<(), JsError> {
         self.inner_mut()?.scene.pan_by_pixels(dx, dy);
         Ok(())

@@ -5,6 +5,11 @@
 
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
+/**
+ * Firefox (as of 149) looks only every 100 ms whether the GPU is done, unless it
+ * gets more work. All other browsers say "like Gecko", without a version.
+ */
+const looksRarely = (): boolean => typeof navigator !== "undefined" && /\bGecko\/\d/.test(navigator.userAgent);
 
 export interface FrameLoopHost {
   /** The engine, or `undefined` once the view is destroyed. */
@@ -23,6 +28,7 @@ export interface FrameLoopHost {
 
 /** Starts the loop. The returned function stops it. */
 export function startFrameLoop(host: FrameLoopHost): () => void {
+  const nudges = looksRarely();
   let raf = 0;
   let frames = 0;
   let lastDrawAt: number | undefined;
@@ -42,6 +48,7 @@ export function startFrameLoop(host: FrameLoopHost): () => void {
         lastDrawAt = now;
         snapshotDue = true;
       }
+      if (nudges && !drew) engine.nudge_gpu();
       // Skipped until the GPU is done with earlier work: neither drawn nor still.
       const waiting = !drew && engine.awaits_gpu();
       if (!drew && !waiting) lastDrawAt = undefined;

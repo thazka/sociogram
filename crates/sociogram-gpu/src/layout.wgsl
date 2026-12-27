@@ -25,10 +25,11 @@ struct Params {
 // Hierarchical grid, finest level first, one vec4<i32> per cell:
 // (count, sum_x, sum_y, unused), the sums in fixed point (FIXED_SCALE)
 // relative to the cell origin. The same buffer is bound twice: as atomics for
-// the accumulate pass (group 1) and as plain read-only data for the step pass
-// (group 2). The passes run separately, so the usages never overlap.
+// the accumulate pass and as plain read-only data for the step pass. The passes
+// run separately, so the usages never overlap, and both can use group 1: Firefox
+// takes no pipeline that leaves out a group.
 @group(1) @binding(0) var<storage, read_write> cells_acc: array<atomic<i32>>;
-@group(2) @binding(0) var<storage, read> cells: array<vec4<i32>>;
+@group(1) @binding(0) var<storage, read> cells: array<vec4<i32>>;
 // The sums per cluster come after the grid cells, in the same buffer and in
 // the same form: (count, sum_x, sum_y, unused). They are sums of the positions
 // as fractions of the layout space, in fixed point (CLUSTER_SCALE).

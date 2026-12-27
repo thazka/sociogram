@@ -1,8 +1,30 @@
 // Browser checks for fingers on the graph, sent the way a touch screen does.
 // Run by smoke2.mjs, which owns the page and the view.
 
+import { inFirefox } from "./chrome.mjs";
+
+/** Sends the touch events of Chrome to Firefox, which wants a call per finger. */
+function firefoxFingers(page) {
+  const down = new Map();
+  return async (type, points) => {
+    const lifted = points.length > 0 ? points.map((p) => p.id) : [...down.keys()];
+    if (type === "touchEnd") {
+      for (const id of lifted) {
+        await down.get(id).end();
+        down.delete(id);
+      }
+      return;
+    }
+    for (const { id, x, y } of points) {
+      if (down.has(id)) await down.get(id).move(x, y);
+      else down.set(id, await page.touchscreen.touchStart(x, y));
+    }
+  };
+}
+
 export async function touchChecks(page, check, sleep) {
-  const cdp = await page.createCDPSession();
+  const cdp = inFirefox ? undefined : await page.createCDPSession();
+  const fingers = inFirefox ? firefoxFingers(page) : (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
   const setup = () =>
     page.evaluate(`(async () => {
       const v = window.__view;
@@ -24,7 +46,7 @@ export async function touchChecks(page, check, sleep) {
   const zoom = () => page.evaluate("window.__view.getZoom()");
   // `touchEnd` lifts the fingers it names, or all. Moves arrive with the next frame.
   const send = async (type, ...points) => {
-    await cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points.map((p, id) => ({ x: p.x, y: p.y, id: p.id ?? id })) });
+    await fingers(type, points.map((p, id) => ({ x: p.x, y: p.y, id: p.id ?? id })));
     await page.evaluate("new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))");
   };
   const near = (a, b, by = 1.5) => Math.abs(a.x - b.x) < by && Math.abs(a.y - b.y) < by;
@@ -80,14 +102,17 @@ export async function touchChecks(page, check, sleep) {
   // A touchpad: the browser itself makes wheel events of the pinch. Where the
   // pixel density is emulated, as here, it divides them by it; on a real dense
   // screen (--force-device-scale-factor) it does not.
-  await setup();
-  const middle = await at(0, 0);
-  await page.mouse.move(middle.x, middle.y);
-  await cdp.send("Input.synthesizePinchGesture", { ...middle, scaleFactor: 2 ** (await page.evaluate("devicePixelRatio")), relativeSpeed: 400, gestureSourceType: "mouse" });
-  await sleep(100);
-  const pad = await zoom();
-  const scale = await page.evaluate("visualViewport.scale");
-  check("a pinch on a touchpad zooms the graph as far, not the page", Math.abs(pad - 2) < 0.2 && scale === 1, text(pad, scale));
+  // Firefox has no way to test it.
+  if (cdp) {
+    await setup();
+    const middle = await at(0, 0);
+    await page.mouse.move(middle.x, middle.y);
+    await cdp.send("Input.synthesizePinchGesture", { ...middle, scaleFactor: 2 ** (await page.evaluate("devicePixelRatio")), relativeSpeed: 400, gestureSourceType: "mouse" });
+    await sleep(100);
+    const pad = await zoom();
+    const scale = await page.evaluate("visualViewport.scale");
+    check("a pinch on a touchpad zooms the graph as far, not the page", Math.abs(pad - 2) < 0.2 && scale === 1, text(pad, scale));
+  }
 
   // The page's own answer to fingers stays, and the canvas gets its own back.
   const actions = await page.evaluate(`(async () => {
@@ -107,5 +132,5 @@ export async function touchChecks(page, check, sleep) {
     return out;
   })()`);
   check("fingers are kept from the page unless it says otherwise", actions.join() === "none,,pan-y,pan-y", text(actions));
-  await cdp.detach();
+  await cdp?.detach();
 }

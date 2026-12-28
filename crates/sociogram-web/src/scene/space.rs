@@ -263,7 +263,7 @@ impl Scene {
         let mut beside: Option<(f32, usize)> = None;
         for (i, &p) in self.positions3()?.iter().enumerate() {
             let Some(q) = project(p) else { continue };
-            let radius = (self.style.size_of(i) * grown / q.far).max(1.0);
+            let radius = (self.drawn_size(i) * grown / q.far).max(1.0);
             let gap = (q.at[0] - at[0]).hypot(q.at[1] - at[1]);
             if gap <= radius {
                 if front.is_none_or(|(far, _)| q.far < far) {

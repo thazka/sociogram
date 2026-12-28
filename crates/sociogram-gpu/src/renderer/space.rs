@@ -2,11 +2,14 @@
 //! draws the same instances as the flat renderer, with a shader and pipelines
 //! of its own that are only made when they are needed.
 
-use super::{LinkInstance, NodeInstance, Renderer};
+mod pipelines;
+
+use super::node_style::Needs;
+use super::Renderer;
+use pipelines::{Part, Pipelines, DEPTH_FORMAT};
 use sociogram_core::Camera3;
 use wgpu::BufferBindingType::{Storage, Uniform};
 
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
 /// The uniform `Camera` of the shader: eight times four numbers.
 const CAMERA_BYTES: u64 = 8 * 16;
 
@@ -26,23 +29,15 @@ pub struct View3 {
 }
 
 pub(super) struct Space {
-    insides: wgpu::RenderPipeline,
-    links: wgpu::RenderPipeline,
-    edges: wgpu::RenderPipeline,
+    pipelines: Pipelines,
+    format: wgpu::TextureFormat,
+    layout: wgpu::PipelineLayout,
     camera: wgpu::Buffer,
     camera_bind: wgpu::BindGroup,
     positions_layout: wgpu::BindGroupLayout,
     positions: Option<wgpu::BindGroup>,
     /// The depth of the last picture; made again for one of another size.
     depth: Option<wgpu::Texture>,
-}
-
-/// Whether a pipeline replaces what is there and hides what is behind it, or
-/// blends in.
-#[derive(Clone, Copy, PartialEq)]
-enum Paint {
-    Solid,
-    Blend,
 }
 
 impl Space {
@@ -76,90 +71,15 @@ impl Space {
         });
         let camera_bind = bind(device, &camera_layout, &camera);
 
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("sociogram shader3"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("../shader3.wgsl").into()),
-        });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("sociogram space"),
             bind_group_layouts: &[Some(&camera_layout), Some(&positions_layout), Some(looks)],
             immediate_size: 0,
         });
-        use wgpu::PrimitiveTopology::{TriangleList, TriangleStrip};
-        let node_attrs = wgpu::vertex_attr_array![0 => Float32, 1 => Float32x4];
-        let link_attrs = wgpu::vertex_attr_array![
-            0 => Uint32, 1 => Uint32, 2 => Float32x4, 3 => Float32, 4 => Uint32
-        ];
-        let node_stride = std::mem::size_of::<NodeInstance>();
-        let link_stride = std::mem::size_of::<LinkInstance>();
-        let make = |[vs, fs]: [&str; 2],
-                    topology,
-                    stride: usize,
-                    attributes: &[wgpu::VertexAttribute],
-                    paint: Paint| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(vs),
-                layout: Some(&layout),
-                vertex: wgpu::VertexState {
-                    module: &shader,
-                    entry_point: Some(vs),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: stride as u64,
-                        step_mode: wgpu::VertexStepMode::Instance,
-                        attributes,
-                    })],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology,
-                    ..Default::default()
-                },
-                // The depth is 1 right in front of the eye and 0 infinitely far
-                // away: that way it is precise everywhere.
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(paint == Paint::Solid),
-                    depth_compare: Some(wgpu::CompareFunction::Greater),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shader,
-                    entry_point: Some(fs),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend: (paint == Paint::Blend).then_some(wgpu::BlendState::ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
         Space {
-            insides: make(
-                ["vs_node_inside", "fs_node_inside"],
-                TriangleList,
-                node_stride,
-                &node_attrs,
-                Paint::Solid,
-            ),
-            links: make(
-                ["vs_link", "fs_link"],
-                TriangleStrip,
-                link_stride,
-                &link_attrs,
-                Paint::Blend,
-            ),
-            edges: make(
-                ["vs_node_edge", "fs_node_edge"],
-                TriangleList,
-                node_stride,
-                &node_attrs,
-                Paint::Blend,
-            ),
+            pipelines: Pipelines::default(),
+            format,
+            layout,
             camera,
             camera_bind,
             positions_layout,
@@ -263,7 +183,11 @@ impl Renderer {
         view: &wgpu::TextureView,
         clear: wgpu::Color,
     ) {
-        let depth = self.space(device).depth_for(device, view.texture().size());
+        let circles = self.node_style.needs == Needs::Circles;
+        let plain = self.plain_links();
+        let joints = 2 * (self.link_segments() + 1);
+        let space = self.space(device);
+        let depth = space.depth_for(device, view.texture().size());
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("sociogram space"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -294,17 +218,36 @@ impl Renderer {
         pass.set_bind_group(0, &space.camera_bind, &[]);
         pass.set_bind_group(1, positions, &[]);
         pass.set_bind_group(2, &self.selection_bind, &[]);
-        for (pipeline, instances, vertices) in [
-            (&space.insides, &self.nodes, 6),
-            (&space.links, &self.links, 4),
-            (&space.links, &self.emphasis, 4),
-            (&space.edges, &self.nodes, 6),
-        ] {
+        let (insides, edges) = if circles {
+            (Part::Insides, Part::Edges)
+        } else {
+            (Part::LookInsides, Part::LookEdges)
+        };
+        let (links, corners) = if plain {
+            (Part::Links, 4)
+        } else {
+            (Part::LookLinks, joints)
+        };
+        let mut draw = |part, instances: &Option<(wgpu::Buffer, u32)>, vertices| {
             if let Some((buffer, count)) = instances {
+                let pipeline = space
+                    .pipelines
+                    .get(device, &space.layout, space.format, part);
                 pass.set_pipeline(pipeline);
                 pass.set_vertex_buffer(0, buffer.slice(..));
                 pass.draw(0..vertices, 0..*count);
             }
+        };
+        draw(insides, &self.nodes, 6);
+        for (instances, arrows) in [
+            (&self.links, self.has_arrows),
+            (&self.emphasis, self.emphasis_arrows),
+        ] {
+            draw(links, instances, corners);
+            if arrows {
+                draw(Part::LookArrows, instances, 3);
+            }
         }
+        draw(edges, &self.nodes, 6);
     }
 }

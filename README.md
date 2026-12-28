@@ -258,7 +258,8 @@ view.setSpaceOptions({ shading: "flat", depthFade: 0.4, fieldOfView: 60 }); // o
 - **Data.** `positionsZ` has one number per node, in `setData` and in `addNodes` (there together with `positions`). A graph with positions but without `positionsZ` starts (almost) flat.
 - **Less motion.** When the system asks for it, the change has no animation unless you give a `duration`, and a turn stops when you let go.
 - **It needs WebGPU.** Without it the graph is shown in two dimensions, and the console says so once per call; check `view.dimensions`.
-- **Not yet in 3D:** node shapes and pictures (all nodes are spheres or discs), curved, dashed and gradient links and arrows, the pull of clusters, and collision. They come back in two dimensions. Labels, cluster names and the selection tools go by what is where on screen, also behind other nodes.
+- **Looks.** Node shapes, icons and pictures face the camera; circles without a picture are spheres. Curves bend on screen, so they show from every side, and a click follows the curve you see. Arrows fade on links that are hardly longer than the arrow, because they would hide the nodes.
+- **Not yet in 3D:** the pull of clusters, and collision. They come back in two dimensions. Labels, cluster names and the selection tools go by what is where on screen, also behind other nodes.
 - In the wrappers: put `dimensions` and `space` in `options`, which are read when the view is created; for the rest use `handle.view`.
 
 ## Colours and sizes
@@ -859,7 +860,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - Tested in Chrome, Edge and Firefox 149, on Windows with one GPU. Safari, Firefox on other systems and high-end GPUs are untested.
 - In Firefox (same machine and window size) small layouts run slower than in Chrome: about 66 steps per second at 400 nodes (Chrome 143) and 48 at 20,000 (73). At 100,000 nodes both make about 24, and zooming runs at 53 frames per second (58). A Firefox without WebGPU, headless for example, uses the CPU like any other browser.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- In three dimensions (same machine, 1280x800): 100,000 nodes and 300,000 links make about 28 layout steps per second, in Chrome and in Firefox, against 25 in two dimensions in the same test, and turning the settled graph runs at 54 to 57 frames per second in Chrome. What 3D cannot do yet is [listed there](#three-dimensions).
+- In three dimensions (same machine, 1280x800): 100,000 nodes and 300,000 links make about 28 layout steps per second, in Chrome and in Firefox, against 25 in two dimensions in the same test, and turning the settled graph runs at 54 to 60 frames per second in Chrome. With shapes, pictures, arrows, dashes or gradients on everything it is 46 to 57, with all links curved about 26 to 33, and with all of that at once 18 to 20; Firefox is about the same. What 3D cannot do yet is [listed there](#three-dimensions).
 
 ## Contributing
 

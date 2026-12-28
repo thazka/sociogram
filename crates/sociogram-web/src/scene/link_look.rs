@@ -85,16 +85,17 @@ impl Scene {
     pub(super) fn link_near(&mut self, world: [f32; 2], radius: f32) -> Option<usize> {
         let edges = self.graph.as_ref()?.edges();
         let look = self.link_look;
-        // In space links are straight.
-        let curve = (look.curved && self.space.is_none()).then(|| Curve {
+        let curve = look.curved.then(|| Curve {
             distance: look.curve_distance,
             weight: look.curve_weight,
             segments: look.segments(self.link_count),
         });
         // A wide link is found from further away, measured from its edge.
+        // (In space `camera` only says that a unit is a pixel, and links grow with
+        // the zoom as they do in the middle of the view.)
         let zoom = self.camera.zoom;
         let grown = if look.scale_with_zoom {
-            zoom.sqrt()
+            self.space.as_ref().map_or(zoom, |s| s.camera.zoom).sqrt()
         } else {
             1.0
         };

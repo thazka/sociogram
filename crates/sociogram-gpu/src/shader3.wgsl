@@ -23,7 +23,8 @@ struct Camera {
 // As in `shader.wgsl`: nodes dimmed, their alpha, the alpha of links, links dimmed.
 struct Dim { v: vec4<f32> };
 @group(2) @binding(2) var<uniform> dim: Dim;
-struct Look { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> }; // a: opacity, width scale
+// As in `shader.wgsl`.
+struct Look { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
 @group(2) @binding(3) var<uniform> look: Look;
 
 var<private> CORNERS: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
@@ -145,6 +146,22 @@ struct LinkOut {
     @location(0) color: vec4<f32>,
 };
 
+// How strong a link of this length on screen is drawn, haze aside.
+fn link_alpha(ii: u32, inst: LinkIn, length_px: f32) -> f32 {
+    // A hovered link drawn on top (style bit 8) is not dimmed, nor thinned out.
+    if ((inst.style & 8u) != 0u) {
+        return inst.color.a;
+    }
+    var alpha = inst.color.a * look.a.x * cam.links.z;
+    if (cam.links.y > 0.0) {
+        alpha = alpha * (1.0 - smoothstep(cam.links.x, cam.links.y, length_px));
+    }
+    if (dim.v.w > 0.5 && link_flags[ii] == 0u) {
+        alpha = alpha * dim.v.z;
+    }
+    return alpha;
+}
+
 @vertex
 fn vs_link(
     @builtin(vertex_index) vi: u32,
@@ -167,17 +184,7 @@ fn vs_link(
     }
     let pa = a.xy * cam.right.w / a.z;
     let pb = b.xy * cam.right.w / b.z;
-    let length_px = length(pb - pa);
-    var alpha = inst.color.a * look.a.x * cam.links.z;
-    if (cam.links.y > 0.0) {
-        alpha = alpha * (1.0 - smoothstep(cam.links.x, cam.links.y, length_px));
-    }
-    // A hovered link drawn on top (style bit 8) is not dimmed, nor thinned out.
-    if ((inst.style & 8u) != 0u) {
-        alpha = inst.color.a;
-    } else if (dim.v.w > 0.5 && link_flags[ii] == 0u) {
-        alpha = alpha * dim.v.z;
-    }
+    let alpha = link_alpha(ii, inst, length(pb - pa));
     if (alpha < 0.002) {
         return o;
     }

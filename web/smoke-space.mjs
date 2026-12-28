@@ -15,6 +15,7 @@ export async function spaceChecks(base, checkAll, sleep) {
     await switchChecks(page, check);
     await pointerChecks(page, check, sleep);
     await lookChecks(page, check);
+    await styleChecks(page, check, sleep);
     await dataChecks(page, check);
     await createChecks(page, check);
     const errors = await page.evaluate("window.__events.filter((e) => e[0] === 'error')");
@@ -167,6 +168,40 @@ async function lookChecks(page, check) {
     return { sphere, flat, faded, wide, options };
   `);
   check("shading, depth fade and field of view change the picture", looks.sphere > looks.flat * 1.5 && looks.faded > 100 && looks.wide > 100 && looks.options.fieldOfView === 90, JSON.stringify(looks));
+}
+
+/** Shapes, pictures and the look of links, drawn and found under the pointer. */
+async function styleChecks(page, check, sleep) {
+  const looks = await run(page, `
+    v.setData({ nodeCount: 2, edges: [0, 1], positions: new Float32Array([-80, 0, 80, 0]), positionsZ: new Float32Array(2), sizes: new Float32Array(2).fill(20), colors: new Float32Array([1, 0, 0, 1, 0, 1, 0, 1]) });
+    await window.__front();
+    const plain = await picture();
+    const tile = document.createElement("canvas"); tile.width = tile.height = 64;
+    const ctx = tile.getContext("2d"); ctx.fillStyle = "#00f"; ctx.fillRect(0, 0, 64, 64);
+    const url = tile.toDataURL(), changed = {};
+    const change = async (name, on, off) => { await on(); await frames(2); changed[name] = differing(plain, await picture()); off(); await frames(2); };
+    await change("shapes", () => v.setNodeShapes({ values: ["square", "person"] }), () => v.setNodeShapes(undefined));
+    await change("pictures", async () => { v.setNodeImages({ values: [url, null] }); await v.whenImagesLoaded(); }, () => v.setNodeImages(undefined));
+    await change("arrows", () => v.setLinkArrows({ default: true }), () => v.setLinkArrows(undefined));
+    await change("dashes", () => v.setLinkStyles({ default: "dashed" }), () => v.setLinkStyles(undefined));
+    await change("gradient", () => v.setLinkOptions({ gradient: true }), () => v.setLinkOptions({ gradient: false }));
+    const back = differing(plain, await picture());
+    v.setLinkOptions({ curved: true }); await frames(4);
+    window.__got.length = 0; v.on("linkClick", (e) => window.__got.push(["linkClick", e.index]));
+    const [a, b] = [v.nodeScreenPosition(0), v.nodeScreenPosition(1)];
+    return { changed, back, middle: { x: (a.x + b.x) / 2, y: a.y }, long: b.x - a.x };
+  `);
+  check("shapes, pictures, arrows, dashes and gradients are drawn and go away again", Object.values(looks.changed).every((n) => n > 20) && looks.back === 0, JSON.stringify(looks));
+  // The top of the curve: 0.5 link lengths away with weight 0.8.
+  const { x, y } = looks.middle;
+  await page.mouse.click(x, y);
+  await sleep(100);
+  const beside = await page.evaluate("window.__got.filter((e) => e[0] === 'linkClick')");
+  await page.mouse.click(x, y - (looks.long * 0.4) / 1.8);
+  await sleep(100);
+  const on = await page.evaluate("window.__got.filter((e) => e[0] === 'linkClick')");
+  check("a curved link is clicked where it is drawn", beside.length === 0 && String(on) === "linkClick,0", JSON.stringify({ beside, on }));
+  await page.evaluate("window.__view.setLinkOptions({ curved: false }); window.__view.clearSelection()");
 }
 
 /** A running layout, changes of the graph and the way back. */

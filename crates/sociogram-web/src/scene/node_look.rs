@@ -190,15 +190,20 @@ impl Scene {
 
     /// Radius of a node on screen, in drawing-buffer pixels, as the shader draws it.
     pub(super) fn screen_radius(&self, node: usize) -> f32 {
-        if self.space.is_some() {
-            let scale = self.node_scale3(node).unwrap_or(0.0);
-            return (self.style.size_of(node) * scale).max(1.0);
-        }
-        let size = match self.node_look.image_of(node) {
+        let scale = if self.space.is_some() {
+            self.node_scale3(node).unwrap_or(0.0)
+        } else {
+            self.camera.zoom.sqrt()
+        };
+        (self.drawn_size(node) * scale).max(1.0)
+    }
+
+    /// The size a node is drawn with: that of its picture if that has its own.
+    pub(super) fn drawn_size(&self, node: usize) -> f32 {
+        match self.node_look.image_of(node) {
             Some(_) if self.node_look.radii[node] > 0.0 => self.node_look.radii[node],
             _ => self.style.size_of(node),
-        };
-        (size * self.camera.zoom.sqrt()).max(1.0)
+        }
     }
 
     /// Picking looks this far around the pointer for large nodes and pictures.

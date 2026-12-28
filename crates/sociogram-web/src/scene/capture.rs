@@ -86,11 +86,16 @@ impl Scene {
         }
         let (width, height) = (wide as u32, high as u32);
         self.flush_node_look();
+        self.project();
+        self.apply_link_fade(width.max(height) as f32, scale, 1.0);
+        self.painter.set_pixel_scale(scale);
+        if self.space.is_some() {
+            self.aim_painter(scale);
+            return Ok((width, height));
+        }
         let mut camera = self.camera;
         camera.viewport = [width as f32, height as f32];
         camera.zoom *= scale;
-        self.apply_link_fade(camera.viewport[0].max(camera.viewport[1]), scale, 1.0);
-        self.painter.set_pixel_scale(scale);
         self.painter.set_camera(&camera);
         Ok((width, height))
     }

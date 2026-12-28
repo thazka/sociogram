@@ -100,6 +100,7 @@ describe("LegendMethods", () => {
     const events: string[] = [];
     let destroyed = false;
     class Probe extends LegendMethods {
+      protected cancelGesture(): void {}
       get destroyed(): boolean {
         return destroyed;
       }

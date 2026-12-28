@@ -190,6 +190,10 @@ impl Scene {
 
     /// Radius of a node on screen, in drawing-buffer pixels, as the shader draws it.
     pub(super) fn screen_radius(&self, node: usize) -> f32 {
+        if self.space.is_some() {
+            let scale = self.node_scale3(node).unwrap_or(0.0);
+            return (self.style.size_of(node) * scale).max(1.0);
+        }
         let size = match self.node_look.image_of(node) {
             Some(_) if self.node_look.radii[node] > 0.0 => self.node_look.radii[node],
             _ => self.style.size_of(node),

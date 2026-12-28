@@ -6,12 +6,14 @@ use wgpu::util::DeviceExt;
 mod bindings;
 mod dimming;
 mod node_style;
+mod space;
 use bindings::{
     flag_buffer, look_words, node_buffer, selection_bind, style_layout, vertex_bgl_entry,
     StyleSources,
 };
 pub use node_style::{ImageLook, NodeExtra};
 use node_style::{Needs, NodeStyle};
+pub use space::View3;
 
 /// Alpha multiplier for nodes outside the selection while a selection is active.
 pub const DIM_NODE_ALPHA: f32 = 0.25;
@@ -23,6 +25,9 @@ pub const DIM_LINK_ALPHA: f32 = 0.1;
 /// typically the buffer of a `GpuLayout`, so the layout output never leaves
 /// the GPU.
 pub struct Renderer {
+    format: wgpu::TextureFormat,
+    /// What it takes to draw in space, made the first time that is asked for.
+    space: Option<Box<space::Space>>,
     node_pipeline: wgpu::RenderPipeline,
     /// For graphs with shapes other than circles.
     shape_node_pipeline: wgpu::RenderPipeline,
@@ -216,6 +221,8 @@ impl Renderer {
         );
 
         Renderer {
+            format,
+            space: None,
             node_pipeline,
             shape_node_pipeline,
             picture_node_pipeline,
@@ -256,6 +263,11 @@ impl Renderer {
         uniform[6] = self.link_fade[0];
         uniform[7] = self.link_fade[1];
         queue.write_buffer(&self.camera_buffer, 0, bytemuck::cast_slice(&uniform));
+        self.write_looks(queue);
+    }
+
+    /// What the shaders read besides the camera.
+    fn write_looks(&self, queue: &wgpu::Queue) {
         let look = look_words(&self.look, self.link_segments());
         queue.write_buffer(&self.look_buffer, 0, bytemuck::cast_slice(&look));
         self.node_style.write_uniform(queue);

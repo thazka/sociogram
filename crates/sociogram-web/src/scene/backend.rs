@@ -3,8 +3,8 @@
 
 use super::layout::Layout;
 use super::painter::Painter;
-use sociogram_core::{Graph, GridLayout, GridLayoutConfig};
-use sociogram_gpu::{GpuError, GpuLayout, MAX_GPU_NODES};
+use sociogram_core::{Graph, GridLayout, GridLayoutConfig, LayoutConfig};
+use sociogram_gpu::{GpuError, GpuLayout, GpuLayout3, MAX_GPU_NODES};
 
 /// The device everything is computed and drawn on.
 #[derive(Clone)]
@@ -53,6 +53,23 @@ impl Backend {
                 .map(|l| Layout::Cpu(Box::new(l)))
                 .map_err(|e| GpuError::InvalidInput(e.0)),
         }
+    }
+
+    /// A layout in space, which only the GPU makes.
+    pub(super) fn new_layout3(
+        &self,
+        graph: &Graph,
+        positions: &[[f32; 3]],
+        config: LayoutConfig,
+        space_half: f32,
+    ) -> Result<Layout, GpuError> {
+        let Backend::Gpu { device, queue, .. } = self else {
+            return Err(GpuError::InvalidInput(
+                "three dimensions need WebGPU".into(),
+            ));
+        };
+        let layout = GpuLayout3::new(device, graph, positions, config, space_half)?;
+        Ok(Layout::in_space(device, queue, layout))
     }
 
     /// Call `done` when everything asked for so far has been worked off.

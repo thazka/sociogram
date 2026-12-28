@@ -31,6 +31,7 @@ impl Sociogram {
         remove_edges: &[u32],
         clusters: &[u32],
         impulse: f32,
+        depths: &[f32],
     ) -> Result<Vec<u32>, JsValue> {
         let positions = groups::<f32, 2>(positions, "positions")?;
         let colors = groups::<f32, 4>(colors, "colors")?;
@@ -41,6 +42,7 @@ impl Sociogram {
             .update_data(Change {
                 add_nodes: add_nodes as usize,
                 positions: &positions,
+                depths,
                 sizes,
                 colors: &colors,
                 label_weights,

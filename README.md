@@ -39,6 +39,7 @@ A real one: 100,000 nodes and 305,000 links grouped into communities, drawn at 4
 - Node labels and free text annotations, chosen by weight and kept from overlapping, styled with CSS variables, and drawn into screenshots.
 - Animated camera: fit all nodes, some nodes or some points, zoom to a node, with the pan and zoom you do yourself always taking over.
 - Drag nodes, pin nodes, and select nodes and links by click, rectangle or lasso; everything outside the selection is dimmed.
+- Three dimensions: the same graph in space, with a layout of its own, spheres, depth, and an animated change from the plane and back.
 - Large graphs stay fast: long links fade out by on-screen length, and the detail adapts to the frame rate.
 - Works with React, Next.js, Vue, Nuxt and Angular (see [Use it in your framework](#use-it-in-your-framework)), or with plain TypeScript.
 
@@ -141,7 +142,7 @@ Tab reaches the graph and leaves it again. The current node has a ring:
 | Enter, Space | click the node, as the mouse does; with Shift it is added to the selection, Alt+Enter removes it |
 | Escape | clear the selection (without one the key is left to the page) |
 | Shift + arrows | move the view |
-| `+`, `-`, `0` | zoom in, zoom out, show everything |
+| `+`, `-`, `0` | zoom in, zoom out, show everything (in three dimensions from the first angle again) |
 
 ```ts
 view.on("nodeFocus", (index) => console.log(index)); // null when the keyboard leaves the graph
@@ -227,6 +228,38 @@ const png = await view.screenshot({ scale: 2 });       // twice as many pixels, 
 - **Screenshots.** `scale` is a positive number; the picture may not exceed 8192 pixels on either side (`RangeError`). Node sizes, link widths and link fade grow with the picture, so a larger screenshot is a sharper copy of the same view, not a wider one. The default scale is 1.
 - **Wrappers.** `fitView(options)` and `screenshot(options)` on the handle pass the options on; for the rest use `handle.view`. `cameraChange` is available on the view only.
 - Limit: the animation target comes from a position snapshot that can lag the GPU by a few frames while the layout runs.
+
+## Three dimensions
+
+```ts
+const view = await SociogramView.create(canvas, { dimensions: 3 });
+view.setData({ nodeCount, edges });                    // positionsZ gives nodes a third coordinate
+
+view.setDimensions(2);                                 // and back, animated (800 ms)
+view.setDimensions(3, { duration: 0 });
+view.dimensions;                                       // 2 or 3
+
+view.setOrbit({ yaw: 40, pitch: 20 }, { duration: 500 }); // degrees: from the right, from above
+view.getOrbit();                                       // { yaw, pitch }; undefined in two dimensions
+view.resetView();                                      // everything, from the first angle
+view.setSpaceOptions({ shading: "flat", depthFade: 0.4, fieldOfView: 60 }); // or `space` in the create options
+```
+
+| Pointer | What it does |
+|---|---|
+| Drag on empty canvas, one finger | turn the graph; let go in motion and it turns on for a moment |
+| Shift + drag, two fingers | move the view |
+| Wheel, pinch | nearer to, or away from, the node under the pointer |
+| Drag a node | moves it parallel to the screen |
+
+- **Changing over** keeps the nodes, the selection, pins and looks. The graph turns out of the plane and the layout then settles in the new dimension, unless the simulation is paused, stopped or off. Going back flattens it the same way; the depths are kept for the next time.
+- **Depth.** Nodes hide what is behind them, nearer ones are larger, and what is further back fades into the background (`depthFade`, 0 to 1, default `0.7`). Where very many links lie on each other they are drawn fainter, so that they do not hide the groups. `fieldOfView` is in degrees, 10 to 120, default 45.
+- **The camera** circles around the point in the middle of the view. `zoomToNode` makes that a node. `cameraChange` also has `z`, `yaw` and `pitch`, node drag events have `z`, and `worldToScreen(x, y, z)` and `screenToWorld` take and give it; none of them has it in two dimensions. `worldToScreen` gives `NaN` for a point behind the camera, and `fitViewToPoints` takes points of the plane `z = 0`.
+- **Data.** `positionsZ` has one number per node, in `setData` and in `addNodes` (there together with `positions`). A graph with positions but without `positionsZ` starts (almost) flat.
+- **Less motion.** When the system asks for it, the change has no animation unless you give a `duration`, and a turn stops when you let go.
+- **It needs WebGPU.** Without it the graph is shown in two dimensions, and the console says so once per call; check `view.dimensions`.
+- **Not yet in 3D:** node shapes and pictures (all nodes are spheres or discs), curved, dashed and gradient links and arrows, the pull of clusters, and collision. They come back in two dimensions. Labels, cluster names and the selection tools go by what is where on screen, also behind other nodes.
+- In the wrappers: put `dimensions` and `space` in `options`, which are read when the view is created; for the rest use `handle.view`.
 
 ## Colours and sizes
 
@@ -826,7 +859,7 @@ Measured on one machine (integrated Intel UHD GPU, Windows 11, Chrome); expect d
 - Tested in Chrome, Edge and Firefox 149, on Windows with one GPU. Safari, Firefox on other systems and high-end GPUs are untested.
 - In Firefox (same machine and window size) small layouts run slower than in Chrome: about 66 steps per second at 400 nodes (Chrome 143) and 48 at 20,000 (73). At 100,000 nodes both make about 24, and zooming runs at 53 frames per second (58). A Firefox without WebGPU, headless for example, uses the CPU like any other browser.
 - The framework examples were checked in headless Chrome on one machine, in development and production mode. Svelte, Solid and other frameworks can use the Web Component or `mountSociogram` (the lifecycle helper the wrappers are built on) but have no example.
-- Not implemented yet: 3D.
+- In three dimensions (same machine, 1280x800): 100,000 nodes and 300,000 links make about 28 layout steps per second, in Chrome and in Firefox, against 25 in two dimensions in the same test, and turning the settled graph runs at 54 to 57 frames per second in Chrome. What 3D cannot do yet is [listed there](#three-dimensions).
 
 ## Contributing
 

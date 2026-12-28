@@ -66,10 +66,16 @@ describe("updateData", () => {
     const { view, engine, calls } = setup();
     const done = view.updateData({ addNodes: { count: 1, sizes: Float32Array.of(4) }, addLinks: [2, 3], removeNodes: [1] });
     const empty = new Float32Array(0);
-    expect(engine.update_data).toHaveBeenCalledWith(1, empty, Float32Array.of(4), empty, empty, Uint32Array.of(2, 3), Uint32Array.of(1), new Uint32Array(0), new Uint32Array(0), Number.NaN);
+    expect(engine.update_data).toHaveBeenCalledWith(1, empty, Float32Array.of(4), empty, empty, Uint32Array.of(2, 3), Uint32Array.of(1), new Uint32Array(0), new Uint32Array(0), Number.NaN, empty);
     expect([...done.nodeMap]).toEqual([0, -1, 1]);
     expect([...done.linkMap]).toEqual([-1, -1]);
     expect(calls).toEqual(["cancel", "update", "changed true"]);
+  });
+
+  it("sends the third coordinate of added nodes", () => {
+    const { view, engine } = setup();
+    view.updateData({ addNodes: { count: 1, positions: Float32Array.of(1, 2), positionsZ: Float32Array.of(3) } });
+    expect((engine.update_data.mock.calls.at(-1) as unknown[] | undefined)?.[10]).toEqual(Float32Array.of(3));
   });
 
   it("passes the impulse on, NaN meaning the default, and refuses a bad one", () => {
@@ -106,6 +112,8 @@ describe("updateData", () => {
       { addNodes: { count: 1, positions: Float32Array.of(0) } },
       { addNodes: { count: 1, colors: Float32Array.of(0, 0, Number.NaN, 1) } },
       { addNodes: { count: 1, labels: [] } },
+      { addNodes: { count: 1, positionsZ: Float32Array.of(1) } },
+      { addNodes: { count: 1, positions: Float32Array.of(0, 0), positionsZ: Float32Array.of(1, 2) } },
       { addNode: { count: 1 } } as unknown as GraphChange,
       { addNodes: { count: 1, color: 1 } } as unknown as GraphChange,
     ];

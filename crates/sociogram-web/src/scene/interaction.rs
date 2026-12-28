@@ -129,12 +129,19 @@ impl Scene {
         if !(x.is_finite() && y.is_finite()) {
             return None;
         }
+        if self.space.is_some() {
+            self.take_camera3();
+        }
         let hit = self.pick(x, y)?;
+        if self.space.is_some() {
+            return self.begin_drag3(hit, [x, y]);
+        }
         let node = *self.snapshot.get(hit)?;
         let pointer = self.camera.screen_to_world([x, y]);
         self.restart_for_drag(self.interaction.drag_heat);
         let heat = self.hold_heat();
-        self.layout.as_mut()?.hold(hit as u32, node, heat).ok()?;
+        let place = [node[0], node[1], 0.0];
+        self.layout.as_mut()?.hold(hit as u32, place, heat).ok()?;
         self.interaction.grab_offset = [node[0] - pointer[0], node[1] - pointer[1]];
         self.interaction.dragging = Some(hit);
         self.auto_fit = false;
@@ -149,12 +156,32 @@ impl Scene {
         let Some(index) = self.interaction.dragging else {
             return;
         };
-        let p = self.camera.screen_to_world([x, y]);
         let o = self.interaction.grab_offset;
+        let place = if self.space.is_some() {
+            let Some(place) = self.drag3([x + o[0], y + o[1]]) else {
+                return;
+            };
+            place
+        } else {
+            let p = self.camera.screen_to_world([x, y]);
+            [p[0] + o[0], p[1] + o[1], 0.0]
+        };
         let heat = self.hold_heat();
         if let Some(layout) = &mut self.layout {
-            let _ = layout.hold(index as u32, [p[0] + o[0], p[1] + o[1]], heat);
+            let _ = layout.hold(index as u32, place, heat);
         }
+    }
+
+    /// In space the offset between pointer and node is one on screen.
+    fn begin_drag3(&mut self, node: usize, pointer: [f32; 2]) -> Option<usize> {
+        let at = self.node_screen_position(node)?;
+        let place = self.grab3(node)?;
+        self.restart_for_drag(self.interaction.drag_heat);
+        let heat = self.hold_heat();
+        self.layout.as_mut()?.hold(node as u32, place, heat).ok()?;
+        self.interaction.grab_offset = [at[0] - pointer[0], at[1] - pointer[1]];
+        self.interaction.dragging = Some(node);
+        Some(node)
     }
 
     pub fn end_drag(&mut self) {
@@ -335,6 +362,7 @@ impl Scene {
         if !(finite2(a) && finite2(b)) {
             return Err(invalid("rectangle corners must be finite numbers"));
         }
+        self.project();
         let (wa, wb) = (
             self.camera.screen_to_world(a),
             self.camera.screen_to_world(b),
@@ -357,6 +385,7 @@ impl Scene {
         if !screen_polygon.iter().copied().all(finite2) {
             return Err(invalid("polygon vertices must be finite numbers"));
         }
+        self.project();
         let world: Vec<[f32; 2]> = screen_polygon
             .iter()
             .map(|&p| self.camera.screen_to_world(p))
@@ -370,6 +399,7 @@ impl Scene {
         if !(x.is_finite() && y.is_finite()) {
             return None;
         }
+        self.project();
         let world = self.camera.screen_to_world([x, y]);
         let radius = PICK_RADIUS_PX / self.camera.zoom;
         self.link_near(world, radius)
@@ -420,8 +450,12 @@ impl Scene {
         self.push_dimming();
     }
 
-    /// Screen position (canvas pixels) of a node from the latest snapshot.
+    /// Screen position (canvas pixels) of a node from the latest snapshot;
+    /// `None` also for one behind the camera of a graph in space.
     pub fn node_screen_position(&self, index: usize) -> Option<[f32; 2]> {
+        if let Some(positions) = self.positions3() {
+            return self.world_to_screen3(*positions.get(index)?);
+        }
         let p = *self.snapshot.get(index)?;
         Some(self.camera.world_to_screen(p))
     }

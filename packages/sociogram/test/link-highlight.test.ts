@@ -11,6 +11,7 @@ function setup(links = 4) {
     set_link_click_selection: vi.fn(),
   };
   class Probe extends LinkMethods {
+    protected cancelGesture(): void {}
     get destroyed(): boolean {
       return false;
     }

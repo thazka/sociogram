@@ -17,6 +17,7 @@ fn scene(ctx: &sociogram_gpu::GpuContext) -> Scene {
         positions: Some(vec![[-40.0, 0.0], [40.0, 0.0]]),
         sizes: Some(vec![1.0, 1.0]),
         colors: Some(vec![RED, BLUE]),
+        depths: None,
     })
     .unwrap();
     s.fit_view(0.0, 0.1).unwrap();

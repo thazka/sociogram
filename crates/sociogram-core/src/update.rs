@@ -185,19 +185,43 @@ pub fn kept_runs(map: &[u32]) -> Vec<(usize, usize, usize)> {
 /// of the neighbours that already have one, else in the middle of the graph.
 /// Each is set off by up to `spread` so that none lie on top of each other.
 pub fn place_added(positions: &mut [[f32; 2]], first_new: usize, edges: &[[u32; 2]], spread: f32) {
+    place(positions, first_new, edges, spread, |angle, _| {
+        [angle.cos(), angle.sin()]
+    });
+}
+
+/// The same in space.
+pub fn place_added3(positions: &mut [[f32; 3]], first_new: usize, edges: &[[u32; 2]], spread: f32) {
+    place(positions, first_new, edges, spread, |angle, k| {
+        // Heights spread evenly make the spiral go all around a ball.
+        let up = 1.0 - 2.0 * (k * std::f32::consts::SQRT_2).fract();
+        let around = (1.0 - up * up).sqrt();
+        [around * angle.cos(), around * angle.sin(), up]
+    });
+}
+
+/// `direction` gives a unit vector for the angle and the number of an added node.
+fn place<const N: usize>(
+    positions: &mut [[f32; N]],
+    first_new: usize,
+    edges: &[[u32; 2]],
+    spread: f32,
+    direction: impl Fn(f32, f32) -> [f32; N],
+) {
+    use std::array::from_fn;
     let added = positions.len().saturating_sub(first_new);
     if added == 0 {
         return;
     }
-    let mut middle = [0.0f64; 2];
+    let mut middle = [0.0f64; N];
     for p in &positions[..first_new] {
-        middle = [middle[0] + f64::from(p[0]), middle[1] + f64::from(p[1])];
+        middle = from_fn(|a| middle[a] + f64::from(p[a]));
     }
     let n = first_new.max(1) as f64;
-    let middle = [(middle[0] / n) as f32, (middle[1] / n) as f32];
+    let middle: [f32; N] = from_fn(|a| (middle[a] / n) as f32);
 
     // Sum of the neighbours that have a place before each added node gets one.
-    let mut sums = vec![([0.0f32; 2], 0u32); added];
+    let mut sums = vec![([0.0f32; N], 0u32); added];
     let mut waiting: Vec<(usize, usize)> = Vec::new();
     for &[a, b] in edges {
         let (lo, hi) = (a.min(b) as usize, a.max(b) as usize);
@@ -206,7 +230,7 @@ pub fn place_added(positions: &mut [[f32; 2]], first_new: usize, edges: &[[u32; 
         }
         if lo < first_new {
             let (sum, count) = &mut sums[hi - first_new];
-            *sum = [sum[0] + positions[lo][0], sum[1] + positions[lo][1]];
+            *sum = from_fn(|a| sum[a] + positions[lo][a]);
             *count += 1;
         } else {
             waiting.push((hi, lo));
@@ -218,12 +242,12 @@ pub fn place_added(positions: &mut [[f32; 2]], first_new: usize, edges: &[[u32; 
         let (mut sum, mut count) = sums[i - first_new];
         while next < waiting.len() && waiting[next].0 == i {
             let other = positions[waiting[next].1];
-            sum = [sum[0] + other[0], sum[1] + other[1]];
+            sum = from_fn(|a| sum[a] + other[a]);
             count += 1;
             next += 1;
         }
         let base = if count > 0 {
-            [sum[0] / count as f32, sum[1] / count as f32]
+            from_fn(|a| sum[a] / count as f32)
         } else {
             middle
         };
@@ -231,10 +255,8 @@ pub fn place_added(positions: &mut [[f32; 2]], first_new: usize, edges: &[[u32; 
         let k = (i - first_new) as f32;
         let angle = k * 2.399_963;
         let radius = spread * (0.5 + 0.5 * (k + 1.0).sqrt().fract());
-        positions[i] = [
-            base[0] + radius * angle.cos(),
-            base[1] + radius * angle.sin(),
-        ];
+        let towards = direction(angle, k);
+        positions[i] = from_fn(|a| base[a] + radius * towards[a]);
     }
 }
 

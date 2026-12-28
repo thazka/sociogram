@@ -14,6 +14,8 @@ pub struct GraphData {
     pub sizes: Option<Vec<f32>>,
     pub colors: Option<Vec<[f32; 4]>>,
     pub positions: Option<Vec<[f32; 2]>>,
+    /// The third coordinate, for a graph in space.
+    pub depths: Option<Vec<f32>>,
 }
 
 /// Validated graph. Adjacency is undirected CSR; self-loops are kept in
@@ -27,6 +29,7 @@ pub struct Graph {
     sizes: Vec<f32>,
     colors: Vec<[f32; 4]>,
     positions: Vec<[f32; 2]>,
+    depths: Option<Vec<f32>>,
 }
 
 fn check_len(
@@ -66,6 +69,7 @@ impl Graph {
         check_len("sizes", n, data.sizes.as_ref().map(|v| v.len()))?;
         check_len("colors", n, data.colors.as_ref().map(|v| v.len()))?;
         check_len("positions", n, data.positions.as_ref().map(|v| v.len()))?;
+        check_len("depths", n, data.depths.as_ref().map(|v| v.len()))?;
 
         for (i, e) in data.edges.iter().enumerate() {
             for &idx in e {
@@ -78,12 +82,10 @@ impl Graph {
                 }
             }
         }
-        if let Some(s) = &data.sizes {
-            if let Some(i) = s.iter().position(|v| !v.is_finite()) {
-                return Err(GraphError::NonFinite {
-                    field: "sizes",
-                    index: i,
-                });
+        for (field, values) in [("sizes", &data.sizes), ("depths", &data.depths)] {
+            let bad = |v: &Vec<f32>| v.iter().position(|v| !v.is_finite());
+            if let Some(index) = values.as_ref().and_then(bad) {
+                return Err(GraphError::NonFinite { field, index });
             }
         }
         if let Some(c) = &data.colors {
@@ -147,6 +149,7 @@ impl Graph {
             sizes: data.sizes.unwrap_or_else(|| vec![DEFAULT_SIZE; n]),
             colors: data.colors.unwrap_or_else(|| vec![DEFAULT_COLOR; n]),
             positions,
+            depths: data.depths,
         })
     }
 
@@ -181,6 +184,21 @@ impl Graph {
     }
     pub fn positions(&self) -> &[[f32; 2]] {
         &self.positions
+    }
+    /// The nodes are somewhere else now. On error nothing changes.
+    pub fn set_positions(&mut self, positions: Vec<[f32; 2]>) -> Result<(), GraphError> {
+        let field = "positions";
+        check_len(field, self.node_count, Some(positions.len()))?;
+        let finite = |p: &[f32; 2]| p[0].is_finite() && p[1].is_finite();
+        if let Some(index) = positions.iter().position(|p| !finite(p)) {
+            return Err(GraphError::NonFinite { field, index });
+        }
+        self.positions = positions;
+        Ok(())
+    }
+    /// The third coordinate of every node, if the data has one.
+    pub fn depths(&self) -> Option<&[f32]> {
+        self.depths.as_deref()
     }
 }
 
@@ -274,6 +292,37 @@ mod tests {
                 index: 1
             }
         );
+    }
+
+    #[test]
+    fn depths_are_kept_and_checked_like_positions() {
+        let with = |depths: Vec<f32>| {
+            Graph::new(GraphData {
+                node_count: 2,
+                depths: Some(depths),
+                ..Default::default()
+            })
+        };
+        assert_eq!(
+            with(vec![1.0, -2.0]).unwrap().depths(),
+            Some(&[1.0, -2.0][..])
+        );
+        assert!(matches!(
+            with(vec![1.0]).unwrap_err(),
+            GraphError::LengthMismatch {
+                field: "depths",
+                ..
+            }
+        ));
+        let not_finite = with(vec![1.0, f32::INFINITY]).unwrap_err();
+        assert_eq!(
+            not_finite,
+            GraphError::NonFinite {
+                field: "depths",
+                index: 1
+            }
+        );
+        assert_eq!(Graph::new(triangle()).unwrap().depths(), None);
     }
 
     #[test]

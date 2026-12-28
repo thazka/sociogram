@@ -2,7 +2,7 @@
 // file stays small. The label layer is created the first time labels or
 // annotations are set, so a view that never uses labels pays nothing.
 
-import { CameraMethods } from "./camera.js";
+import { SpaceMethods } from "./space-methods.js";
 import type { ZoomToNodeOptions } from "./camera.js";
 import { LabelController } from "./label-controller.js";
 import type { ClusterNames } from "./label-controller.js";
@@ -14,7 +14,7 @@ import type { Sociogram } from "./wasm/sociogram_web.js";
 /** While labels are drawn, node positions are read this often (in frames) instead of the default. */
 const LABEL_SNAPSHOT_EVERY = 2;
 
-export abstract class LabelMethods extends CameraMethods {
+export abstract class LabelMethods extends SpaceMethods {
   #labels: LabelController | undefined;
 
   protected abstract labelCanvas(): HTMLCanvasElement;

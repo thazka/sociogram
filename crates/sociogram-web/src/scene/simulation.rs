@@ -152,6 +152,11 @@ impl Scene {
         ((1.0 - energy) / (1.0 - min)).clamp(0.0, 1.0)
     }
 
+    /// Stopped, not just cooled down.
+    pub(super) fn is_halted(&self) -> bool {
+        self.simulation.halted
+    }
+
     pub fn pause(&mut self) {
         if self.simulation_state() == SimulationState::Running {
             self.simulation.paused = true;
@@ -255,14 +260,14 @@ impl Scene {
     /// run or a held node is being placed. A still picture needs no new frame
     /// until something else (camera, data, selection, size) changes.
     pub fn is_animating(&self) -> bool {
-        self.camera_move.is_some() || self.step_plan() != StepPlan::Idle
+        self.is_camera_moving() || self.step_plan() != StepPlan::Idle
     }
 
     /// Whether the picture only waits for a layout step the GPU is still working
     /// on. Drawing now would repeat the last frame, and the next step would have
     /// to queue behind it: on a large graph that slows the layout many times.
     pub fn awaits_layout(&self) -> bool {
-        self.camera_move.is_none()
+        !self.is_camera_moving()
             && self.step_plan() != StepPlan::Idle
             && self.layout_busy.load(Ordering::Acquire)
     }

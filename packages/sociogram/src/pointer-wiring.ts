@@ -42,6 +42,7 @@ export function wirePointer(w: PointerWiring): { machine: PointerMachine; overla
     shiftKey: e.shiftKey,
     altKey: e.altKey,
     touch: e.pointerType === "touch",
+    time: e.timeStamp,
   });
   const overlay = new DomOverlay(document);
   const machine = new PointerMachine({

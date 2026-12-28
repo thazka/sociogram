@@ -11,6 +11,7 @@ import { resolveCpuLimit } from "./renderer.js";
 import type { GraphSize, Renderer } from "./renderer.js";
 import { clampSide } from "./resize.js";
 import { mergeSettings, settingsFromArray, settingsToArray } from "./simulation.js";
+import { applyDimensions, applySpaceOptions } from "./space-methods.js";
 import type { SociogramOptions } from "./types.js";
 import { Sociogram } from "./wasm/sociogram_web.js";
 
@@ -31,6 +32,8 @@ function applyCreateOptions(engine: Sociogram, options: SociogramOptions): void 
     mergeLinkHover(DEFAULT_LINK_HOVER, hover);
     engine.set_link_look(linkOptionsToArray(mergeLinkOptions(linkOptionsFromArray(engine.link_look()), look)));
   }
+  if (options.space !== undefined) applySpaceOptions(engine, options.space);
+  if (options.dimensions !== undefined) applyDimensions(engine, options.dimensions, 0);
   // Fail now, not after the view exists.
   resolveLabelOptions(DEFAULT_LABEL_OPTIONS, options.labels);
   resolveKeyboard(options.keyboard);

@@ -23,6 +23,7 @@ mod pacing;
 mod painter;
 mod readback;
 mod simulation;
+mod space;
 mod style;
 mod update;
 
@@ -36,8 +37,10 @@ pub use interaction::{
 pub use labels::MAX_LABELS;
 use layout::Layout;
 use painter::Painter;
-use readback::Readback;
+use readback::{Positions, ReadFailed, Readback};
 pub use simulation::SimulationState;
+use space::Space;
+pub use space::SpaceLook;
 pub use update::{Change, Updated};
 
 use crate::lod::{auto_space_half, LinkFade};
@@ -136,6 +139,12 @@ pub struct Scene {
     graph: Option<Graph>,
     interaction: interaction::InteractionState,
     simulation: simulation::SimulationControl,
+    /// Set while the graph is in space, not in the plane.
+    space: Option<Space>,
+    space_look: SpaceLook,
+    /// The third coordinate of the nodes, kept while the graph is in the plane.
+    /// Empty when there is none.
+    depths: Vec<f32>,
 }
 
 fn bounds(points: &[[f32; 2]]) -> Option<([f32; 2], [f32; 2])> {
@@ -229,6 +238,9 @@ impl Scene {
             graph: None,
             interaction: Default::default(),
             simulation: Default::default(),
+            space: None,
+            space_look: Default::default(),
+            depths: Vec::new(),
         }
     }
 
@@ -250,6 +262,7 @@ impl Scene {
         let sizes_given = data.sizes.is_some();
         self.check_size(data.node_count, data.edges.len())?;
         let graph = Graph::new(data)?;
+        self.finish_leaving();
         if graph.node_count() == 0 {
             self.layout = None;
             self.link_count = 0;
@@ -262,6 +275,8 @@ impl Scene {
             self.reset_link_emphasis();
             self.painter.set_nodes(&[]);
             self.painter.set_links(&[]);
+            self.depths = Vec::new();
+            self.start_in_space(Vec::new());
             self.reset_snapshot(Vec::new(), 0.0);
             return Ok(());
         }
@@ -273,7 +288,12 @@ impl Scene {
                 layout_config.space_half,
             );
         }
-        let layout = self.backend.new_layout(&graph, layout_config)?;
+        let layout = if self.space.is_some() {
+            self.layout_in_space(&graph, has_positions)?
+        } else {
+            self.backend.new_layout(&graph, layout_config)?
+        };
+        self.depths = graph.depths().map(<[f32]>::to_vec).unwrap_or_default();
         let (nodes, links) =
             instances_from_graph(&graph, self.options.link_color, self.options.link_width);
         self.link_count = links.len();
@@ -316,6 +336,9 @@ impl Scene {
     }
 
     fn fit_to_snapshot(&mut self) {
+        if self.space.is_some() {
+            return self.fit_to_space();
+        }
         if let Some((lo, hi)) = bounds(&self.snapshot) {
             self.camera.fit_bounds(lo, hi, FIT_PADDING_PX);
         }
@@ -323,12 +346,16 @@ impl Scene {
 
     pub fn resize(&mut self, width: f32, height: f32) {
         self.camera.viewport = [width.max(1.0), height.max(1.0)];
+        self.resize3(self.camera.viewport);
         if self.auto_fit {
             self.fit_to_snapshot();
         }
     }
 
     pub fn pan_by_pixels(&mut self, dx: f32, dy: f32) {
+        if self.space.is_some() && self.pan3(dx, dy) {
+            return;
+        }
         self.auto_fit = false;
         self.cancel_camera_move();
         self.motion.camera_moved();
@@ -336,6 +363,9 @@ impl Scene {
     }
 
     pub fn zoom_at(&mut self, factor: f32, x: f32, y: f32) {
+        if self.space.is_some() && self.zoom3(factor, x, y) {
+            return;
+        }
         self.auto_fit = false;
         self.cancel_camera_move();
         self.motion.camera_moved();
@@ -375,8 +405,9 @@ impl Scene {
     /// then draws [`Scene::picture_on_screen`].
     pub fn advance(&mut self) {
         self.flush_node_look();
+        self.project();
         self.begin_frame();
-        self.painter.set_camera(&self.camera);
+        self.aim_painter(1.0);
         self.advance_layout();
     }
 
@@ -427,18 +458,19 @@ impl Scene {
         let Some(outcome) = self.readback.as_mut().and_then(Readback::take) else {
             return false;
         };
-        let updated = if let Ok(positions) = outcome {
-            self.pick = PickIndex::build(&positions, 16.0);
-            self.snapshot = positions;
-            self.snapshot_version += 1;
-            if self.auto_fit {
-                self.fit_to_snapshot();
+        let updated = outcome.is_ok();
+        match outcome {
+            Ok(Positions::Flat(positions)) => {
+                self.pick = PickIndex::build(&positions, 16.0);
+                self.snapshot = positions;
+                self.snapshot_version += 1;
+                if self.auto_fit {
+                    self.fit_to_snapshot();
+                }
             }
-            true
-        } else {
-            self.snapshot_stale = true;
-            false
-        };
+            Ok(Positions::Deep(positions)) => self.set_positions3(positions),
+            Err(ReadFailed) => self.snapshot_stale = true,
+        }
         self.readback = None;
         updated
     }
@@ -446,12 +478,16 @@ impl Scene {
     /// Node under the screen position (physical pixels), if any, using the
     /// latest snapshot.
     pub fn pick(&self, x: f32, y: f32) -> Option<usize> {
+        if self.space.is_some() {
+            return self.pick3(x, y, PICK_RADIUS_PX);
+        }
         let world = self.camera.screen_to_world([x, y]);
         let radius = (PICK_RADIUS_PX / self.camera.zoom).max(self.max_size);
         self.pick.nearest_within(world, radius)
     }
 
-    /// Latest CPU copy of the node positions.
+    /// Latest CPU copy of the node positions; in space, where they are on screen
+    /// (in pixels from the middle, y up).
     pub fn snapshot(&self) -> &[[f32; 2]] {
         &self.snapshot
     }

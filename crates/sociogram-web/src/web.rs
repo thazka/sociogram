@@ -23,6 +23,7 @@ mod links;
 mod node_look;
 mod screen;
 mod simulation;
+mod space;
 mod style;
 mod update;
 
@@ -109,7 +110,8 @@ impl Sociogram {
 
     /// Replace the graph. `edges` is a flat `[src, dst, src, dst, ...]` array;
     /// optional `positions` (2 per node), `sizes` (1 per node) and `colors`
-    /// (RGBA, 4 per node) follow the node order. On error the previous graph
+    /// (RGBA, 4 per node) follow the node order, and so do `depths` (1 per node),
+    /// the third coordinate for a graph in space. On error the previous graph
     /// stays in place.
     pub fn set_data(
         &mut self,
@@ -118,6 +120,7 @@ impl Sociogram {
         positions: Option<Vec<f32>>,
         sizes: Option<Vec<f32>>,
         colors: Option<Vec<f32>>,
+        depths: Option<Vec<f32>>,
     ) -> Result<(), JsValue> {
         let n = node_count as usize;
         if !edges.len().is_multiple_of(2) {
@@ -136,6 +139,7 @@ impl Sociogram {
             colors: colors
                 .map(|c| pairs::<4, f32>(&c, "colors", n))
                 .transpose()?,
+            depths,
         };
         let inner = self.inner_mut()?;
         inner.scene.set_data(data).map_err(canvas::data_error)
@@ -307,14 +311,6 @@ impl Sociogram {
         self.inner.as_ref().is_none_or(|i| i.scene.is_settled())
     }
 
-    /// `[center_x, center_y, zoom]`.
-    pub fn camera(&self) -> Vec<f32> {
-        self.inner.as_ref().map_or_else(Vec::new, |i| {
-            let c = i.scene.camera();
-            vec![c.center[0], c.center[1], c.zoom]
-        })
-    }
-
     /// Release the GPU resources. Safe to call more than once.
     pub fn destroy(&mut self) {
         self.inner = None;
@@ -462,12 +458,6 @@ impl Sociogram {
         let inner = self.inner_mut()?;
         inner.scene.set_dim_unselected(on);
         Ok(())
-    }
-
-    /// World position under a physical-pixel screen position, as `[x, y]`.
-    pub fn screen_to_world(&mut self, x: f32, y: f32) -> Result<Vec<f32>, JsError> {
-        let w = self.inner_quiet()?.scene.camera().screen_to_world([x, y]);
-        Ok(vec![w[0], w[1]])
     }
 
     /// Physical-pixel position of a node, or an empty array for an unknown index.

@@ -69,7 +69,7 @@ pub struct GpuLayout {
     collision: Option<Collision>,
 }
 
-fn storage_init(
+pub(crate) fn storage_init(
     device: &wgpu::Device,
     label: &str,
     bytes: &[u8],
@@ -90,7 +90,7 @@ fn storage_init(
     })
 }
 
-fn bgl_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
+pub(crate) fn bgl_entry(binding: u32, ty: wgpu::BufferBindingType) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {
         binding,
         visibility: wgpu::ShaderStages::COMPUTE,

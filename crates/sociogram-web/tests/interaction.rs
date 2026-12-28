@@ -77,6 +77,7 @@ fn unselected_nodes_are_dimmed_and_selected_ones_are_not() {
         positions: Some(vec![[-30.0, 0.0], [30.0, 0.0]]),
         sizes: Some(vec![8.0, 8.0]),
         colors: Some(vec![[1.0, 1.0, 1.0, 1.0]; 2]),
+        depths: None,
     })
     .unwrap();
     let (nodes, links) = instances_from_graph(&graph, [1.0, 1.0, 1.0, 1.0], 1.0);

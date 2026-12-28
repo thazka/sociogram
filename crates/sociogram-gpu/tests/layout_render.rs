@@ -15,6 +15,7 @@ fn renderer_reads_positions_from_the_layout_buffer() {
         positions: Some(vec![[-20.0, 0.0], [20.0, 0.0]]),
         sizes: Some(vec![6.0, 6.0]),
         colors: Some(vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]]),
+        depths: None,
     })
     .unwrap();
 

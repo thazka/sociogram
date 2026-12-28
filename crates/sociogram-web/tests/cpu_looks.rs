@@ -157,6 +157,7 @@ fn star(s: &mut Scene, look: LinkLook) {
         positions: Some(around.chain([[1.3, 0.7]]).collect()),
         sizes: Some(vec![2.0; 11]),
         colors: Some((0..11).map(|i| COLORS[i % 4]).collect()),
+        depths: None,
     })
     .unwrap();
     s.set_zoom(1.0, 0.0).unwrap();

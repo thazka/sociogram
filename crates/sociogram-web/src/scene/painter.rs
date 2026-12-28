@@ -5,8 +5,8 @@ use super::canvas::{CanvasPainter, NewImages, Picture, Simpler};
 use super::layout::Layout;
 use super::readback::{map_for_reading, MapStatus};
 use sociogram_core::links::LinkLook;
-use sociogram_core::Camera;
-use sociogram_gpu::{ImageLook, LinkInstance, NodeExtra, NodeInstance, Renderer};
+use sociogram_core::{Camera, Camera3};
+use sociogram_gpu::{ImageLook, LinkInstance, NodeExtra, NodeInstance, Renderer, View3};
 
 pub(super) enum Painter {
     Gpu(Box<OnGpu>),
@@ -18,6 +18,24 @@ pub(super) struct OnGpu {
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     renderer: Renderer,
+    /// The graph is in space.
+    space: bool,
+}
+
+impl OnGpu {
+    fn render(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        background: wgpu::Color,
+    ) {
+        if self.space {
+            self.renderer
+                .render3(&self.device, encoder, view, background);
+        } else {
+            self.renderer.render(encoder, view, background);
+        }
+    }
 }
 
 /// A picture being copied back from the GPU, with rows of `padded_row` bytes.
@@ -39,6 +57,7 @@ impl Painter {
             queue: queue.clone(),
             format,
             renderer: Renderer::new(device, format),
+            space: false,
         }))
     }
 
@@ -49,12 +68,36 @@ impl Painter {
         }
     }
 
+    /// The camera of a graph in space, where only the GPU can draw it.
+    pub(super) fn set_camera3(&mut self, camera: &Camera3, view: &View3) {
+        if let Painter::Gpu(g) = self {
+            g.renderer.set_camera3(&g.device, &g.queue, camera, view);
+        }
+    }
+
+    /// Draw in the plane again.
+    pub(super) fn leave_space(&mut self) {
+        if let Painter::Gpu(g) = self {
+            g.renderer.leave_space();
+            g.space = false;
+        }
+    }
+
     /// Draw the nodes where the layout has them now. Call after every step.
     pub(super) fn set_positions(&mut self, layout: &Layout) {
         // A canvas is given them with every picture.
-        if let (Painter::Gpu(g), Layout::Gpu(l)) = (self, layout) {
-            g.renderer
-                .set_positions(&g.device, l.layout.positions_buffer());
+        let Painter::Gpu(g) = self else { return };
+        g.space = matches!(layout, Layout::Space(_));
+        match layout {
+            Layout::Gpu(l) => {
+                let positions = l.layout.positions_buffer();
+                g.renderer.set_positions(&g.device, positions);
+            }
+            Layout::Space(s) => {
+                let positions = s.layout.positions_buffer();
+                g.renderer.set_positions3(&g.device, positions);
+            }
+            Layout::Cpu(_) => {}
         }
     }
 
@@ -188,7 +231,7 @@ impl Painter {
     pub(super) fn draw(&mut self, view: &wgpu::TextureView, background: wgpu::Color) {
         let Painter::Gpu(g) = self else { return };
         let mut encoder = g.device.create_command_encoder(&Default::default());
-        g.renderer.render(&mut encoder, view, background);
+        g.render(&mut encoder, view, background);
         g.queue.submit([encoder.finish()]);
     }
 
@@ -226,7 +269,7 @@ impl Painter {
             mapped_at_creation: false,
         });
         let mut encoder = g.device.create_command_encoder(&Default::default());
-        g.renderer.render(&mut encoder, &view, background);
+        g.render(&mut encoder, &view, background);
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
                 texture: &texture,

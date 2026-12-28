@@ -92,6 +92,7 @@ function setup(nodes: number, labels?: string[]) {
   };
   let gone = false;
   class Probe extends SearchMethods {
+    protected cancelGesture(): void {}
     get destroyed(): boolean {
       return gone;
     }

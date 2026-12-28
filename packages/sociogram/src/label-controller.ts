@@ -219,8 +219,9 @@ export class LabelController {
       }
     }
     for (const a of this.#annotations) {
-      const p = engine.world_to_screen(a.x, a.y);
-      add(a.text, p[0] as number, p[1] as number, false, true);
+      const [x, y] = engine.world_to_screen(a.x, a.y, 0);
+      // Behind the camera of a graph in space it has no place.
+      if (x !== undefined && y !== undefined) add(a.text, x, y, false, true);
     }
     const texts = this.#texts;
     if (texts !== undefined) {

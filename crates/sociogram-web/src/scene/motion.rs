@@ -178,14 +178,24 @@ impl Scene {
     /// of the picture, `scale` its size relative to the screen (1 on screen) and
     /// `detail` the share of the range that `Auto` uses.
     pub(super) fn apply_link_fade(&mut self, side: f32, scale: f32, detail: f32) {
-        let (start, end) = match self.link_fade.scaled(scale) {
-            LinkFade::Px { start, end } => (start, end),
-            LinkFade::Auto if self.fades_by_itself(detail) => {
-                (side * 0.125 * detail, side * 0.375 * detail)
-            }
-            LinkFade::Off | LinkFade::Auto => (0.0, 0.0),
-        };
+        let [start, end] = self.fade_range(side, scale, detail);
         self.painter.set_link_fade(start, end);
+    }
+
+    fn fade_range(&self, side: f32, scale: f32, detail: f32) -> [f32; 2] {
+        match self.link_fade.scaled(scale) {
+            LinkFade::Px { start, end } => [start, end],
+            LinkFade::Auto if self.fades_by_itself(detail) => {
+                [side * 0.125 * detail, side * 0.375 * detail]
+            }
+            LinkFade::Off | LinkFade::Auto => [0.0, 0.0],
+        }
+    }
+
+    /// The fade range of a still picture on screen, `[0, 0]` for none.
+    pub(super) fn still_fade_range(&self) -> [f32; 2] {
+        let [width, height] = self.camera.viewport;
+        self.fade_range(width.max(height), 1.0, 1.0)
     }
 
     /// Whether this frame leaves the GPU to the moving camera instead of making

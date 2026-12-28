@@ -11,7 +11,8 @@ export type {
   SociogramOptions,
 } from "./view.js";
 export type { LayoutSettings, SimulationState } from "./simulation.js";
-export type { CameraChange, CameraMoveOptions, FitViewOptions, ZoomToNodeOptions } from "./camera.js";
+export type { CameraChange, CameraMoveOptions, FitViewOptions, Orbit, ZoomToNodeOptions } from "./camera.js";
+export type { Dimensions, SpaceOptions } from "./space-methods.js";
 export type { ScreenshotOptions } from "./screenshot.js";
 export type { LabelAnnotation, LabelOptions } from "./labels.js";
 export type { KeyboardOptions, NodeDescription } from "./keyboard.js";

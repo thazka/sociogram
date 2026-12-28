@@ -53,7 +53,7 @@ impl Scene {
     /// the node, in drawing-buffer pixels, so a label put there does not cover
     /// it. Uses the latest position snapshot.
     pub fn label_picks(
-        &self,
+        &mut self,
         forced: &[u32],
         top_n: usize,
         dynamic_count: usize,
@@ -69,6 +69,7 @@ impl Scene {
         if top_n > MAX_LABELS || dynamic_count > MAX_LABELS || selected_max > MAX_LABELS {
             return Err(invalid(format!("at most {MAX_LABELS} labels per group")));
         }
+        self.project();
         let selection = &self.interaction.selection;
         let flags = selection.is_active().then(|| selection.node_flags());
         let request = LabelRequest {

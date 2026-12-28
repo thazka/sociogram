@@ -5,6 +5,7 @@ import { DataMethods } from "./data-methods.js";
 import { KeyboardLayer } from "./keyboard-layer.js";
 import { KeyboardCursor, resolveKeyboard } from "./keyboard.js";
 import type { KeyboardOptions } from "./keyboard.js";
+import { reducedMotion } from "./motion.js";
 import type { ClickSelection, SelectOp } from "./pointer.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
 
@@ -55,7 +56,7 @@ export abstract class KeyboardMethods extends DataMethods {
         const ratio = this.cameraRatio();
         this.cameraEngine().zoom_at(factor, x * ratio, y * ratio);
       },
-      fit: () => this.fitView({ duration: this.#duration() }),
+      fit: () => this.resetView({ duration: this.#duration() }),
     }));
 
     const listen = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void): void => {
@@ -139,13 +140,13 @@ export abstract class KeyboardMethods extends DataMethods {
 
   #bringIntoView(index: number): void {
     const at = this.#place(index);
-    if (at === undefined) return;
     const { clientWidth: w, clientHeight: h } = this.labelCanvas();
     const near = (v: number, size: number): boolean => Math.min(v, size - v) < Math.min(EDGE, size / 4);
-    if (near(at.x, w) || near(at.y, h)) this.cameraEngine().zoom_to_node(index, this.#duration(), -1);
+    // In space a node without a place is behind the camera.
+    if (at === undefined ? this.dimensions === 3 : near(at.x, w) || near(at.y, h)) this.cameraEngine().zoom_to_node(index, this.#duration(), -1);
   }
 
   #duration(): number {
-    return matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : MOVE_MS;
+    return reducedMotion() ? 0 : MOVE_MS;
   }
 }

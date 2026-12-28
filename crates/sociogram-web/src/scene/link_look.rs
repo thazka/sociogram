@@ -85,7 +85,8 @@ impl Scene {
     pub(super) fn link_near(&mut self, world: [f32; 2], radius: f32) -> Option<usize> {
         let edges = self.graph.as_ref()?.edges();
         let look = self.link_look;
-        let curve = look.curved.then(|| Curve {
+        // In space links are straight.
+        let curve = (look.curved && self.space.is_none()).then(|| Curve {
             distance: look.curve_distance,
             weight: look.curve_weight,
             segments: look.segments(self.link_count),

@@ -61,10 +61,11 @@ impl Scene {
     /// cluster that has nodes — x and y in drawing-buffer pixels, the cluster,
     /// its size on screen as a radius in pixels, and its number of nodes.
     pub fn cluster_labels(&mut self) -> Vec<f32> {
-        let state = &mut self.clusters;
-        if state.count == 0 {
+        if self.clusters.count == 0 {
             return Vec::new();
         }
+        self.project();
+        let state = &mut self.clusters;
         if state.stats_version != self.snapshot_version || state.stats.len() != state.count {
             state.stats = cluster_stats(&self.snapshot, &state.ids, state.count);
             state.stats_version = self.snapshot_version;

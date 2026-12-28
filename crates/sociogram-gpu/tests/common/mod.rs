@@ -25,7 +25,15 @@ pub fn render(
     setup(&mut r, device);
     // After `setup`: the camera uniform also carries the renderer's link-fade range.
     r.set_camera(queue, camera);
+    picture(ctx, |enc, view| r.render(enc, view, wgpu::Color::BLACK))
+}
 
+/// What `draw` draws, as RGBA pixels.
+pub fn picture(
+    ctx: &GpuContext,
+    draw: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
+) -> Vec<u8> {
+    let (device, queue) = (&ctx.device, &ctx.queue);
     let tex = device.create_texture(&wgpu::TextureDescriptor {
         label: None,
         size: wgpu::Extent3d {
@@ -49,7 +57,7 @@ pub fn render(
     });
 
     let mut enc = device.create_command_encoder(&Default::default());
-    r.render(&mut enc, &view, wgpu::Color::BLACK);
+    draw(&mut enc, &view);
     enc.copy_texture_to_buffer(
         wgpu::TexelCopyTextureInfo {
             texture: &tex,

@@ -71,6 +71,7 @@ fn row() -> Scene {
         positions: Some([-60.0, -20.0, 20.0, 60.0].map(|x| [x, 0.0]).to_vec()),
         sizes: Some(vec![6.0; 4]),
         colors: Some(vec![RED, RED, BLUE, RED]),
+        depths: None,
     });
     s.set_zoom(1.0, 0.0).unwrap();
     s
@@ -325,6 +326,7 @@ fn it_looks_like_the_picture_of_the_gpu() {
         ]),
         sizes: Some(vec![4.0, 7.0, 10.0, 5.0, 8.0, 3.0]),
         colors: Some(vec![RED, BLUE, [0.2, 0.9, 0.3, 0.6], RED, BLUE, RED]),
+        depths: None,
     };
     let set = |s: &mut Scene| {
         s.set_data(data()).unwrap();

@@ -12,6 +12,7 @@ import type { StyleSpecs } from "./style-spec.js";
 import type { ClickSelection, SelectLinkOnClick } from "./pointer.js";
 import type { CpuLimit, Renderer } from "./renderer.js";
 import type { LayoutSettings } from "./simulation.js";
+import type { Dimensions, SpaceOptions } from "./space-methods.js";
 
 export interface GraphData extends StyleSpecs {
   nodeCount: number;
@@ -19,6 +20,8 @@ export interface GraphData extends StyleSpecs {
   edges: ArrayLike<number> | Uint32Array;
   /** Two numbers per node. Random if omitted. */
   positions?: Float32Array;
+  /** The third coordinate, one number per node, for a graph in space (see `dimensions`). */
+  positionsZ?: Float32Array;
   /** One radius per node, in pixels at zoom 1. */
   sizes?: Float32Array;
   /** RGBA (0..1), four numbers per node. */
@@ -39,6 +42,8 @@ export interface GraphChange {
     count: number;
     /** Two numbers per added node. Left out: next to the neighbours, else in the middle. */
     positions?: Float32Array;
+    /** The third coordinate, one number per added node; only together with `positions`. */
+    positionsZ?: Float32Array;
     /** One radius per added node. */
     sizes?: Float32Array;
     /** RGBA (0..1), four numbers per added node. */
@@ -100,9 +105,13 @@ export interface SociogramOptions {
    * 9,000 links; `false` takes any size. With WebGPU it has no effect.
    */
   cpuLimit?: CpuLimit | false;
+  /** Show the graph in the plane (`2`, default) or in space (`3`, needs WebGPU); see `setDimensions`. */
+  dimensions?: Dimensions;
+  /** How a graph in space looks; see `setSpaceOptions`. */
+  space?: SpaceOptions;
   /** Upper bound for the device pixel ratio used for the drawing buffer. */
   maxPixelRatio?: number;
-  /** Dragging a node moves it, dragging empty space pans. Default `true`. */
+  /** Dragging a node moves it, dragging empty canvas pans (or turns a graph in space). Default `true`. */
   dragNodes?: boolean;
   /** Layout temperature (0 to 1) kept while a node is dragged, so the graph reacts. Default `0.3`. */
   dragHeat?: number;
@@ -130,11 +139,12 @@ export interface SociogramOptions {
   links?: LinkOptions;
 }
 
-/** A node drag started, moved or ended. `x` and `y` are world coordinates. */
+/** A node drag started, moved or ended. `x` and `y` are world coordinates, and so is `z`, in space only. */
 export interface NodeDragEvent {
   index: number;
   x: number;
   y: number;
+  z?: number;
 }
 
 export interface SelectionChange {
@@ -204,5 +214,5 @@ export interface SimulationTick {
   energy: number;
   /** The node under the pointer, if any, with its world position. */
   hoveredIndex?: number;
-  hoveredPosition?: { x: number; y: number };
+  hoveredPosition?: { x: number; y: number; z?: number };
 }

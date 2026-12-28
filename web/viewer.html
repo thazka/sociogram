@@ -31,10 +31,10 @@
     </label>
   </div>
   <div class="row">
-    <button id="fit">Fit</button><button id="reheat">Reheat</button><button id="shot">Screenshot</button>
+    <button id="dims">3D</button><button id="look" hidden>Flat nodes</button><button id="fit">Fit</button><button id="reheat">Reheat</button><button id="shot">Screenshot</button>
   </div>
   <div id="msg"></div>
-  <div style="margin-top:8px;color:#8b949e">Drag to pan, wheel to zoom, hover/click nodes.</div>
+  <div id="help" style="margin-top:8px;color:#8b949e"></div>
 </div>
 <script type="module">
 import { SociogramView } from "/packages/sociogram/dist/index.js";
@@ -62,7 +62,8 @@ function communityGraph(n) {
 let view;
 async function start() {
   try {
-    view = await SociogramView.create($("c"));
+    view = await SociogramView.create($("c"), { dimensions: params.has("3d") ? 3 : 2 });
+    showDimensions();
   } catch (e) {
     $("stats").textContent = "";
     $("msg").textContent = e.name === "WebGpuUnsupportedError" ? "This browser cannot run WebGPU (try a current Chrome or Edge)." : String(e.message || e);
@@ -99,6 +100,20 @@ function applyFade() {
 }
 $("size").addEventListener("change", () => view && load(Number($("size").value)));
 $("fade").addEventListener("change", () => view && applyFade());
+function showDimensions() {
+  const space = view.dimensions === 3;
+  $("dims").textContent = space ? "2D" : "3D";
+  $("look").hidden = !space;
+  $("help").textContent = space
+    ? "Drag to turn, Shift + drag to pan, wheel to go nearer, drag a node to move it, 0 for the first view."
+    : "Drag to pan, wheel to zoom, drag a node to move it, hover/click nodes.";
+}
+$("dims").addEventListener("click", () => { view?.setDimensions(view.dimensions === 3 ? 2 : 3); if (view) showDimensions(); });
+$("look").addEventListener("click", () => {
+  const flat = view.getSpaceOptions().shading === "flat";
+  view.setSpaceOptions({ shading: flat ? "sphere" : "flat" });
+  $("look").textContent = flat ? "Flat nodes" : "Spheres";
+});
 $("fit").addEventListener("click", () => view?.fitView());
 $("reheat").addEventListener("click", () => view?.reheat());
 $("shot").addEventListener("click", async () => {

@@ -3,8 +3,11 @@
 // A press on empty canvas pans the camera. A press on a node drags that node,
 // but only once the pointer has moved past the click slop (a press that does
 // not move is a click). While a selection tool is active the press draws a
-// rectangle or a lasso instead. The machine is pure: the engine, the overlay
+// rectangle or a lasso instead. In space a press on empty canvas turns the
+// graph, and pans with Shift. The machine is pure: the engine, the overlay
 // and the host callbacks are injected, so it is tested without a browser.
+
+import { Swing } from "./swing.js";
 
 export type SelectionTool = "none" | "rectangle" | "lasso";
 export type ClickSelection = "node" | "neighbours" | "none";
@@ -34,6 +37,8 @@ export interface PointerInput {
   altKey: boolean;
   /** A finger, not a mouse or a pen. */
   touch: boolean;
+  /** When it happened, in milliseconds. */
+  time: number;
 }
 
 export interface PointerEngine {
@@ -47,6 +52,12 @@ export interface PointerEngine {
   endDrag(): void;
   /** Pan by canvas pixels. */
   panBy(dx: number, dy: number): void;
+  /** The graph is in space, so that it can be turned. */
+  inSpace(): boolean;
+  /** Turn it by canvas pixels. */
+  turnBy(dx: number, dy: number): void;
+  /** Let it turn on, by canvas pixels per millisecond. */
+  spin(vx: number, vy: number): void;
   /** Zoom around a canvas position. */
   zoomAt(factor: number, x: number, y: number): void;
   selectRect(x0: number, y0: number, x1: number, y1: number, op: SelectOp): void;
@@ -54,8 +65,11 @@ export interface PointerEngine {
   selectAt(x: number, y: number, neighbours: boolean, op: SelectOp): "none" | "node" | "link" | "ignored";
   clearSelection(): void;
   hasSelection(): boolean;
-  toWorld(x: number, y: number): readonly [number, number];
+  /** With a third number in space. */
+  toWorld(x: number, y: number): WorldPoint;
 }
+
+export type WorldPoint = readonly [x: number, y: number, z?: number];
 
 export interface PointerOverlay {
   rectangle(x0: number, y0: number, x1: number, y1: number): void;
@@ -65,9 +79,9 @@ export interface PointerOverlay {
 
 export interface PointerHooks {
   /** World position of the pointer. */
-  dragStart(index: number, x: number, y: number): void;
-  drag(index: number, x: number, y: number): void;
-  dragEnd(index: number, x: number, y: number): void;
+  dragStart(index: number, ...world: WorldPoint): void;
+  drag(index: number, ...world: WorldPoint): void;
+  dragEnd(index: number, ...world: WorldPoint): void;
   click(index: number): void;
   /** A click on a link that is not on a node. Coordinates are CSS pixels. */
   linkClick(index: number, clientX: number, clientY: number): void;
@@ -91,7 +105,7 @@ export interface PointerDeps {
   scale: () => number;
 }
 
-type State = "idle" | "pressed" | "panning" | "dragging" | "selecting" | "pinching";
+type State = "idle" | "pressed" | "panning" | "turning" | "dragging" | "selecting" | "pinching";
 
 const slopOf = (e: PointerInput): number => (e.touch ? TOUCH_SLOP : CLICK_SLOP);
 
@@ -115,6 +129,7 @@ export class PointerMachine {
   #pending = -1; // node under the press, while it may still turn out to be a click
   #path: Array<[number, number]> = []; // canvas pixels
   #clientPath: Array<[number, number]> = [];
+  readonly #swing = new Swing();
 
   constructor(deps: PointerDeps) {
     this.#d = deps;
@@ -138,8 +153,9 @@ export class PointerMachine {
     }
     // A press on a node may still turn out to be a click, so the drag only
     // starts once the pointer has moved past the click slop (see `move`).
-    this.#pending = cfg.dragNodes ? this.#d.engine.pick(e.x, e.y) : -1;
-    this.#state = this.#pending >= 0 ? "pressed" : "panning";
+    const pans = e.shiftKey && this.#d.engine.inSpace();
+    this.#pending = cfg.dragNodes && !pans ? this.#d.engine.pick(e.x, e.y) : -1;
+    this.#state = this.#pending >= 0 ? "pressed" : this.#onEmpty(e);
   }
 
   move(e: PointerInput): void {
@@ -161,18 +177,19 @@ export class PointerMachine {
       if (start !== undefined && hit >= 0) {
         this.#state = "dragging";
         this.#node = hit;
-        const [wx, wy] = engine.toWorld(start.x, start.y);
-        hooks.dragStart(hit, wx, wy);
+        hooks.dragStart(hit, ...engine.toWorld(start.x, start.y));
       } else {
-        this.#state = "panning";
+        this.#state = this.#onEmpty(e);
       }
     }
     if (this.#state === "panning") {
       engine.panBy(dx * scale(), dy * scale());
+    } else if (this.#state === "turning") {
+      engine.turnBy(dx * scale(), dy * scale());
+      this.#swing.add(e.time, dx, dy);
     } else if (this.#state === "dragging") {
       engine.dragTo(e.x, e.y);
-      const [wx, wy] = engine.toWorld(e.x, e.y);
-      hooks.drag(this.#node, wx, wy);
+      hooks.drag(this.#node, ...engine.toWorld(e.x, e.y));
     } else if (this.#start !== undefined) {
       const lastPoint = this.#clientPath[this.#clientPath.length - 1];
       if (
@@ -198,9 +215,9 @@ export class PointerMachine {
     const moved = this.#moved;
     const { engine, overlay, hooks, config } = this.#d;
     if (state === "dragging") {
-      const [wx, wy] = engine.toWorld(e.x, e.y);
+      const world = engine.toWorld(e.x, e.y);
       engine.endDrag();
-      hooks.dragEnd(this.#node, wx, wy);
+      hooks.dragEnd(this.#node, ...world);
       this.#reset();
       if (moved < slopOf(e)) this.#click(e);
     } else if (state === "selecting" && start !== undefined) {
@@ -219,9 +236,16 @@ export class PointerMachine {
         hooks.selectionChanged();
       }
     } else {
+      const speed = state === "turning" ? this.#swing.release(e.time) : undefined;
       this.#reset();
       if (moved < slopOf(e)) this.#click(e);
+      else if (speed !== undefined) engine.spin(speed[0] * this.#d.scale(), speed[1] * this.#d.scale());
     }
+  }
+
+  /** What a drag that is not on a node does. */
+  #onEmpty(e: PointerInput): State {
+    return this.#d.engine.inSpace() && !e.shiftKey ? "turning" : "panning";
   }
 
   /**
@@ -250,10 +274,11 @@ export class PointerMachine {
 
   cancel(): void {
     if (this.#state === "dragging") {
-      this.#d.engine.endDrag();
       const last = this.#last;
-      const [wx, wy] = last ? this.#d.engine.toWorld(last.x, last.y) : [0, 0];
-      this.#d.hooks.dragEnd(this.#node, wx, wy);
+      // Before the end: in space it says how far away the pointer is.
+      const world: WorldPoint = last ? this.#d.engine.toWorld(last.x, last.y) : [0, 0];
+      this.#d.engine.endDrag();
+      this.#d.hooks.dragEnd(this.#node, ...world);
     }
     this.#d.overlay.hide();
     this.#reset();

@@ -24,6 +24,7 @@ function setup(links = 10) {
   const canvas = { style: { cursor: "" } };
   const events: Array<[string, unknown]> = [];
   class Probe extends LinkMethods {
+    protected cancelGesture(): void {}
     get destroyed(): boolean {
       return false;
     }

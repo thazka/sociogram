@@ -13,6 +13,7 @@ function setup() {
     clear_link_filter: () => void (links = undefined),
   };
   class Probe extends FilterMethods {
+    protected cancelGesture(): void {}
     get destroyed(): boolean {
       return false;
     }

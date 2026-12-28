@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PointerMachine } from "../src/pointer.js";
-import type { PointerConfig, PointerEngine, PointerInput } from "../src/pointer.js";
+import type { PointerConfig, PointerEngine, PointerInput, WorldPoint } from "../src/pointer.js";
 
 const at = (x: number, y: number, extra: Partial<PointerInput> = {}): PointerInput => ({
   x: x * 2,
@@ -10,6 +10,7 @@ const at = (x: number, y: number, extra: Partial<PointerInput> = {}): PointerInp
   shiftKey: false,
   altKey: false,
   touch: false,
+  time: 0,
   ...extra,
 });
 
@@ -21,13 +22,16 @@ function setup(config: Partial<PointerConfig> = {}) {
     dragTo: vi.fn(),
     endDrag: vi.fn(),
     panBy: vi.fn(),
+    inSpace: vi.fn(() => false),
+    turnBy: vi.fn(),
+    spin: vi.fn(),
     zoomAt: vi.fn(),
     selectRect: vi.fn(),
     selectPolygon: vi.fn(),
     selectAt: vi.fn((): "none" | "node" | "link" | "ignored" => "none"),
     clearSelection: vi.fn(),
     hasSelection: vi.fn(() => false),
-    toWorld: vi.fn((x: number, y: number) => [x / 10, y / 10] as const),
+    toWorld: vi.fn((x: number, y: number): WorldPoint => [x / 10, y / 10]),
   } satisfies PointerEngine;
   const overlay = { rectangle: vi.fn(), polygon: vi.fn(), hide: vi.fn() };
   const hooks = { dragStart: vi.fn(), drag: vi.fn(), dragEnd: vi.fn(), click: vi.fn(), linkClick: vi.fn(), selectionChanged: vi.fn() };
@@ -265,5 +269,83 @@ describe("PointerMachine", () => {
       machine.up(at(10, 20));
       expect(hooks.selectionChanged).toHaveBeenCalled();
     });
+  });
+});
+
+describe("in space", () => {
+  function space(config: Partial<PointerConfig> = {}) {
+    const t = setup(config);
+    t.engine.inSpace.mockReturnValue(true);
+    t.engine.toWorld.mockImplementation((x, y) => [x / 10, y / 10, 7]);
+    return t;
+  }
+
+  it("a drag on empty canvas turns the graph, and pans with Shift, also from a node", () => {
+    const { engine, machine } = space();
+    machine.down(at(10, 10));
+    machine.move(at(30, 25));
+    machine.up(at(30, 25));
+    expect(engine.turnBy).toHaveBeenCalledWith(40, 30);
+    expect(engine.panBy).not.toHaveBeenCalled();
+    engine.turnBy.mockClear();
+    engine.pick.mockReturnValue(3);
+    machine.down(at(10, 10, { shiftKey: true }));
+    machine.move(at(30, 25, { shiftKey: true }));
+    machine.up(at(30, 25, { shiftKey: true }));
+    expect(engine.panBy).toHaveBeenCalledWith(40, 30);
+    expect(engine.turnBy).not.toHaveBeenCalled();
+    expect(engine.beginDrag).not.toHaveBeenCalled();
+  });
+
+  it("Shift and a click still adds to the selection", () => {
+    const { engine, machine } = space();
+    engine.pick.mockReturnValue(3);
+    machine.down(at(10, 10, { shiftKey: true }));
+    machine.up(at(10, 10, { shiftKey: true }));
+    expect(engine.selectAt).toHaveBeenCalledWith(20, 20, false, "add");
+  });
+
+  it("a dragged node is reported with its third coordinate, also when the drag is cancelled", () => {
+    const { engine, hooks, machine } = space();
+    engine.pick.mockReturnValue(3);
+    engine.beginDrag.mockReturnValue(3);
+    engine.endDrag.mockImplementation(() => engine.toWorld.mockReturnValue([0, 0, 0]));
+    machine.down(at(10, 10));
+    machine.move(at(30, 25));
+    expect(hooks.dragStart).toHaveBeenCalledWith(3, 2, 2, 7);
+    expect(hooks.drag).toHaveBeenCalledWith(3, 6, 5, 7);
+    machine.cancel();
+    expect(hooks.dragEnd).toHaveBeenCalledWith(3, 6, 5, 7);
+  });
+
+  it("turns on when it is let go in motion, by canvas pixels per millisecond", () => {
+    const { engine, machine } = space();
+    machine.down(at(0, 0, { time: 1000 }));
+    for (let k = 1; k <= 5; k++) machine.move(at(k * 10, k * -5, { time: 1000 + k * 10 }));
+    machine.up(at(50, -25, { time: 1050 }));
+    expect(engine.spin).toHaveBeenCalledTimes(1);
+    const [vx, vy] = engine.spin.mock.calls[0] as unknown as [number, number];
+    expect(vx).toBeCloseTo(2); // 1 CSS pixel per ms, two canvas pixels each
+    expect(vy).toBeCloseTo(-1);
+  });
+
+  it("does not turn on after a rest, a click, a pan or two fingers", () => {
+    const { engine, machine } = space();
+    const drag = (extra: Partial<PointerInput>, upAt: number) => {
+      machine.down(at(0, 0, { time: 0, ...extra }));
+      for (let k = 1; k <= 5; k++) machine.move(at(k * 10, 0, { time: k * 10, ...extra }));
+      machine.up(at(50, 0, { time: upAt, ...extra }));
+    };
+    drag({}, 400);
+    drag({ shiftKey: true }, 50);
+    machine.down(at(0, 0));
+    machine.up(at(1, 0, { time: 1 }));
+    machine.pinch(at(0, 0), at(50, 0));
+    machine.pinch(at(0, 0, { time: 5 }), at(80, 0, { time: 5 }));
+    machine.panOn(at(0, 0, { time: 10 }));
+    machine.move(at(40, 0, { time: 20 }));
+    machine.up(at(40, 0, { time: 21 }));
+    expect(engine.spin).not.toHaveBeenCalled();
+    expect(engine.panBy).toHaveBeenLastCalledWith(80, 0); // the finger that is left still pans
   });
 });

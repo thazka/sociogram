@@ -23,7 +23,7 @@ pub(super) struct CameraMove {
 }
 
 /// Slow start, fast middle, slow end.
-fn ease_in_out(t: f32) -> f32 {
+pub(super) fn ease_in_out(t: f32) -> f32 {
     if t < 0.5 {
         4.0 * t * t * t
     } else {
@@ -76,7 +76,7 @@ impl CameraMove {
     }
 }
 
-fn check_duration(duration_ms: f32) -> Result<(), SceneError> {
+pub(super) fn check_duration(duration_ms: f32) -> Result<(), SceneError> {
     if !duration_ms.is_finite() || !(0.0..=MAX_MOVE_MS).contains(&duration_ms) {
         return Err(invalid(format!(
             "duration must be between 0 and {MAX_MOVE_MS} milliseconds"
@@ -85,17 +85,26 @@ fn check_duration(duration_ms: f32) -> Result<(), SceneError> {
     Ok(())
 }
 
-fn check_padding(padding: f32) -> Result<(), SceneError> {
+pub(super) fn check_padding(padding: f32) -> Result<(), SceneError> {
     if !padding.is_finite() || !(0.0..0.5).contains(&padding) {
         return Err(invalid("padding must be at least 0 and less than 0.5"));
     }
     Ok(())
 }
 
+/// The positions of these nodes.
+fn chosen<T: Copy>(positions: &[T], indices: &[u32]) -> Result<Vec<T>, SceneError> {
+    let of = |&i: &u32| {
+        let p = positions.get(i as usize).copied();
+        p.ok_or_else(|| invalid(format!("node index {i} is out of range")))
+    };
+    indices.iter().map(of).collect()
+}
+
 impl Scene {
     /// True while a camera animation is running.
     pub fn is_camera_moving(&self) -> bool {
-        self.camera_move.is_some()
+        self.camera_move.is_some() || self.space.as_ref().is_some_and(|s| s.is_moving())
     }
 
     /// Ends a running animation where it is. Called by every user input.
@@ -107,7 +116,7 @@ impl Scene {
     /// milliseconds). Returns whether the camera changed.
     pub fn advance_camera(&mut self, now_ms: f64) -> bool {
         let Some(mut mv) = self.camera_move else {
-            return false;
+            return self.advance_camera3(now_ms);
         };
         let (center, zoom, done) = mv.sample(now_ms);
         self.camera.center = center;
@@ -130,6 +139,7 @@ impl Scene {
             mv.from_zoom = grown(mv.from_zoom);
             mv.to_zoom = grown(mv.to_zoom);
         }
+        self.rescale3(factor);
         self.link_fade = self.link_fade.scaled(factor);
     }
 
@@ -158,7 +168,9 @@ impl Scene {
     pub fn fit_view(&mut self, duration_ms: f32, padding: f32) -> Result<(), SceneError> {
         check_duration(duration_ms)?;
         check_padding(padding)?;
-        if let Some((lo, hi)) = bounds(&self.snapshot) {
+        if let Some(points) = self.positions3().map(<[_]>::to_vec) {
+            self.fit3(&points, duration_ms, padding);
+        } else if let Some((lo, hi)) = bounds(&self.snapshot) {
             let (center, zoom) = self.camera.fit_target(lo, hi, padding);
             self.move_camera(center, zoom, duration_ms);
         } else {
@@ -185,14 +197,12 @@ impl Scene {
                 indices.len()
             )));
         }
-        let mut points = Vec::with_capacity(indices.len());
-        for &i in indices {
-            let p = self
-                .snapshot
-                .get(i as usize)
-                .ok_or_else(|| invalid(format!("node index {i} is out of range")))?;
-            points.push(*p);
+        if let Some(positions) = self.positions3() {
+            let points = chosen(positions, indices)?;
+            self.fit3(&points, duration_ms, padding);
+            return Ok(());
         }
+        let points = chosen(&self.snapshot, indices)?;
         self.fit_view_points(&points, duration_ms, padding)
     }
 
@@ -214,6 +224,11 @@ impl Scene {
         {
             return Err(invalid("fit points must be finite numbers"));
         }
+        if self.space.is_some() {
+            let points: Vec<_> = points.iter().map(|p| [p[0], p[1], 0.0]).collect();
+            self.fit3(&points, duration_ms, padding);
+            return Ok(());
+        }
         let (lo, hi) = bounds(points).ok_or_else(|| invalid("fit needs a point"))?;
         let (center, zoom) = self.camera.fit_target(lo, hi, padding);
         self.move_camera(center, zoom, duration_ms);
@@ -228,9 +243,16 @@ impl Scene {
         zoom: Option<f32>,
     ) -> Result<(), SceneError> {
         check_duration(duration_ms)?;
+        let kept = zoom.is_none();
         let zoom = zoom.unwrap_or(self.camera.zoom);
         if !zoom.is_finite() || zoom <= 0.0 {
             return Err(invalid("zoom must be a positive number"));
+        }
+        if let Some(positions) = self.positions3() {
+            // From here on the camera circles around this node.
+            let target = chosen(positions, &[index])?[0];
+            self.go_to3(Some(target), (!kept).then_some(zoom), duration_ms);
+            return Ok(());
         }
         let p = *self
             .snapshot
@@ -245,6 +267,9 @@ impl Scene {
         check_duration(duration_ms)?;
         if !zoom.is_finite() || zoom <= 0.0 {
             return Err(invalid("zoom must be a positive number"));
+        }
+        if self.space.is_some() && self.go_to3(None, Some(zoom), duration_ms) {
+            return Ok(());
         }
         self.move_camera(self.camera.center, zoom, duration_ms);
         Ok(())

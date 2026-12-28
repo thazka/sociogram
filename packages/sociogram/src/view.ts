@@ -1,5 +1,6 @@
 import { loadWasm } from "./load-wasm.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
+import { worldPoint } from "./camera.js";
 import { toIndices } from "./indices.js";
 import type { DomOverlay } from "./overlay.js";
 import { startFrameLoop } from "./frame-loop.js";
@@ -111,7 +112,7 @@ export class SociogramView extends KeyboardMethods {
     const applyStyles = this.planStyles(data, data.nodeCount, Math.floor(edges.length / 2));
     const applyClusters = this.planClusters(data.clusters, data.nodeCount);
     const applyData = this.planNodeData(data.nodeData, data.nodeCount);
-    this.sendData(() => engine.set_data(data.nodeCount, edges, data.positions, data.sizes, data.colors));
+    this.sendData(() => engine.set_data(data.nodeCount, edges, data.positions, data.sizes, data.colors, data.positionsZ));
     applyStyles(engine);
     applyClusters(engine);
     if (weights !== undefined) engine.set_label_weights(weights);
@@ -207,7 +208,7 @@ export class SociogramView extends KeyboardMethods {
     return settingsFromArray(this.#live().layout_settings());
   }
 
-  /** Switch node dragging on or off (off: a drag always pans). */
+  /** Switch node dragging on or off (off: every drag moves the view). */
   setDragNodes(on: boolean): void {
     this.#live();
     this.#dragNodes = on;
@@ -420,14 +421,14 @@ export class SociogramView extends KeyboardMethods {
       engine: this.#live(),
       config: () => ({ dragNodes: this.#dragNodes, tool: this.#tool, clickSelection: this.#clickSelection, linkClicks: this.#events.has("linkClick") }),
       hooks: {
-        dragStart: (index, x, y) => {
-          this.#events.emit("nodeDragStart", { index, x, y });
+        dragStart: (index, ...world) => {
+          this.#events.emit("nodeDragStart", { index, ...worldPoint(world as readonly number[]) });
           // A drag can restart the simulation. Delivering inside the pointer machine would let a
           // listener destroy the view while the machine is still using the engine.
           queueMicrotask(() => this.#syncSimulation());
         },
-        drag: (index, x, y) => this.#events.emit("nodeDrag", { index, x, y }),
-        dragEnd: (index, x, y) => this.#events.emit("nodeDragEnd", { index, x, y }),
+        drag: (index, ...world) => this.#events.emit("nodeDrag", { index, ...worldPoint(world as readonly number[]) }),
+        dragEnd: (index, ...world) => this.#events.emit("nodeDragEnd", { index, ...worldPoint(world as readonly number[]) }),
         click: (index) => this.nodeClicked(index),
         linkClick: (index, x, y) => this.linkClicked(index, x, y),
         selectionChanged: () => this.#emitSelection(),

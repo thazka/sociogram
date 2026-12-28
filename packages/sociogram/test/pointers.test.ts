@@ -4,7 +4,7 @@ import type { PointerConfig, PointerEngine, PointerInput } from "../src/pointer.
 import { Pointers } from "../src/pointers.js";
 import { wheelHandler } from "../src/wheel.js";
 
-const mouse = (x: number, y: number): PointerInput => ({ x: x * 2, y: y * 2, clientX: x, clientY: y, shiftKey: false, altKey: false, touch: false });
+const mouse = (x: number, y: number): PointerInput => ({ x: x * 2, y: y * 2, clientX: x, clientY: y, shiftKey: false, altKey: false, touch: false, time: 0 });
 const finger = (x: number, y: number): PointerInput => ({ ...mouse(x, y), touch: true });
 
 /** A camera that works as the engine's does: what is under a canvas position. */
@@ -25,6 +25,9 @@ function setup(config: Partial<PointerConfig> = {}) {
       camera.y = y - (y - camera.y) * factor;
       camera.zoom *= factor;
     }),
+    inSpace: vi.fn(() => false),
+    turnBy: vi.fn(),
+    spin: vi.fn(),
     selectRect: vi.fn(),
     selectPolygon: vi.fn(),
     selectAt: vi.fn((): "none" | "node" | "link" | "ignored" => "none"),

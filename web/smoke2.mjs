@@ -15,6 +15,7 @@ import { keyboardChecks, keyboardSpeedChecks } from "./smoke-keyboard.mjs";
 import { installPictureReader } from "./picture-reader.mjs";
 import { cpuChecks } from "./smoke-cpu.mjs";
 import { scaleChecks } from "./smoke-scale.mjs";
+import { spaceChecks } from "./smoke-space.mjs";
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
@@ -76,14 +77,17 @@ try {
   check("screenshot is 960x720 and shows the graph", shot.w === 960 && shot.h === 720 && shot.n > 500, `${shot.w}x${shot.h}, lit ${shot.n}`);
   fs.writeFileSync(path.join(import.meta.dirname, "shot-dpr2.png"), await page.screenshot());
 
-  // hover: sweep the pointer until a node reports hover
+  // hover: sweep the pointer until a node reports hover. A real mouse over the
+  // window of Firefox hovers too, so only what the sweep itself finds counts.
+  const foreign = await page.evaluate("window.__events.splice(0).filter(e => e[0]==='hover').length");
+  if (foreign > 0) console.log(`NOTE  another pointer is over the window (${foreign} hover events): keep the mouse away from it`);
   let hoverPos;
   for (let y = 40; y < 330 && !hoverPos; y += 6) {
     for (let x = 40; x < 440; x += 6) {
       await page.mouse.move(x, y);
       await sleep(4);
-      const ev = await page.evaluate("window.__events.filter(e => e[0]==='hover' && e[1] !== null).length");
-      if (ev > 0) { hoverPos = { x, y }; break; }
+      const over = await page.evaluate("(window.__events.filter(e => e[0]==='hover').at(-1)?.[1] ?? null) !== null");
+      if (over) { hoverPos = { x, y }; break; }
     }
   }
   check("hover event fires with a node index", !!hoverPos, hoverPos ? `${hoverPos.x},${hoverPos.y}` : "");
@@ -1050,6 +1054,7 @@ try {
   // ---- a browser that has it, on a computer that cannot run it
   await cpuChecks(base, check, sleep);
   await scaleChecks(base, check, sleep);
+  await spaceChecks(base, check, sleep);
 } finally {
   await browser.close();
   server.close();

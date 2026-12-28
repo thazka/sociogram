@@ -3,10 +3,30 @@
 //! pixels. Input checks live in `Scene`.
 
 use super::{js_error, Sociogram};
+use crate::Scene;
 use wasm_bindgen::prelude::*;
+
+/// Two numbers in the plane, three in space.
+fn in_world(scene: &Scene, p: [f32; 3]) -> Vec<f32> {
+    let numbers = if scene.camera3().is_some() { 3 } else { 2 };
+    p[..numbers].to_vec()
+}
 
 #[wasm_bindgen]
 impl Sociogram {
+    /// `[center_x, center_y, zoom]`, and in space also `z, yaw, pitch`.
+    pub fn camera(&self) -> Vec<f32> {
+        let Some(scene) = self.inner.as_ref().map(|i| &i.scene) else {
+            return Vec::new();
+        };
+        if let Some(c) = scene.camera3() {
+            let [x, y, z] = c.target;
+            return vec![x, y, c.zoom, z, c.yaw, c.pitch];
+        }
+        let c = scene.camera();
+        vec![c.center[0], c.center[1], c.zoom]
+    }
+
     /// Fit all nodes. `duration_ms` 0 jumps; `padding` is the free fraction of
     /// the viewport on each side (0 up to, not including, 0.5).
     pub fn fit_view(&mut self, duration_ms: f32, padding: f32) -> Result<(), JsError> {
@@ -69,9 +89,24 @@ impl Sociogram {
         Ok(self.inner_quiet()?.scene.is_camera_moving())
     }
 
-    /// Drawing-buffer pixel position of a world point, as `[x, y]`.
-    pub fn world_to_screen(&mut self, x: f32, y: f32) -> Result<Vec<f32>, JsError> {
-        let s = self.inner_quiet()?.scene.camera().world_to_screen([x, y]);
-        Ok(vec![s[0], s[1]])
+    /// Drawing-buffer pixel position of a world point, as `[x, y]`; empty for
+    /// one behind the camera. `z` counts only in space.
+    pub fn world_to_screen(&mut self, x: f32, y: f32, z: f32) -> Result<Vec<f32>, JsError> {
+        let at = self.inner_quiet()?.scene.world_to_screen3([x, y, z]);
+        Ok(at.map_or_else(Vec::new, |p| p.to_vec()))
+    }
+
+    /// World position under a drawing-buffer pixel, as `[x, y]`, in space
+    /// `[x, y, z]` (see `Scene::screen_to_world3`).
+    pub fn screen_to_world(&mut self, x: f32, y: f32) -> Result<Vec<f32>, JsError> {
+        let scene = &self.inner_quiet()?.scene;
+        Ok(in_world(scene, scene.screen_to_world3([x, y])))
+    }
+
+    /// Where a node is in the world, like `screen_to_world`; empty for an unknown one.
+    pub fn node_position(&mut self, index: u32) -> Result<Vec<f32>, JsError> {
+        let scene = &self.inner_quiet()?.scene;
+        let at = scene.node_position(index as usize);
+        Ok(at.map_or_else(Vec::new, |p| in_world(scene, p)))
     }
 }

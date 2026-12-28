@@ -140,3 +140,21 @@ fn random_changes_match_a_plain_model() {
         assert_eq!(plan.node_count, names.len() + round % 3);
     }
 }
+
+#[test]
+fn added_nodes_in_space_start_near_their_neighbours_and_apart() {
+    let mut p = vec![[0.0; 3]; 60];
+    p[1] = [100.0, 0.0, 40.0];
+    let edges: Vec<[u32; 2]> = (2..60).flat_map(|i| [[i, 0], [1, i]]).collect();
+    place_added3(&mut p, 2, &edges, 2.0);
+    let gap = |a: [f32; 3], b: [f32; 3]| (0..3).map(|k| (a[k] - b[k]).powi(2)).sum::<f32>().sqrt();
+    for i in 2..60 {
+        assert!(gap(p[i], [50.0, 0.0, 20.0]) <= 2.001, "{:?}", p[i]);
+        assert!((2..i).all(|j| gap(p[i], p[j]) > 0.01), "{i}");
+    }
+    // They go to all sides, also along z.
+    for k in 0..3 {
+        let from_middle = |i: usize| p[i][k] - [50.0, 0.0, 20.0][k];
+        assert!((2..60).any(|i| from_middle(i) > 0.8) && (2..60).any(|i| from_middle(i) < -0.8));
+    }
+}

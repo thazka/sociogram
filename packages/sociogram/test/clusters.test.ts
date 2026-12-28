@@ -73,6 +73,7 @@ function setup() {
   };
   const named: unknown[] = [];
   class Probe extends ClusterMethods {
+    protected cancelGesture(): void {}
     protected cameraEngine(): Sociogram {
       return engine as unknown as Sociogram;
     }

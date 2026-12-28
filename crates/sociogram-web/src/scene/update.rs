@@ -8,7 +8,9 @@ use super::{Scene, SceneError};
 use crate::lod::auto_space_half;
 use sociogram_core::clusters::NO_CLUSTER;
 use sociogram_core::graph::{DEFAULT_COLOR, DEFAULT_SIZE};
-use sociogram_core::update::{carry, kept_runs, place_added, plan_change, GraphChange};
+use sociogram_core::update::{
+    carry, kept_runs, place_added, place_added3, plan_change, ChangePlan, GraphChange,
+};
 use sociogram_core::{Graph, GraphData, PickIndex};
 use sociogram_gpu::edge_instance_map;
 
@@ -19,6 +21,8 @@ use sociogram_gpu::edge_instance_map;
 pub struct Change<'a> {
     pub add_nodes: usize,
     pub positions: &'a [[f32; 2]],
+    /// The third coordinate; only together with positions.
+    pub depths: &'a [f32],
     pub sizes: &'a [f32],
     pub colors: &'a [[f32; 4]],
     pub label_weights: &'a [f32],
@@ -39,7 +43,54 @@ pub struct Updated {
     pub edge_map: Vec<u32>,
 }
 
+/// Where the nodes are after a change.
+struct Places {
+    flat: Vec<[f32; 2]>,
+    /// In space.
+    deep: Option<Vec<[f32; 3]>>,
+    /// See `Scene::depths`.
+    depths: Vec<f32>,
+}
+
 impl Scene {
+    /// Where the nodes go: kept ones stay, added ones go where the change says
+    /// or next to their neighbours.
+    fn places_after(&self, plan: &ChangePlan, change: &Change, spread: f32) -> Places {
+        let (n, kept) = (plan.node_count, plan.kept_nodes);
+        let depth = |i: usize| change.depths.get(i - kept).copied().unwrap_or(0.0);
+        if let Some(old) = self.positions3() {
+            let mut deep = carry(old, &plan.node_map, n, |_| [0.0; 3]);
+            if change.positions.is_empty() {
+                place_added3(&mut deep, kept, &plan.edges, spread);
+            } else {
+                for (i, p) in (kept..).zip(change.positions) {
+                    deep[i] = [p[0], p[1], depth(i)];
+                }
+            }
+            return Places {
+                flat: deep.iter().map(|p| [p[0], p[1]]).collect(),
+                deep: Some(deep),
+                depths: Vec::new(),
+            };
+        }
+        let mut flat = carry(&self.snapshot, &plan.node_map, n, |_| [0.0; 2]);
+        if change.positions.is_empty() {
+            place_added(&mut flat, kept, &plan.edges, spread);
+        } else {
+            flat[kept..].copy_from_slice(change.positions);
+        }
+        let depths = if self.depths.is_empty() {
+            Vec::new()
+        } else {
+            carry(&self.depths, &plan.node_map, n, depth)
+        };
+        Places {
+            flat,
+            deep: None,
+            depths,
+        }
+    }
+
     /// Apply a change. On error nothing changes.
     pub fn update_data(&mut self, change: Change) -> Result<Updated, SceneError> {
         check(&change)?;
@@ -78,6 +129,7 @@ impl Scene {
                 sizes: given(change.sizes),
                 colors: given(change.colors),
                 positions: given(change.positions),
+                depths: given(change.depths),
             })?;
             if !weights.is_empty() {
                 self.set_label_weights(weights)?;
@@ -89,13 +141,8 @@ impl Scene {
         };
 
         // Everything new is built first, so a failure leaves the graph as it is.
-        let mut positions = carry(&self.snapshot, &plan.node_map, n, |_| [0.0; 2]);
-        if change.positions.is_empty() {
-            let spread = self.layout_settings().link_distance * 0.5;
-            place_added(&mut positions, kept, &plan.edges, spread);
-        } else {
-            positions[kept..].copy_from_slice(change.positions);
-        }
+        let spread = self.layout_settings().link_distance * 0.5;
+        let places = self.places_after(&plan, &change, spread);
         let added = |i: usize| i - kept;
         let graph = Graph::new(GraphData {
             node_count: n,
@@ -110,7 +157,8 @@ impl Scene {
                     .copied()
                     .unwrap_or(DEFAULT_COLOR)
             })),
-            positions: Some(positions.clone()),
+            positions: Some(places.flat.clone()),
+            depths: None,
         })?;
         let mut config = self.options.layout;
         if self.options.auto_space {
@@ -118,7 +166,10 @@ impl Scene {
             config.space_half =
                 auto_space_half(n, &config.base, config.space_half).max(old_layout.space_half());
         }
-        let mut layout = self.backend.new_layout(&graph, config)?;
+        let mut layout = match &places.deep {
+            Some(deep) => self.changed_layout3(&graph, deep, old_layout)?,
+            None => self.backend.new_layout(&graph, config)?,
+        };
         layout.carry_over(old_layout, &kept_runs(&plan.node_map));
         let clusters = &self.clusters;
         let cluster_ids = if clusters.count == 0 {
@@ -179,9 +230,15 @@ impl Scene {
 
         // The camera stays where it is, whether or not the user moved it.
         self.auto_fit = false;
-        self.pick = PickIndex::build(&positions, 16.0);
-        self.snapshot = positions;
-        self.snapshot_version += 1;
+        self.depths = places.depths;
+        if let Some(deep) = places.deep {
+            self.set_positions3(deep);
+            self.project();
+        } else {
+            self.pick = PickIndex::build(&places.flat, 16.0);
+            self.snapshot = places.flat;
+            self.snapshot_version += 1;
+        }
         self.pick_state = Default::default();
         self.readback = None; // sized for the old graph
         Ok(done(plan))
@@ -208,6 +265,7 @@ fn check(change: &Change) -> Result<(), SceneError> {
     }
     for (name, len) in [
         ("positions", change.positions.len()),
+        ("depths", change.depths.len()),
         ("sizes", change.sizes.len()),
         ("colors", change.colors.len()),
         ("label weights", change.label_weights.len()),
@@ -219,9 +277,13 @@ fn check(change: &Change) -> Result<(), SceneError> {
         }
     }
     let finite = change.positions.iter().flatten().all(|v| v.is_finite())
+        && change.depths.iter().all(|v| v.is_finite())
         && change.sizes.iter().all(|v| v.is_finite())
         && change.colors.iter().flatten().all(|v| v.is_finite())
         && change.label_weights.iter().all(|v| v.is_finite());
+    if !change.depths.is_empty() && change.positions.is_empty() {
+        return Err(invalid("depths of added nodes need positions too"));
+    }
     if !finite {
         return Err(invalid("values of added nodes must be finite numbers"));
     }

@@ -8,7 +8,7 @@ import { LinkMethods } from "./link-methods.js";
 import type { GraphChange, GraphUpdate } from "./types.js";
 
 const KEYS = ["addNodes", "addLinks", "removeNodes", "removeLinks", "impulse"];
-const NODE_KEYS = ["count", "positions", "sizes", "colors", "labels", "labelWeights", "clusters", "data"];
+const NODE_KEYS = ["count", "positions", "positionsZ", "sizes", "colors", "labels", "labelWeights", "clusters", "data"];
 
 function known(value: object, keys: readonly string[], what: string): void {
   if (typeof value !== "object" || value === null) throw new RangeError(`${what} must be an object`);
@@ -27,8 +27,6 @@ function numbers(values: ArrayLike<number> | undefined, count: number, perNode: 
 }
 
 export abstract class DataMethods extends LinkMethods {
-  /** Stop a drag or an area selection: its indices are about to change. */
-  protected abstract cancelGesture(): void;
   /** Hand new data to the engine: `CpuLimitError` for a graph too large to show without WebGPU. */
   protected sendData<T>(call: () => T): T {
     return call();
@@ -62,6 +60,8 @@ export abstract class DataMethods extends LinkMethods {
       if (gone.has(node)) throw new RangeError(`addLinks joins node ${node}, which is removed`);
     }
     const positions = numbers(add.positions, count, 2, "positions");
+    const depths = numbers(add.positionsZ, count, 1, "positionsZ");
+    if (add.positionsZ !== undefined && add.positions === undefined) throw new RangeError("addNodes.positionsZ needs positions too");
     const sizes = numbers(add.sizes, count, 1, "sizes");
     const colors = numbers(add.colors, count, 4, "colors");
     const labels = add.labels === undefined ? undefined : checkLabels(add.labels, count);
@@ -78,7 +78,7 @@ export abstract class DataMethods extends LinkMethods {
     this.keepScales();
     const hadSelection = engine.selection_active();
     const maps = this.sendData(() =>
-      engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks, clusters, impulse),
+      engine.update_data(count, positions, sizes, colors, weights, addLinks, removeNodes, removeLinks, clusters, impulse, depths),
     );
     // 0xFFFFFFFF, "removed", reads as -1.
     const nodeMap = new Int32Array(maps.slice(0, nodes).buffer);

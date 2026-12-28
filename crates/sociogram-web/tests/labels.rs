@@ -30,7 +30,7 @@ fn scene(ctx: &sociogram_gpu::GpuContext, data: GraphData) -> Scene {
     scene
 }
 
-fn ids(scene: &Scene, top_n: usize) -> Vec<u32> {
+fn ids(scene: &mut Scene, top_n: usize) -> Vec<u32> {
     scene
         .label_picks(&[], top_n, 0, 100, true)
         .unwrap()
@@ -42,17 +42,17 @@ fn ids(scene: &Scene, top_n: usize) -> Vec<u32> {
 #[test]
 fn without_weights_nodes_are_ranked_by_their_number_of_links() {
     let Some(ctx) = context() else { return };
-    let s = scene(&ctx, star(None));
+    let mut s = scene(&ctx, star(None));
     // Node 0 has three links, nodes 1 to 3 one each, node 4 none; ties go to the lower index.
-    assert_eq!(ids(&s, 3), vec![0, 1, 2]);
-    assert_eq!(ids(&s, 5), vec![0, 1, 2, 3, 4]);
+    assert_eq!(ids(&mut s, 3), vec![0, 1, 2]);
+    assert_eq!(ids(&mut s, 5), vec![0, 1, 2, 3, 4]);
 }
 
 #[test]
 fn sizes_the_host_gave_rank_before_links_do() {
     let Some(ctx) = context() else { return };
-    let s = scene(&ctx, star(Some(vec![1.0, 2.0, 3.0, 4.0, 9.0])));
-    assert_eq!(ids(&s, 3), vec![4, 3, 2]);
+    let mut s = scene(&ctx, star(Some(vec![1.0, 2.0, 3.0, 4.0, 9.0])));
+    assert_eq!(ids(&mut s, 3), vec![4, 3, 2]);
 }
 
 #[test]
@@ -60,9 +60,9 @@ fn explicit_weights_win_and_new_data_goes_back_to_the_defaults() {
     let Some(ctx) = context() else { return };
     let mut s = scene(&ctx, star(None));
     s.set_label_weights(&[0.0, 0.0, 0.0, 5.0, 6.0]).unwrap();
-    assert_eq!(ids(&s, 2), vec![4, 3]);
+    assert_eq!(ids(&mut s, 2), vec![4, 3]);
     s.set_data(star(None)).unwrap();
-    assert_eq!(ids(&s, 1), vec![0]);
+    assert_eq!(ids(&mut s, 1), vec![0]);
 }
 
 #[test]
@@ -76,7 +76,7 @@ fn bad_weights_are_rejected_and_change_nothing() {
     assert!(s
         .set_label_weights(&[1.0, 2.0, 3.0, f32::INFINITY, 5.0])
         .is_err());
-    assert_eq!(ids(&s, 1), vec![0]);
+    assert_eq!(ids(&mut s, 1), vec![0]);
 }
 
 #[test]
@@ -133,7 +133,7 @@ fn an_empty_selection_dims_every_label() {
 #[test]
 fn oversized_requests_are_rejected() {
     let Some(ctx) = context() else { return };
-    let s = scene(&ctx, star(None));
+    let mut s = scene(&ctx, star(None));
     assert!(s.label_picks(&[], MAX_LABELS + 1, 0, 0, true).is_err());
     assert!(s.label_picks(&[], 0, MAX_LABELS + 1, 0, true).is_err());
     assert!(s.label_picks(&[], 0, 0, MAX_LABELS + 1, true).is_err());

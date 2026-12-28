@@ -1,4 +1,5 @@
 pub mod camera;
+pub mod camera3;
 pub mod clusters;
 pub mod collision;
 pub mod direction;
@@ -17,6 +18,7 @@ pub mod style;
 pub mod update;
 
 pub use camera::Camera;
+pub use camera3::Camera3;
 pub use error::GraphError;
 pub use graph::{Graph, GraphData};
 pub use grid_layout::{ConfigError, GridLayout, GridLayoutConfig};

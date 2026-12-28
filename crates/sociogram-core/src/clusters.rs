@@ -71,7 +71,8 @@ pub struct ClusterStat {
 }
 
 /// One entry per cluster id `0..count`; a cluster without nodes has `nodes` 0.
-/// Ids that are not below `count` (including [`NO_CLUSTER`]) are skipped.
+/// Ids that are not below `count` (including [`NO_CLUSTER`]) are skipped, and so
+/// are positions that are no numbers: nodes that are not on screen.
 pub fn cluster_stats(positions: &[[f32; 2]], ids: &[u32], count: usize) -> Vec<ClusterStat> {
     // f64 sums: a million nodes of a large coordinate must not lose the mean.
     let mut sums = vec![([0.0f64; 2], [0.0f64; 2], 0u32); count];
@@ -79,6 +80,9 @@ pub fn cluster_stats(positions: &[[f32; 2]], ids: &[u32], count: usize) -> Vec<C
         let Some((sum, squares, n)) = sums.get_mut(id as usize) else {
             continue;
         };
+        if !(p[0].is_finite() && p[1].is_finite()) {
+            continue;
+        }
         let (x, y) = (f64::from(p[0]), f64::from(p[1]));
         *sum = [sum[0] + x, sum[1] + y];
         *squares = [squares[0] + x * x, squares[1] + y * y];

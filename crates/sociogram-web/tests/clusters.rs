@@ -72,7 +72,7 @@ fn bad_clusters_are_refused_and_change_nothing() {
     let ok = [0, 0, 0, 1, 1, 1];
     assert!(s.set_clusters(&ok[..5], 2, &[], 0.5).is_err());
     assert!(s.set_clusters(&ok, 1, &[], 0.5).is_err());
-    assert!(s.set_clusters(&ok, 2, &[1.0], 0.5).is_err());
+    assert!(s.set_clusters(&ok, 2, &[0.0; 4], 0.5).is_err());
     assert!(s.set_clusters(&ok, 2, &[], f32::NAN).is_err());
     assert_eq!(s.cluster_count(), 0);
     assert!(labels(&mut s).is_empty());

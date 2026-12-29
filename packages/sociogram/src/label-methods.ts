@@ -100,6 +100,7 @@ export abstract class LabelMethods extends SpaceMethods {
   /** Bring the labels up to date now, before a screenshot. */
   protected refreshLabels(engine: Sociogram): void {
     this.#labels?.restyle();
+    this.#labels?.settle();
     this.#labels?.update(engine, this.cameraRatio(), false);
   }
 

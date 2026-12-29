@@ -1,6 +1,6 @@
 //! The force-directed layout in space. It does what [`GpuLayout`] does in the
 //! plane, with one more coordinate: a separate shader and separate buffers, so
-//! that flat graphs pay nothing for it. Clusters and collision are flat only.
+//! that flat graphs pay nothing for it. Collision is flat only.
 //!
 //! [`GpuLayout`]: crate::GpuLayout
 
@@ -11,12 +11,15 @@ use sociogram_core::{Graph, LayoutConfig};
 use wgpu::BufferBindingType::{Storage, Uniform};
 use wgpu::BufferUsages;
 
+mod clusters;
 mod control;
 
 const WORKGROUP_SIZE: u32 = 64;
 /// As in the shader: cells a side of the finest of the four levels.
 const GRID: u32 = 32;
 const CELLS: u32 = GRID * GRID * GRID;
+/// The cells of all levels.
+const ALL_CELLS: u32 = CELLS + CELLS / 8 + CELLS / 64 + CELLS / 512;
 /// From this many nodes on, the push from afar is worked out once per cell that
 /// has nodes, not once per node (measured: even at about 30,000).
 const PER_CELL_FROM: usize = 30_000;
@@ -34,6 +37,7 @@ struct Params {
     a: [f32; 4],
     b: [f32; 4],
     held: [f32; 4],
+    clusters: [f32; 4],
 }
 
 pub struct GpuLayout3 {
@@ -47,11 +51,22 @@ pub struct GpuLayout3 {
     positions: [wgpu::Buffer; 2],
     current: usize,
     velocities: wgpu::Buffer,
-    pinned: wgpu::Buffer,
+    csr: wgpu::Buffer,
+    /// What `words` says, on the GPU.
+    nodes: wgpu::Buffer,
+    /// One word per node, 1 for a pinned one plus twice its cluster (counted
+    /// from 1, 0 for none), then four per cluster: its place, and whether it
+    /// has one. A step already uses as many buffers as WebGPU guarantees, so
+    /// all of this shares one.
+    words: Vec<u32>,
+    cluster_strength: f32,
+    /// Sums of the grid cells, then of the clusters.
     cells: wgpu::Buffer,
+    field: wgpu::Buffer,
     /// The largest coordinate: read by a step, and found by it for the next.
     extent: wgpu::Buffer,
     next_extent: wgpu::Buffer,
+    main_layout: wgpu::BindGroupLayout,
     main: [wgpu::BindGroup; 2],
     accumulate: Pass,
     far: Pass,
@@ -63,7 +78,43 @@ pub struct GpuLayout3 {
 /// A pipeline and the buffers only it needs.
 struct Pass {
     pipeline: wgpu::ComputePipeline,
+    layout: wgpu::BindGroupLayout,
     own: wgpu::BindGroup,
+}
+
+fn bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    buffers: &[&wgpu::Buffer],
+) -> wgpu::BindGroup {
+    let entries: Vec<_> = (0..)
+        .zip(buffers)
+        .map(|(binding, b)| wgpu::BindGroupEntry {
+            binding,
+            resource: b.as_entire_binding(),
+        })
+        .collect();
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("sociogram layout3"),
+        layout,
+        entries: &entries,
+    })
+}
+
+/// Buffers start out as zeros.
+fn zeros(device: &wgpu::Device, label: &str, bytes: u64, usage: BufferUsages) -> wgpu::Buffer {
+    device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size: bytes.max(STRIDE),
+        usage: usage | BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    })
+}
+
+/// Room for the sums of the grid cells and of this many clusters.
+fn sums(device: &wgpu::Device, clusters: usize) -> wgpu::Buffer {
+    let entries = u64::from(ALL_CELLS) + clusters as u64;
+    zeros(device, "cells3", entries * 16, BufferUsages::STORAGE)
 }
 
 fn padded(p: &[f32; 3]) -> [f32; 4] {
@@ -106,24 +157,15 @@ impl GpuLayout3 {
         let start: Vec<[f32; 4]> = positions.iter().map(padded).collect();
         let start: &[u8] = bytemuck::cast_slice(&start);
         let positions_of = |label: &str| storage_init(device, label, start, both);
-        let zeros = |label: &str, bytes: u64, usage: BufferUsages| {
-            // Buffers start out as zeros.
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some(label),
-                size: bytes.max(STRIDE),
-                usage: usage | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
+        let zeros = |label: &str, bytes, usage| zeros(device, label, bytes, usage);
         let buffers = [positions_of("positions3 A"), positions_of("positions3 B")];
         let velocities = zeros(
             "velocities3",
             n as u64 * STRIDE,
             BufferUsages::STORAGE | both,
         );
-        let pinned = zeros("pinned3", n as u64 * 4, BufferUsages::STORAGE);
-        let levels = CELLS + CELLS / 8 + CELLS / 64 + CELLS / 512;
-        let cells = zeros("cells3", u64::from(levels) * 16, BufferUsages::STORAGE);
+        let nodes = zeros("nodes3", n as u64 * 4, BufferUsages::STORAGE);
+        let cells = sums(device, 0);
         let field = if per_cell { u64::from(CELLS) * 48 } else { 0 };
         let field = zeros("field3", field, BufferUsages::STORAGE);
         let params = std::mem::size_of::<Params>() as u64;
@@ -146,28 +188,12 @@ impl GpuLayout3 {
                 entries: &entries,
             })
         };
-        let bind = |layout: &wgpu::BindGroupLayout, buffers: &[&wgpu::Buffer]| {
-            let entries: Vec<_> = (0..)
-                .zip(buffers)
-                .map(|(binding, b)| wgpu::BindGroupEntry {
-                    binding,
-                    resource: b.as_entire_binding(),
-                })
-                .collect();
-            device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("sociogram layout3"),
-                layout,
-                entries: &entries,
-            })
-        };
         let (read, write) = (Storage { read_only: true }, Storage { read_only: false });
         let main_layout = bgl(&[Uniform, read, write, write, read, read, Uniform]);
         let main = [0, 1].map(|k| {
             let (from, to) = (&buffers[k], &buffers[1 - k]);
-            bind(
-                &main_layout,
-                &[&params, from, to, &velocities, &csr, &pinned, &extent],
-            )
+            let all = [&params, from, to, &velocities, &csr, &nodes, &extent];
+            bind(device, &main_layout, &all)
         });
 
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -192,7 +218,8 @@ impl GpuLayout3 {
             });
             Pass {
                 pipeline,
-                own: bind(&own_layout, &buffers),
+                own: bind(device, &own_layout, &buffers),
+                layout: own_layout,
             }
         };
         Ok(GpuLayout3 {
@@ -211,10 +238,15 @@ impl GpuLayout3 {
             positions: buffers,
             current: 0,
             velocities,
-            pinned,
+            csr,
+            nodes,
+            words: vec![0; n],
+            cluster_strength: 0.0,
             cells,
+            field,
             extent,
             next_extent,
+            main_layout,
             main,
             held: None,
             heat_floor: 0.0,
@@ -244,6 +276,7 @@ impl GpuLayout3 {
             a: [c.gravity, c.repulsion, c.link_spring, c.link_distance],
             b: [c.friction, self.alpha, self.space_half, c.center],
             held: [x, y, z, margin],
+            clusters: [self.cluster_strength, 0.0, 0.0, 0.0],
         };
         queue.write_buffer(&self.params, 0, bytemuck::bytes_of(&params));
 

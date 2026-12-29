@@ -12,14 +12,16 @@ describe("planClusters", () => {
     expect(plan.names).toEqual(["b", "a", "7"]);
     expect(plan.strength).toBe(0.05);
     expect(plan.labels).toEqual({ show: true, minSize: 24 });
-    expect(plan.fixed.length).toBe(6);
+    expect(plan.fixed.length).toBe(9);
     expect(plan.fixed.every(Number.isNaN)).toBe(true);
   });
 
   it("places named clusters", () => {
     const plan = planClusters({ values: ["a", "b"], positions: { b: [3, -4] }, strength: 2, labels: { minSize: 10 } }, 2);
     expect(Number.isNaN(plan.fixed[0])).toBe(true);
-    expect([plan.fixed[2], plan.fixed[3]]).toEqual([3, -4]);
+    expect([...plan.fixed.slice(3)]).toEqual([3, -4, 0]);
+    const deep = planClusters({ values: ["a"], positions: { a: [3, -4, 5] } }, 1);
+    expect([...deep.fixed]).toEqual([3, -4, 5]);
     expect(plan.strength).toBe(2);
     expect(plan.labels).toEqual({ show: true, minSize: 10 });
     expect(planClusters({ values: ["a"], labels: false }, 1).labels.show).toBe(false);
@@ -34,6 +36,8 @@ describe("planClusters", () => {
       [{ values: ["a"], strength: Number.NaN }, 1],
       [{ values: ["a"], positions: { z: [0, 0] } }, 1],
       [{ values: ["a"], positions: { a: [0] } }, 1],
+      [{ values: ["a"], positions: { a: [0, 0, 0, 0] } }, 1],
+      [{ values: ["a"], positions: { a: [0, 0, Infinity] } }, 1],
       [{ values: ["a"], positions: { a: [0, Number.NaN] } }, 1],
       [{ values: ["a"], labels: { minSize: -1 } }, 1],
       [{ values: ["a"], labels: { size: 3 } }, 1],

@@ -16,6 +16,8 @@ export async function spaceChecks(base, checkAll, sleep) {
     await pointerChecks(page, check, sleep);
     await lookChecks(page, check);
     await styleChecks(page, check, sleep);
+    await labelChecks(page, check);
+    await clusterChecks(page, check);
     await dataChecks(page, check);
     await createChecks(page, check);
     const errors = await page.evaluate("window.__events.filter((e) => e[0] === 'error')");
@@ -202,6 +204,53 @@ async function styleChecks(page, check, sleep) {
   const on = await page.evaluate("window.__got.filter((e) => e[0] === 'linkClick')");
   check("a curved link is clicked where it is drawn", beside.length === 0 && String(on) === "linkClick,0", JSON.stringify({ beside, on }));
   await page.evaluate("window.__view.setLinkOptions({ curved: false }); window.__view.clearSelection()");
+}
+
+/** Labels go with the nodes they name: hidden behind others, fainter at the back. */
+async function labelChecks(page, check) {
+  const seen = await run(page, `
+    // From the front "behind" is right behind a node without a label; "beside" is as far away.
+    v.setData({ nodeCount: 3, edges: [], positions: new Float32Array([0, 0, 0, 0, 50, 0]), positionsZ: new Float32Array([30, -60, -60]), sizes: new Float32Array(3).fill(8), labels: ["", "behind", "beside"] });
+    const shown = () => Object.fromEntries([...document.querySelectorAll("canvas + div > div")].filter((d) => d.style.display !== "none").map((d) => [d.textContent, Number(getComputedStyle(d).opacity)]));
+    const during = async (ms) => { const all = []; for (const at = performance.now(); performance.now() - at < ms; await frames(1)) all.push(shown()); return all; };
+    v.setLabels({ showHovered: false, showFocused: false });
+    await window.__front(); await during(700); const faint = shown().beside;
+    v.setSpaceOptions({ depthFade: 0 }); v.setOrbit({ yaw: 1, pitch: 0 }, { duration: 0 }); await during(700); const front = shown();
+    v.setOrbit({ yaw: 40, pitch: 0 }, { duration: 0 }); const coming = await during(700);
+    v.setOrbit({ yaw: 0, pitch: 0 }, { duration: 0 }); const going = await during(900);
+    v.setSpaceOptions({ depthFade: 0.7 });
+    v.setSelection([1]); await during(400); const selected = shown(); v.clearSelection();
+    v.setLabels({ ids: [1] }); await during(400); const asked = shown(); v.setLabels({ ids: [] });
+    v.setDimensions(2, { duration: 0 }); await frames(4); v.setLabels({ dynamic: 0 }); await during(100); const flat = shown();
+    v.setDimensions(3, { duration: 0 }); v.setLabels({ showHovered: true, showFocused: true }); await frames(4);
+    const soft = (all) => all.filter((s) => s.behind > 0.05 && s.behind < 0.95).length;
+    const first = going.findIndex((s) => s.behind === undefined);
+    return { faint, front, side: coming.at(-1), coming: soft(coming), kept: going.slice(0, 3).every((s) => s.behind === 1), first, last: going.at(-1), selected, asked, flat };
+  `);
+  const { front, side, selected, asked, flat } = seen;
+  check("a label is not shown while other nodes hide its node", front.behind === undefined && side.behind === 1 && seen.last.behind === undefined, JSON.stringify(seen));
+  check("a label at the back is fainter", seen.faint > 0.1 && seen.faint < 0.9 && front.beside === 1, JSON.stringify(seen));
+  check("a label comes softly and stays a moment when its node goes behind others", seen.coming > 0 && seen.kept && seen.first > 3, JSON.stringify(seen));
+  check("a selected node and one that was asked for keep their labels", selected.behind === 1 && asked.behind === 1, JSON.stringify({ selected, asked }));
+  check("labels in the plane are all as strong as ever", Object.values(flat).length > 0 && Object.values(flat).every((o) => o === 1), JSON.stringify(flat));
+}
+
+/** Clusters gather around a place in space, and come along into the plane. */
+async function clusterChecks(page, check) {
+  const got = await run(page, `
+    const n = 60, edges = []; for (let i = 2; i < n; i++) edges.push(i, i - 2);
+    v.setSimulationEnabled(true);
+    v.setData({ nodeCount: n, edges, clusters: { values: Array.from({ length: n }, (_, i) => (i % 2 ? "back" : "front")), strength: 2, positions: { front: [0, 0, 200], back: [0, 0, -200] }, labels: { minSize: 0 } } });
+    for (const at = performance.now(); performance.now() - at < 2500; ) await frames(1);
+    v.setOrbit({ yaw: 90, pitch: 0 }, { duration: 0 }); await frames(8);
+    const middle = (k) => { let sum = 0, count = 0; for (let i = k; i < n; i += 2) { sum += v.nodeScreenPosition(i).x; count++; } return sum / count; };
+    const at = (z) => v.worldToScreen(0, 0, z).x;
+    const out = { front: middle(0) - at(200), back: middle(1) - at(-200), apart: Math.abs(at(200) - at(-200)) };
+    out.names = [...document.querySelectorAll("canvas + div > div")].filter((d) => d.style.display !== "none").map((d) => d.textContent).sort();
+    v.setClusters(null); v.setSimulationEnabled(false);
+    return out;
+  `);
+  check("clusters gather around their places in space and are named", got.apart > 50 && Math.abs(got.front) < got.apart * 0.15 && Math.abs(got.back) < got.apart * 0.15 && String(got.names) === "back,front", JSON.stringify(got));
 }
 
 /** A running layout, changes of the graph and the way back. */

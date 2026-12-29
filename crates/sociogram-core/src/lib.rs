@@ -2,6 +2,7 @@ pub mod camera;
 pub mod camera3;
 pub mod clusters;
 pub mod collision;
+pub mod covered;
 pub mod direction;
 pub mod error;
 pub mod graph;

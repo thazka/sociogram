@@ -40,7 +40,7 @@ use painter::Painter;
 use readback::{Positions, ReadFailed, Readback};
 pub use simulation::SimulationState;
 use space::Space;
-pub use space::SpaceLook;
+pub use space::{SeenLabel, SpaceLook};
 pub use update::{Change, Updated};
 
 use crate::lod::{auto_space_half, LinkFade};

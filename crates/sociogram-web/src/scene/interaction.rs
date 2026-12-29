@@ -64,7 +64,7 @@ pub(super) struct InteractionState {
     /// World-space vector from the pointer to the node when the drag began.
     grab_offset: [f32; 2],
     pub(super) drag_heat: f32,
-    dim: bool,
+    pub(super) dim: bool,
     link_click: LinkClickSelection,
     /// One flag per edge while links are highlighted.
     highlight: Option<Vec<bool>>,

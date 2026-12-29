@@ -155,7 +155,14 @@ impl Scene {
         if self.options.auto_space {
             config.space_half = old.space_half();
         }
-        let mut layout = self.backend.new_layout(graph, config)?;
+        let layout = self.backend.new_layout(graph, config)?;
+        self.replace_layout(layout)?;
+        self.sync_collision()
+    }
+
+    /// Go on with a layout of the same graph in other dimensions.
+    fn replace_layout(&mut self, mut layout: Layout) -> Result<(), SceneError> {
+        layout.set_pinned(&self.interaction.pinned)?;
         let clusters = &self.clusters;
         if clusters.count > 0 {
             layout.set_clusters(
@@ -165,13 +172,6 @@ impl Scene {
                 clusters.strength,
             )?;
         }
-        self.replace_layout(layout)?;
-        self.sync_collision()
-    }
-
-    /// Go on with a layout of the same graph in other dimensions.
-    fn replace_layout(&mut self, mut layout: Layout) -> Result<(), SceneError> {
-        layout.set_pinned(&self.interaction.pinned)?;
         // A settled graph has to find its place again too; one that the host or
         // the user keeps still stays as it is.
         let energy = if self.moves_by_itself() {

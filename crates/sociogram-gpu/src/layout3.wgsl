@@ -6,6 +6,7 @@ struct Params {
     a: vec4<f32>,      // gravity, repulsion, link_spring, link_distance
     b: vec4<f32>,      // friction, alpha, space_half, center
     held: vec4<f32>,   // held position, how much larger than the graph the grid is
+    clusters: vec4<f32>, // strength, 0, 0, 0
 };
 @group(0) @binding(0) var<uniform> params: Params;
 @group(0) @binding(1) var<storage, read> pos_in: array<vec4<f32>>;
@@ -13,12 +14,15 @@ struct Params {
 @group(0) @binding(3) var<storage, read_write> vel: array<vec4<f32>>;
 // The node_count + 1 row offsets, then all neighbours back to back.
 @group(0) @binding(4) var<storage, read> csr: array<u32>;
-@group(0) @binding(5) var<storage, read> pinned: array<u32>;
+// One word per node: 1 if it is pinned plus twice its cluster (from 1; 0 for
+// none). Then four per cluster: its place, and 1 if it has one.
+@group(0) @binding(5) var<storage, read> nodes: array<u32>;
 // The largest coordinate there is, from the last step.
 @group(0) @binding(6) var<uniform> extent: vec4<u32>;
 
 // Hierarchical grid, finest level first, one vec4<i32> per cell: (count, sums)
-// in fixed point relative to the cell origin. Every pass has its own group 1.
+// in fixed point relative to the cell origin. The clusters follow, with sums
+// relative to the origin of the grid. Every pass has its own group 1.
 @group(1) @binding(0) var<storage, read_write> cells_acc: array<atomic<i32>>;
 @group(1) @binding(0) var<storage, read> cells: array<vec4<i32>>;
 // What everything but the nearest cells does to a finest cell: the force in its
@@ -32,6 +36,9 @@ const GRID: i32 = 32;
 // The levels have 32, 16, 8 and 4 cells a side.
 const LEVELS: u32 = 4u;
 const TOP: u32 = 3u;
+// The cells of all levels: 32^3 + 16^3 + 8^3 + 4^3.
+const ALL_CELLS: i32 = 37440;
+// Half a million nodes in one cell or cluster still fit in an i32.
 const FIXED_SCALE: f32 = 4096.0;
 const MIN_DIST2: f32 = 1.0;
 
@@ -60,6 +67,14 @@ fn in_cell(o: Place, level: u32) -> vec3<i32> {
     return vec3<i32>(clamp(within, vec3<f32>(0.0), vec3<f32>(1.0)) * FIXED_SCALE);
 }
 
+// The cluster that pulls a node, from 0; negative for none.
+fn cluster_of(i: u32) -> i32 {
+    if (params.clusters.x == 0.0) {
+        return -1;
+    }
+    return i32(nodes[i] >> 1u) - 1;
+}
+
 @compute @workgroup_size(64)
 fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>) {
     let i = gid.x;
@@ -78,6 +93,15 @@ fn accumulate(@builtin(global_invocation_id) gid: vec3<u32>) {
         atomicAdd(&cells_acc[base + 2], fixed.y);
         atomicAdd(&cells_acc[base + 3], fixed.z);
         start = start + d * d * d;
+    }
+    let cluster = cluster_of(i);
+    if (cluster >= 0) {
+        let fixed = vec3<i32>(clamp(o.at / f32(GRID), vec3<f32>(0.0), vec3<f32>(1.0)) * FIXED_SCALE);
+        let base = (ALL_CELLS + cluster) * 4;
+        atomicAdd(&cells_acc[base], 1);
+        atomicAdd(&cells_acc[base + 1], fixed.x);
+        atomicAdd(&cells_acc[base + 2], fixed.y);
+        atomicAdd(&cells_acc[base + 3], fixed.z);
     }
 }
 
@@ -196,7 +220,7 @@ fn push(p: vec3<f32>, half: f32) -> vec3<f32> {
 // The middle of all nodes, from the coarsest level: the last 4 x 4 x 4 cells.
 fn centre_of_mass(half: f32) -> vec3<f32> {
     let d = GRID >> TOP;
-    let start = i32(arrayLength(&cells)) - d * d * d;
+    let start = ALL_CELLS - d * d * d;
     var sum = vec3<f32>(0.0);
     for (var i = 0; i < d * d * d; i = i + 1) {
         let cell = cells[start + i];
@@ -206,6 +230,15 @@ fn centre_of_mass(half: f32) -> vec3<f32> {
         }
     }
     return sum / f32(params.counts.x);
+}
+
+// Where a cluster gathers: its place, or else the middle of its nodes.
+fn gathering(cluster: i32, half: f32) -> vec3<f32> {
+    let at = params.counts.x + u32(cluster) * 4u;
+    if (nodes[at + 3u] != 0u) {
+        return bitcast<vec3<f32>>(vec3<u32>(nodes[at], nodes[at + 1u], nodes[at + 2u]));
+    }
+    return middle(cells[ALL_CELLS + cluster], vec3<i32>(0), 2.0 * half, half);
 }
 
 fn put(i: u32, p: vec3<f32>) {
@@ -235,7 +268,7 @@ fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
         put(i, p);
         return;
     }
-    if (pinned[i] != 0u) {
+    if ((nodes[i] & 1u) != 0u) {
         put(i, p);
         vel[i] = vec4<f32>(0.0);
         return;
@@ -253,6 +286,10 @@ fn step(@builtin(global_invocation_id) gid: vec3<u32>) {
         v = v + to * ((dist - params.a.w) / dist * params.a.z * alpha * 0.5);
     }
     v = v - p * params.a.x * alpha;
+    let cluster = cluster_of(i);
+    if (cluster >= 0) {
+        v = v + (gathering(cluster, half) - p) * params.clusters.x * alpha;
+    }
     if (params.b.w != 0.0) {
         v = v + (centre_of_mass(half) - p) * params.b.w * alpha;
     }

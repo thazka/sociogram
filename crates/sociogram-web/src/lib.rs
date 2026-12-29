@@ -7,8 +7,8 @@ pub use lod::{
 };
 pub use scene::{
     Capture, Change, CollisionSettings, GraphSize, Items, LinkClickSelection, NewImages, Picture,
-    Scene, SceneError, SceneOptions, SelectHit, SelectionSummary, SimulationState, SpaceLook,
-    Updated, MAX_CAPTURE_SIDE, MAX_INDEX_LIST, MAX_LABELS, MAX_POLYGON_VERTICES,
+    Scene, SceneError, SceneOptions, SeenLabel, SelectHit, SelectionSummary, SimulationState,
+    SpaceLook, Updated, MAX_CAPTURE_SIDE, MAX_INDEX_LIST, MAX_LABELS, MAX_POLYGON_VERTICES,
 };
 
 #[cfg(target_arch = "wasm32")]

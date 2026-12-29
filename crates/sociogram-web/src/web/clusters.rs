@@ -6,7 +6,7 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen]
 impl Sociogram {
     /// Put nodes in clusters: one cluster per node (`0xFFFFFFFF` for none),
-    /// the number of clusters, two numbers per cluster for a place of its own
+    /// the number of clusters, three numbers per cluster for a place of its own
     /// (`NaN` for none) and how strongly the layout pulls nodes in.
     pub fn set_clusters(
         &mut self,

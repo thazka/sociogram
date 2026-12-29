@@ -59,13 +59,18 @@ impl GpuLayout3 {
 
     /// Pin exactly these nodes; see `GpuLayout::set_pinned`.
     pub fn set_pinned(&mut self, queue: &wgpu::Queue, indices: &[u32]) -> Result<(), GpuError> {
-        let mut flags = vec![0u32; self.node_count as usize];
         for &i in indices {
             self.check_node("pinned", i)?;
-            flags[i as usize] = 1;
         }
-        if !flags.is_empty() {
-            queue.write_buffer(&self.pinned, 0, bytemuck::cast_slice(&flags));
+        let words = &mut self.words[..self.node_count as usize];
+        for word in &mut *words {
+            *word &= !1;
+        }
+        for &i in indices {
+            words[i as usize] |= 1;
+        }
+        if !words.is_empty() {
+            queue.write_buffer(&self.nodes, 0, bytemuck::cast_slice(words));
         }
         Ok(())
     }

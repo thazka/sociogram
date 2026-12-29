@@ -15,9 +15,11 @@ use sociogram_gpu::View3;
 
 mod camera;
 mod crowd;
+mod labels;
 mod switch;
 
 use camera::{Move, Spin};
+pub use labels::SeenLabel;
 
 /// How a graph in space looks. Stays when the graph or the dimensions change.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -46,6 +48,8 @@ pub(super) struct Space {
     pub(super) positions: Vec<[f32; 3]>,
     /// The nodes on screen are not where the camera sees them now.
     stale: bool,
+    /// How far away each node is, not a number behind the camera.
+    fars: Vec<f32>,
     /// Where the haze starts and is thickest, as distances from the eye.
     haze: [f32; 2],
     link_opacity: f32,
@@ -63,6 +67,7 @@ impl Space {
             camera,
             positions,
             stale: true,
+            fars: Vec::new(),
             haze: [0.0, 1.0],
             link_opacity: 1.0,
             moving: None,
@@ -198,9 +203,12 @@ impl Scene {
         // Mean and spread of the distances, as sums.
         let (mut n, mut sum, mut squares) = (0.0f64, 0.0f64, 0.0f64);
         self.snapshot.clear();
+        space.fars.clear();
         self.snapshot.extend(space.positions.iter().map(|&p| {
             // Nodes behind the camera are nowhere; whatever searches skips those.
-            project(p).map_or([f32::NAN; 2], |q| {
+            let seen = project(p);
+            space.fars.push(seen.map_or(f32::NAN, |q| q.far));
+            seen.map_or([f32::NAN; 2], |q| {
                 let far = f64::from(q.far);
                 n += 1.0;
                 sum += far;

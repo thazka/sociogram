@@ -5,7 +5,7 @@
 //   --sociogram-label-radius, --sociogram-label-shadow, --sociogram-label-offset.
 // Styles are set through the CSSOM, which a strict `style-src` policy allows.
 
-import { EMPHASIS } from "./label-controller.js";
+import { EMPHASIS, opacityOf } from "./label-controller.js";
 import type { LabelStyle, LabelSurface, PlacedLabel } from "./label-controller.js";
 
 const BASE =
@@ -113,7 +113,8 @@ export class DomLabelSurface implements LabelSurface {
         this.#texts[i] = item.text;
       }
       el.style.transform = `translate(${item.left}px,${item.top}px)`;
-      el.style.opacity = item.dimmed ? String(dimmedOpacity) : "";
+      const opacity = opacityOf(item, dimmedOpacity);
+      el.style.opacity = opacity === 1 ? "" : String(opacity);
     }
     for (let i = items.length; i < this.#shown; i++) (this.#pool[i] as HTMLDivElement).style.display = "none";
     this.#shown = items.length;

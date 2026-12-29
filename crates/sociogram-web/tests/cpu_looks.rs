@@ -306,7 +306,7 @@ fn everything_at_once_can_be_drawn_while_the_layout_runs() {
         s.add_image(batch, slot, &photo(255)).unwrap();
     }
     let groups_of: Vec<u32> = (0..n as u32).map(|i| i % 3).collect();
-    let anywhere = [f32::NAN; 6];
+    let anywhere = [f32::NAN; 9];
     s.set_clusters(&groups_of, 3, &anywhere, 0.2).unwrap();
     s.set_collision_settings(CollisionSettings {
         strength: 0.7,

@@ -368,7 +368,7 @@ fn collision_and_clusters_work_as_with_a_gpu() {
     let near = |i: usize| (joined[i][0] - joined[6][0]).hypot(joined[i][1] - joined[6][1]);
     assert!((0..6).all(|i| near(i) > 38.0), "{joined:?}");
     let grouped = row_after(|s| {
-        let places = [-50.0, 0.0, 50.0, 0.0];
+        let places = [-50.0, 0.0, 0.0, 50.0, 0.0, 9.0];
         s.set_clusters(&[0, 1, 0, 1, 0, 1], 2, &places, 0.5)
             .unwrap();
     });

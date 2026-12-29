@@ -4,7 +4,6 @@
 
 use crate::camera::Camera;
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
 
 /// What to show. Counts are upper limits.
 #[derive(Debug, Clone, Default)]
@@ -55,7 +54,8 @@ fn heaviest(mut nodes: Vec<(u32, f32)>, n: usize) -> Vec<(u32, f32)> {
 /// The labels chosen so far, in priority order.
 struct Picker<'a> {
     out: Vec<LabelPick>,
-    taken: HashSet<u32>,
+    /// One flag per node.
+    taken: Vec<bool>,
     selected: Option<&'a [bool]>,
 }
 
@@ -66,7 +66,7 @@ impl Picker<'_> {
     }
 
     fn push(&mut self, i: u32, s: [f32; 2]) {
-        if self.taken.insert(i) {
+        if !std::mem::replace(&mut self.taken[i as usize], true) {
             let dimmed = !self.is_selected(i as usize);
             self.out.push(LabelPick {
                 index: i,
@@ -88,7 +88,7 @@ impl Picker<'_> {
 
     fn without_taken(&self, list: Vec<(u32, f32)>) -> Vec<(u32, f32)> {
         list.into_iter()
-            .filter(|(i, _)| !self.taken.contains(i))
+            .filter(|&(i, _)| !self.taken[i as usize])
             .collect()
     }
 }
@@ -115,7 +115,7 @@ pub fn choose_labels(
     };
     let mut picker = Picker {
         out: Vec::new(),
-        taken: HashSet::new(),
+        taken: vec![false; n],
         selected,
     };
 
@@ -167,21 +167,20 @@ fn spread_evenly(
     let cell = ((camera.viewport[0] * camera.viewport[1]) / count as f32)
         .sqrt()
         .max(1.0);
-    let mut best: HashMap<(i32, i32), (u32, f32)> = HashMap::new();
+    // Positions are on the screen, borders included.
+    let columns = (camera.viewport[0] / cell) as usize + 1;
+    let rows = (camera.viewport[1] / cell) as usize + 1;
+    let mut best: Vec<Option<(u32, f32)>> = vec![None; columns * rows];
     for entry in nodes {
         let Some(s) = screen(entry.0) else {
             continue;
         };
-        let key = ((s[0] / cell).floor() as i32, (s[1] / cell).floor() as i32);
-        best.entry(key)
-            .and_modify(|b| {
-                if by_priority(&entry, b) == Ordering::Less {
-                    *b = entry;
-                }
-            })
-            .or_insert(entry);
+        let at = &mut best[(s[1] / cell) as usize * columns + (s[0] / cell) as usize];
+        if at.is_none_or(|b| by_priority(&entry, &b) == Ordering::Less) {
+            *at = Some(entry);
+        }
     }
-    heaviest(best.into_values().collect(), count)
+    heaviest(best.into_iter().flatten().collect(), count)
 }
 
 #[cfg(test)]

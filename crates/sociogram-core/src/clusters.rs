@@ -11,12 +11,13 @@ pub const MAX_CLUSTERS: usize = 65_536;
 pub const MAX_CLUSTER_STRENGTH: f32 = 1_000.0;
 
 /// Check the clusters given to a layout of `nodes` nodes: `ids` has one entry per
-/// node, `fixed` one place per cluster (`NaN` for none) or nothing.
-pub fn check_clusters(
+/// node, `fixed` one place per cluster (`NaN` for none) or nothing. A place has
+/// `D` coordinates.
+pub fn check_clusters<const D: usize>(
     nodes: usize,
     ids: &[u32],
     count: usize,
-    fixed: &[[f32; 2]],
+    fixed: &[[f32; D]],
     strength: f32,
 ) -> Result<(), ConfigError> {
     if ids.is_empty() {
@@ -48,9 +49,13 @@ pub fn check_clusters(
         ));
     }
     if fixed.iter().flatten().any(|v| v.is_infinite())
-        || fixed.iter().any(|p| p[0].is_nan() != p[1].is_nan())
+        || fixed
+            .iter()
+            .any(|p| p.iter().any(|v| v.is_nan() != p[0].is_nan()))
     {
-        return bad("a cluster place is two finite numbers, or both NaN for none".into());
+        return bad(format!(
+            "a cluster place is {D} finite numbers, or all NaN for none"
+        ));
     }
     if !strength.is_finite() || !(0.0..=MAX_CLUSTER_STRENGTH).contains(&strength) {
         return bad(format!(

@@ -71,6 +71,11 @@ impl StyleState {
         self.node_sizes.get(node).copied().unwrap_or(0.0)
     }
 
+    /// Nothing shows through the node.
+    pub(super) fn is_opaque(&self, node: usize) -> bool {
+        self.node_colors.get(node).is_some_and(|c| c[3] >= 0.999)
+    }
+
     pub(super) fn node_sizes(&self) -> &[f32] {
         &self.node_sizes
     }

@@ -43,4 +43,15 @@ impl Sociogram {
         }
         Ok(flat)
     }
+
+    /// In space: how labels of these nodes are seen, as flat `[x, y, strength,
+    /// hidden, ...]` (see `Scene::labels_in_space`; `hidden` is 0 or 1).
+    /// Empty in the plane.
+    pub fn labels_in_space(&mut self, nodes: &[u32]) -> Result<Vec<f32>, JsError> {
+        let seen = self.inner_quiet()?.scene.labels_in_space(nodes);
+        let numbers = seen
+            .iter()
+            .flat_map(|s| [s.at[0], s.at[1], s.strength, f32::from(u8::from(s.hidden))]);
+        Ok(numbers.collect())
+    }
 }

@@ -12,7 +12,7 @@ pub(super) struct ClusterState {
     /// One entry per node: a cluster, or `NO_CLUSTER`. Empty without clusters.
     pub(super) ids: Vec<u32>,
     pub(super) count: usize,
-    pub(super) fixed: Vec<[f32; 2]>,
+    pub(super) fixed: Vec<[f32; 3]>,
     pub(super) strength: f32,
     /// Where the clusters are, for the snapshot of this version.
     stats: Vec<ClusterStat>,
@@ -24,7 +24,7 @@ impl Scene {
         self.clusters.count
     }
 
-    /// Put nodes in clusters (see `GpuLayout::set_clusters`); `fixed` holds two
+    /// Put nodes in clusters (see `GpuLayout::set_clusters`); `fixed` holds three
     /// numbers per cluster, `NaN` for a cluster without a place of its own.
     /// Empty `ids` remove all clusters. The layout is warmed so the nodes move.
     pub fn set_clusters(
@@ -34,9 +34,9 @@ impl Scene {
         fixed: &[f32],
         strength: f32,
     ) -> Result<(), SceneError> {
-        let (pairs, rest) = fixed.as_chunks::<2>();
+        let (places, rest) = fixed.as_chunks::<3>();
         if !rest.is_empty() {
-            return Err(invalid("cluster places are two numbers each"));
+            return Err(invalid("cluster places are three numbers each"));
         }
         let Some(layout) = &mut self.layout else {
             return if ids.is_empty() {
@@ -45,11 +45,11 @@ impl Scene {
                 Err(invalid("there are no nodes to put in clusters"))
             };
         };
-        layout.set_clusters(ids, count, pairs, strength)?;
+        layout.set_clusters(ids, count, places, strength)?;
         self.clusters = ClusterState {
             ids: ids.to_vec(),
             count: if ids.is_empty() { 0 } else { count },
-            fixed: pairs.to_vec(),
+            fixed: places.to_vec(),
             strength,
             ..Default::default()
         };

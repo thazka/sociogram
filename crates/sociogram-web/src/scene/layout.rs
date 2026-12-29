@@ -147,23 +147,27 @@ impl Layout {
         }
     }
 
-    /// See [`GpuLayout::set_clusters`]. In space nothing pulls clusters together
-    /// yet, but they are checked the same way.
+    /// See [`GpuLayout::set_clusters`]. In the plane the third number of a place
+    /// does not count.
     pub(super) fn set_clusters(
         &mut self,
         ids: &[u32],
         count: usize,
-        fixed: &[[f32; 2]],
+        fixed: &[[f32; 3]],
         strength: f32,
     ) -> Result<(), GpuError> {
+        check_clusters(self.node_count(), ids, count, fixed, strength).map_err(invalid)?;
+        let flat = || -> Vec<[f32; 2]> { fixed.iter().map(|p| [p[0], p[1]]).collect() };
         match self {
             Layout::Gpu(g) => g
                 .layout
-                .set_clusters(&g.device, ids, count, fixed, strength),
-            Layout::Cpu(l) => l.set_clusters(ids, count, fixed, strength).map_err(invalid),
-            Layout::Space(s) => {
-                check_clusters(s.layout.node_count(), ids, count, fixed, strength).map_err(invalid)
-            }
+                .set_clusters(&g.device, ids, count, &flat(), strength),
+            Layout::Cpu(l) => l
+                .set_clusters(ids, count, &flat(), strength)
+                .map_err(invalid),
+            Layout::Space(s) => s
+                .layout
+                .set_clusters(&s.device, ids, count, fixed, strength),
         }
     }
 

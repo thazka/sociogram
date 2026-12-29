@@ -23,8 +23,11 @@ export interface ClusterSpec {
   values: ArrayLike<ClusterValue>;
   /** How strongly the layout pulls nodes to their cluster, 0 to 1000. Default `0.05`. */
   strength?: number;
-  /** Pin clusters to world positions, by cluster name (as text). Others gather where their nodes are. */
-  positions?: Readonly<Record<string, readonly [number, number]>>;
+  /**
+   * Pin clusters to world positions, by cluster name (as text): `[x, y]`, or `[x, y, z]`, whose
+   * `z` counts in three dimensions (0 when left out). Others gather where their nodes are.
+   */
+  positions?: Readonly<Record<string, readonly [number, number] | readonly [number, number, number]>>;
   /** Name the clusters on screen: `false` for no labels, or options. Default `true`. */
   labels?: boolean | ClusterLabelOptions;
 }
@@ -36,7 +39,7 @@ export interface ClusterPlan {
   names: string[];
   /** The id of every name. */
   index: Map<string, number>;
-  /** Two numbers per cluster, `NaN` for a cluster without a position. */
+  /** Three numbers per cluster, `NaN` for a cluster without a position. */
   fixed: Float32Array;
   strength: number;
   labels: { show: boolean; minSize: number };
@@ -99,15 +102,15 @@ export function planClusters(spec: ClusterSpec, count: number): ClusterPlan {
     ids[i] = id;
   }
 
-  const fixed = new Float32Array(names.length * 2).fill(Number.NaN);
+  const fixed = new Float32Array(names.length * 3).fill(Number.NaN);
   for (const [name, place] of Object.entries(spec.positions ?? {})) {
     const id = index.get(name);
     if (id === undefined) throw new RangeError(`clusters.positions names "${name}", which no node has`);
-    if (!Array.isArray(place) || place.length !== 2 || !place.every((v) => typeof v === "number" && Number.isFinite(v))) {
-      throw new RangeError(`clusters.positions["${name}"] must be [x, y] with finite numbers`);
+    if (!Array.isArray(place) || (place.length !== 2 && place.length !== 3) || !place.every((v) => typeof v === "number" && Number.isFinite(v))) {
+      throw new RangeError(`clusters.positions["${name}"] must be [x, y] or [x, y, z] with finite numbers`);
     }
-    fixed[id * 2] = place[0] as number;
-    fixed[id * 2 + 1] = place[1] as number;
+    fixed.set([0, 0, 0], id * 3);
+    fixed.set(place, id * 3);
   }
   return { ids, names, index, fixed, strength, labels };
 }

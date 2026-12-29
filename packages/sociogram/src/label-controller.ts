@@ -3,6 +3,7 @@
 // nodes; this adds text, measuring and the removal of labels that overlap.
 
 import { carry } from "./carry.js";
+import { LabelFades } from "./label-fade.js";
 import type { LabelAnnotation, LabelOptions, ResolvedLabelOptions } from "./labels.js";
 import { DEFAULT_LABEL_OPTIONS, resolveLabelOptions } from "./labels.js";
 import type { Sociogram } from "./wasm/sociogram_web.js";
@@ -32,6 +33,8 @@ export interface PlacedLabel {
   dimmed: boolean;
   /** A cluster name: drawn larger and bolder. */
   emphasis?: boolean;
+  /** In space: how strong it is, from 0 to 1. */
+  strength?: number;
 }
 
 export interface LabelSurface {
@@ -43,7 +46,7 @@ export interface LabelSurface {
 }
 
 /** The part of the engine the controller uses. */
-export type LabelEngine = Pick<Sociogram, "camera" | "label_picks" | "world_to_screen"> & Partial<Pick<Sociogram, "cluster_labels">>;
+export type LabelEngine = Pick<Sociogram, "camera" | "label_picks" | "world_to_screen"> & Partial<Pick<Sociogram, "cluster_labels" | "labels_in_space">>;
 
 /** Cluster names are this much larger than node labels. */
 export const EMPHASIS = 1.25;
@@ -57,6 +60,11 @@ export interface ClusterNames {
 
 const STYLE_MAX_AGE_MS = 500;
 const GAP = 2;
+
+/** How strong a label is drawn; `dimmedOpacity` is for those outside a selection. */
+export function opacityOf(label: PlacedLabel, dimmedOpacity: number): number {
+  return (label.dimmed ? dimmedOpacity : 1) * (label.strength ?? 1);
+}
 
 function overlaps(a: PlacedLabel, b: PlacedLabel): boolean {
   return a.left < b.left + b.width + GAP && b.left < a.left + a.width + GAP && a.top < b.top + b.height + GAP && b.top < a.top + a.height + GAP;
@@ -81,6 +89,7 @@ export class LabelController {
   #style: LabelStyle | undefined;
   #styleAt = -Infinity;
   #placed: PlacedLabel[] = [];
+  readonly #fades = new LabelFades();
 
   constructor(surface: LabelSurface, now: () => number = () => performance.now()) {
     this.#surface = surface;
@@ -109,6 +118,7 @@ export class LabelController {
 
   setTexts(texts: readonly string[] | undefined): void {
     this.#texts = texts;
+    this.#fades.reset();
     this.invalidate();
   }
 
@@ -121,6 +131,7 @@ export class LabelController {
     }
     this.#focused = this.#focused >= 0 ? (nodeMap[this.#focused] ?? -1) : -1;
     this.#hovered = -1;
+    this.#fades.reset();
     this.invalidate();
   }
 
@@ -160,6 +171,12 @@ export class LabelController {
     this.invalidate();
   }
 
+  /** The next `update` places the labels as they will be in the end, for a picture. */
+  settle(): void {
+    this.#fades.settle();
+    this.invalidate();
+  }
+
   /** The labels as last placed. */
   placed(): readonly PlacedLabel[] {
     return this.#placed;
@@ -182,21 +199,20 @@ export class LabelController {
         this.#surface.place([], this.#resolveStyle(), 1);
       }
       this.#camera = "";
+      this.#fades.reset();
       return;
     }
-    const cam = engine.camera();
-    const key = `${cam[0] ?? 0},${cam[1] ?? 0},${cam[2] ?? 0},${ratio}`;
-    if (!this.#dirty && !snapshotUpdated && key === this.#camera) return;
+    const key = `${engine.camera().join()},${ratio}`;
+    if (!this.#dirty && !this.#fades.pending && !snapshotUpdated && key === this.#camera) return;
     this.#dirty = false;
     this.#camera = key;
     const style = this.#resolveStyle();
     const accepted: PlacedLabel[] = [];
-    const add = (text: string, x: number, y: number, dimmed: boolean, centred: boolean, emphasis = false): void => {
-      if (text === "") return;
+    const boxOf = (text: string, x: number, y: number, dimmed: boolean, centred: boolean, emphasis = false): PlacedLabel => {
       const look = emphasis ? emphasised(style) : style;
       const width = this.#surface.measure(text, look) + 2 * style.padX;
       const height = look.lineHeight + 2 * style.padY;
-      const label: PlacedLabel = {
+      return {
         text,
         left: x / ratio - width / 2,
         top: centred ? y / ratio - height / 2 : y / ratio + style.offset,
@@ -205,7 +221,13 @@ export class LabelController {
         dimmed,
         ...(emphasis && { emphasis }),
       };
-      if (!accepted.some((other) => overlaps(label, other))) accepted.push(label);
+    };
+    const add = (...what: Parameters<typeof boxOf>): PlacedLabel | undefined => {
+      if (what[0] === "") return undefined;
+      const label = boxOf(...what);
+      if (accepted.some((other) => overlaps(label, other))) return undefined;
+      accepted.push(label);
+      return label;
     };
 
     const clusters = this.#clusters;
@@ -236,10 +258,45 @@ export class LabelController {
         o.showSelected ? o.maxSelected : 0,
         o.showUnselected,
       );
+      const chosen = new Set<number>();
+      for (let i = 0; i + 3 < picks.length; i += 4) chosen.add(picks[i] as number);
+      const leaving = this.#fades.others(chosen);
+      // Four numbers each: x, y, strength and whether other nodes hide it. None in the plane.
+      const seen = engine.labels_in_space?.(Uint32Array.from([...chosen, ...leaving])) ?? [];
+      const inSpace = seen.length > 0;
+      if (inSpace) this.#fades.begin(this.#now());
+      else this.#fades.reset();
+      // Those that were asked for are neither hidden nor in the haze.
+      const always = new Set(inSpace ? [...forced, ...o.ids] : []);
+      const parting: PlacedLabel[] = [];
+      const leave = (node: number, x: number, y: number, dimmed: boolean, strength: number): void => {
+        const shown = this.#fades.go(node);
+        const text = texts[node];
+        if (shown > 0 && text !== undefined && !Number.isNaN(x)) {
+          parting.push({ ...boxOf(text, x, y, dimmed, false), strength: strength * shown });
+        }
+      };
       for (let i = 0; i + 3 < picks.length; i += 4) {
-        const text = texts[picks[i] as number];
-        if (text !== undefined) add(text, picks[i + 1] as number, picks[i + 2] as number, picks[i + 3] === 1, false);
+        const node = picks[i] as number;
+        const [x, y, dimmed] = [picks[i + 1] as number, picks[i + 2] as number, picks[i + 3] === 1];
+        const text = texts[node];
+        if (text === undefined) continue;
+        if (!inSpace) {
+          add(text, x, y, dimmed, false);
+          continue;
+        }
+        const strength = always.has(node) ? 1 : (seen[i + 2] as number);
+        const hidden = !always.has(node) && seen[i + 3] === 1;
+        const label = this.#fades.wants(node, hidden) ? add(text, x, y, dimmed, false) : undefined;
+        if (label === undefined) leave(node, x, y, dimmed, strength);
+        else label.strength = strength * this.#fades.come(node);
       }
+      for (const [k, node] of leaving.entries()) {
+        const at = (chosen.size + k) * 4;
+        leave(node, seen[at] as number, seen[at + 1] as number, false, seen[at + 2] as number);
+      }
+      if (inSpace) this.#fades.end();
+      accepted.push(...parting);
     }
     this.#placed = accepted;
     this.#surface.place(accepted, style, this.#options.unselectedOpacity);
@@ -260,7 +317,7 @@ export class LabelController {
     for (const label of this.#placed) {
       const look = label.emphasis === true ? strong : style;
       ctx.font = `${look.prefix} ${look.size * factor}px ${look.family}`;
-      ctx.globalAlpha = label.dimmed ? this.#options.unselectedOpacity : 1;
+      ctx.globalAlpha = opacityOf(label, this.#options.unselectedOpacity);
       if (solid) {
         ctx.fillStyle = style.background;
         ctx.fillRect(label.left * factor, label.top * factor, label.width * factor, label.height * factor);

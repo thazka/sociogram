@@ -12,11 +12,15 @@ import type { SociogramHandle } from "sociogram/react";
 import { communityGraph } from "./graph";
 import { FILE_TYPES, loadFile } from "./load-file";
 
+// Kept outside, so that a render does not make a new object.
+const SPACE = { depthFade: 0.5 };
+
 export function GraphDemo() {
   const [graph, setGraph] = useState(() => communityGraph());
   const [loaded, setLoaded] = useState("none");
   const handle = useRef<SociogramHandle>(null);
   const [shown, setShown] = useState(true);
+  const [inSpace, setInSpace] = useState(false);
   const [status, setStatus] = useState("loading");
   const [clicks, setClicks] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
@@ -52,6 +56,7 @@ export function GraphDemo() {
         </button>
         <button id="fit" onClick={() => handle.current?.fitView()}>Fit</button>
         <button id="reheat" onClick={() => handle.current?.reheat()}>Reheat</button>
+        <button id="space" onClick={() => setInSpace((on) => !on)}>{inSpace ? "2D" : "3D"}</button>
         <span id="status" data-status={shown ? status : "unmounted"}>{shown ? status : "unmounted"}</span>{" "}
         clicks: <span id="clicks">{clicks}</span> hover: <span id="hover">{hover ?? "none"}</span> picked: <span id="picked">{picked ?? "none"}</span> legend: <span id="legend">{inLegend ?? "none"}</span> brushed: <span id="brushed">{brushed ?? "none"}</span> played: <span id="played">{played ?? "none"}</span>
       </p>
@@ -71,6 +76,8 @@ export function GraphDemo() {
           <Sociogram
             ref={handle}
             data={graph}
+            dimensions={inSpace ? 3 : 2}
+            space={SPACE}
             onReady={(ready) => {
               setView(ready);
               setStatus("ready");

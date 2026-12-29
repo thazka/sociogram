@@ -1,6 +1,7 @@
 // Browser checks for graphs in space (three dimensions). Run by smoke2.mjs,
 // which owns the server.
 import { launchBrowser } from "./chrome.mjs";
+import { spaceKeyChecks, spaceTouchChecks } from "./smoke-space-input.mjs";
 
 export async function spaceChecks(base, checkAll, sleep) {
   const check = (name, ...rest) => checkAll(`in space: ${name}`, ...rest);
@@ -14,6 +15,8 @@ export async function spaceChecks(base, checkAll, sleep) {
     await page.waitForFunction("window.__ready || window.__error", { timeout: 60000 });
     await switchChecks(page, check);
     await pointerChecks(page, check, sleep);
+    await spaceTouchChecks(page, check, sleep);
+    await spaceKeyChecks(page, check, sleep);
     await lookChecks(page, check);
     await styleChecks(page, check, sleep);
     await labelChecks(page, check);

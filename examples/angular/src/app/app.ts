@@ -19,6 +19,8 @@ export class App {
   protected readonly graph = signal(communityGraph());
   protected readonly loaded = signal('none');
   protected readonly shown = signal(true);
+  protected readonly inSpace = signal(false);
+  protected readonly space = { depthFade: 0.5 };
   protected readonly status = signal('loading');
   protected readonly clicks = signal(0);
   protected readonly hover = signal<number | null>(null);

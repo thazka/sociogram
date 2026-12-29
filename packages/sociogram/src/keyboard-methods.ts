@@ -2,6 +2,7 @@
 // small: `keyboard.ts` decides, this does it with the engine.
 
 import { DataMethods } from "./data-methods.js";
+import { KeyTurn } from "./key-turn.js";
 import { KeyboardLayer } from "./keyboard-layer.js";
 import { KeyboardCursor, resolveKeyboard } from "./keyboard.js";
 import type { KeyboardOptions } from "./keyboard.js";
@@ -18,6 +19,7 @@ const RING_SNAPSHOT_EVERY = 2;
 export abstract class KeyboardMethods extends DataMethods {
   #cursor: KeyboardCursor | undefined;
   #layer: KeyboardLayer | undefined;
+  #turn: KeyTurn | undefined;
   /** The node with the ring, or -1 while the keyboard is elsewhere. */
   #ringed = -1;
 
@@ -59,18 +61,31 @@ export abstract class KeyboardMethods extends DataMethods {
       fit: () => this.resetView({ duration: this.#duration() }),
     }));
 
+    // Half a turn is as far as the canvas is high, in drawing-buffer pixels.
+    const pixels = (degrees: number): number => (degrees / 180) * canvas.height;
+    const turn = (this.#turn = new KeyTurn({
+      inSpace: () => this.dimensions === 3,
+      turn: (right, up) => this.cameraEngine().turn_by(-pixels(right), pixels(up)),
+      glide: (right, up) => this.cameraEngine().spin(-pixels(right), pixels(up)),
+      calm: reducedMotion,
+    }));
+
     const listen = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void): void => {
       canvas.addEventListener(type, fn);
       cleanup.push(() => canvas.removeEventListener(type, fn));
     };
     listen("keydown", (e) => {
-      if (!e.defaultPrevented && cursor.press(e)) e.preventDefault();
+      if (!e.defaultPrevented && (cursor.press(e) || turn.press(e))) e.preventDefault();
     });
+    listen("keyup", (e) => turn.release(e.code));
     // Not for a mouse press, which focuses the canvas too.
     listen("focus", () => {
       if (canvas.matches(":focus-visible")) cursor.enter();
     });
-    listen("blur", () => this.#setRing(-1));
+    listen("blur", () => {
+      turn.stop();
+      this.#setRing(-1);
+    });
     listen("pointerdown", () => this.#setRing(-1));
     cleanup.push(() => {
       this.#ringed = -1;
@@ -84,8 +99,9 @@ export abstract class KeyboardMethods extends DataMethods {
     this.notify("nodeClick", index);
   }
 
-  /** Once per frame: the ring stays around its node. */
+  /** Once per frame: the ring stays around its node, and a key that is held down turns the graph. */
   protected updateKeyboard(engine: Sociogram): void {
+    this.#turn?.frame(() => performance.now());
     if (this.#ringed < 0) return;
     const at = this.#place(this.#ringed, engine);
     if (at !== undefined) this.#layer?.ring(at.x, at.y, at.radius);

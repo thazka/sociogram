@@ -1,6 +1,6 @@
 # Examples
 
-One small app per framework, all showing the same thing: a community graph with hover, click, fit, reheat and a button that unmounts and mounts the graph again.
+One small app per framework, all showing the same thing: a community graph with hover, click, fit, reheat, a button for three dimensions and a button that unmounts and mounts the graph again.
 
 | Example | Framework | How it uses sociogram |
 |---------|-----------|-----------------------|
@@ -35,7 +35,8 @@ For every example, in headless Chrome with WebGPU:
 - the view becomes ready, there is exactly one canvas, and the graph is drawn;
 - hovering a node reports its index and clicking it is reported;
 - an Excel file, a JSON file of more than 1 MB, a Parquet and an Arrow file are opened, read in a web worker (not in the page) and drawn; in Next and Angular also a Parquet file packed with zstd, by a worker script of the app's own;
+- the button for three dimensions turns the graph into space and back, and a graph that is mounted again begins there;
 - unmounting and mounting three times leaves one working canvas (no GPU leak, no StrictMode leftovers);
 - no console errors, no failed requests, no package warnings in the server log.
 
-Each example follows one contract so a single script can test them all: a `#toggle` button, a `#status` element with `data-status="ready"` when the view is ready, `#clicks` and `#hover` readouts, a `.graph` container, a `#file` input with a `#loaded` readout, and an `example.json` with the build and start commands.
+Each example follows one contract so a single script can test them all: a `#toggle` button, a `#status` element with `data-status="ready"` when the view is ready, a `#space` button for three dimensions, `#clicks` and `#hover` readouts, a `.graph` container, a `#file` input with a `#loaded` readout, and an `example.json` with the build and start commands.

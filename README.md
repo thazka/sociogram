@@ -142,6 +142,7 @@ Tab reaches the graph and leaves it again. The current node has a ring:
 | Enter, Space | click the node, as the mouse does; with Shift it is added to the selection, Alt+Enter removes it |
 | Escape | clear the selection (without one the key is left to the page) |
 | Shift + arrows | move the view |
+| W, A, S, D | in three dimensions: look from further above, left, below or right, for as long as the key is down |
 | `+`, `-`, `0` | zoom in, zoom out, show everything (in three dimensions from the first angle again) |
 
 ```ts
@@ -155,6 +156,7 @@ SociogramView.create(canvas, {
 - The canvas gets `tabindex`, `role="application"` and an `aria-label`, unless the page has set its own, and a screen reader is told the text of the node (`labels`), how many nodes it is linked to and whether it is selected. `keyboard.label` and `keyboard.describe` change the words.
 - The CSS variable `--sociogram-focus-color` sets the colour of the ring (default white, with a dark edge). It is not part of a screenshot.
 - In the wrappers: `keyboard` goes in `options` and is read when the view is created; the event is `onNodeFocus` in React, `@node-focus` in Vue and `nodefocus` on the Web Component.
+- W, A, S and D are meant by their place on the keyboard, so they are Z, Q, S and D on a French one. In two dimensions, and with Ctrl, Alt, Shift or Cmd, they are left to the page. When the system asks for less motion, the graph stops at once when the key is let go.
 - Nodes in exactly the same place cannot be told apart by the arrows; use N or the search box. The texts were checked, but not with a real screen reader.
 
 ## Controlling the simulation
@@ -252,6 +254,8 @@ view.setSpaceOptions({ shading: "flat", depthFade: 0.4, fieldOfView: 60 }); // o
 | Wheel, pinch | nearer to, or away from, the node under the pointer |
 | Drag a node | moves it parallel to the screen |
 
+With the keyboard, W, A, S and D turn the graph; the other keys work as in [two dimensions](#keyboard-and-screen-readers).
+
 - **Changing over** keeps the nodes, the selection, pins and looks. The graph turns out of the plane and the layout then settles in the new dimension, unless the simulation is paused, stopped or off. Going back flattens it the same way; the depths are kept for the next time.
 - **Depth.** Nodes hide what is behind them, nearer ones are larger, and what is further back fades into the background (`depthFade`, 0 to 1, default `0.7`). Where very many links lie on each other they are drawn fainter, so that they do not hide the groups. `fieldOfView` is in degrees, 10 to 120, default 45.
 - **The camera** circles around the point in the middle of the view. `zoomToNode` makes that a node. `cameraChange` also has `z`, `yaw` and `pitch`, node drag events have `z`, and `worldToScreen(x, y, z)` and `screenToWorld` take and give it; none of them has it in two dimensions. `worldToScreen` gives `NaN` for a point behind the camera, and `fitViewToPoints` takes points of the plane `z = 0`.
@@ -263,7 +267,7 @@ view.setSpaceOptions({ shading: "flat", depthFade: 0.4, fieldOfView: 60 }); // o
 - **Labels** go with their nodes: the label of a node that others hide disappears once it has been hidden for 0.3 seconds, and labels at the back are fainter, like the nodes there. They come and go softly, so turning the graph does not make them flicker. The hovered, focused and selected nodes and those in `ids` always keep their label. Cluster names and annotations are always shown.
 - **The rectangle and the lasso** select what is where on screen, also behind other nodes.
 - **Not yet in 3D:** collision. It comes back in two dimensions.
-- In the wrappers: put `dimensions` and `space` in `options`, which are read when the view is created; for the rest use `handle.view`.
+- In the wrappers: `dimensions` and `space` are props. The graph begins in the `dimensions` it is given, and a change later is animated. Keep the `space` object stable, as a new one is applied again. They also work in `options`, which are read when the view is created and give way to the props. For the rest use `handle.view`.
 
 ## Colours and sizes
 

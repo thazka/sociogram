@@ -14,6 +14,7 @@
 import { CpuLimitError } from "./errors.js";
 import type { SelectionTool } from "./pointer.js";
 import type { LayoutSettings } from "./simulation.js";
+import type { Dimensions, SpaceOptions } from "./space-methods.js";
 import type {
   GraphData,
   LinkFadeMode,
@@ -29,7 +30,7 @@ import type {
  * {@link MountCallbacks.onUnavailable}.
  *
  * - `"create"`: the view could not be created (for example `WasmLoadError`).
- * - `"data"`: `setData` or `setLinkFade` rejected what it was given; the previous state stays.
+ * - `"data"`: a prop such as `data` or `linkFade` was rejected; the previous state stays.
  * - `"render"`: the render loop stopped.
  * - `"callback"`: the host's own `onReady` callback threw.
  */
@@ -64,7 +65,7 @@ export interface MountCallbacks {
   onSimulationTick?: ((e: SimulationTick) => void) | undefined;
 }
 
-/** What the wrapper wants on screen. Both fields are optional. */
+/** What the wrapper wants on screen. Every field is optional. */
 export interface MountProps {
   /** Applied when the reference changes. Pass a new object to replace the graph. */
   data?: GraphData | undefined;
@@ -80,6 +81,10 @@ export interface MountProps {
   layoutSettings?: Partial<LayoutSettings> | undefined;
   /** Run the force simulation. Leave out for automatic. */
   simulationEnabled?: boolean | undefined;
+  /** In the plane or in space. The graph begins there; a change later is animated. */
+  dimensions?: Dimensions | undefined;
+  /** How a graph in space looks. The same object is applied once. */
+  space?: SpaceOptions | undefined;
 }
 
 /** The parts of the DOM and of `SociogramView` this helper needs, so tests can fake them. */
@@ -158,6 +163,10 @@ export function mountSociogram(
   let appliedTool: SelectionTool | undefined;
   let appliedEnabled: boolean | undefined;
   let appliedSettings: Partial<LayoutSettings> | undefined;
+  let appliedDimensions: Dimensions | undefined;
+  let appliedSpace: SpaceOptions | undefined;
+  // The props the view begins with are in place.
+  let begun = false;
   // The pause is in effect, as far as this helper knows.
   let paused = false;
   let offTick: (() => void) | undefined;
@@ -204,6 +213,26 @@ export function mountSociogram(
       }
       if (destroyed) return;
     }
+    if (wanted.space !== undefined && wanted.space !== appliedSpace) {
+      appliedSpace = wanted.space;
+      try {
+        view.setSpaceOptions(wanted.space);
+      } catch (e) {
+        report(e, "data");
+      }
+      if (destroyed) return;
+    }
+    // Before data, so that a new graph is laid out where it is shown.
+    if (wanted.dimensions !== undefined && wanted.dimensions !== appliedDimensions) {
+      appliedDimensions = wanted.dimensions;
+      try {
+        view.setDimensions(wanted.dimensions, begun ? undefined : { duration: 0 });
+      } catch (e) {
+        report(e, "data");
+      }
+      if (destroyed) return;
+    }
+    begun = true;
     if (data !== undefined && data !== appliedData) {
       appliedData = data; // remember even on failure: do not retry the same bad object forever
       paused = false; // new data starts running
@@ -335,6 +364,8 @@ function definedOnly(props: MountProps): MountProps {
   if (props.paused !== undefined) out.paused = props.paused;
   if (props.layoutSettings !== undefined) out.layoutSettings = props.layoutSettings;
   if (props.simulationEnabled !== undefined) out.simulationEnabled = props.simulationEnabled;
+  if (props.dimensions !== undefined) out.dimensions = props.dimensions;
+  if (props.space !== undefined) out.space = props.space;
   return out;
 }
 

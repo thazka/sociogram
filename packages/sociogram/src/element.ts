@@ -24,6 +24,7 @@ import type { SelectionTool } from "./pointer.js";
 import type { FitViewOptions } from "./camera.js";
 import type { ScreenshotOptions } from "./screenshot.js";
 import type { LayoutSettings } from "./simulation.js";
+import type { Dimensions, SpaceOptions } from "./space-methods.js";
 import type {
   GraphData,
   LinkFadeMode,
@@ -85,6 +86,10 @@ export interface SociogramElement extends HTMLElement {
   layoutSettings: Partial<LayoutSettings> | undefined;
   /** Run the force simulation. Leave unset for automatic. */
   simulationEnabled: boolean | undefined;
+  /** In the plane (`2`, default) or in space (`3`, needs WebGPU). A change is animated. */
+  dimensions: Dimensions | undefined;
+  /** How a graph in space looks. A new object is applied over what was set before. */
+  space: SpaceOptions | undefined;
   /** Create-time options. Set before the element is connected, or reconnect it. */
   options: SociogramOptions | undefined;
   /** The underlying view once ready, otherwise `undefined`. */
@@ -137,6 +142,8 @@ const UPGRADE_PROPERTIES = [
   "paused",
   "layoutSettings",
   "simulationEnabled",
+  "dimensions",
+  "space",
   "options",
 ] as const;
 
@@ -162,6 +169,8 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
     #paused: boolean | undefined;
     #layoutSettings: Partial<LayoutSettings> | undefined;
     #simulationEnabled: boolean | undefined;
+    #dimensions: Dimensions | undefined;
+    #space: SpaceOptions | undefined;
     // Ticks come every frame: the view builds them only once someone listens.
     #wantsTicks = false;
     #options: SociogramOptions | undefined;
@@ -230,6 +239,22 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
       this.#mounted?.update({ simulationEnabled: value });
     }
 
+    get dimensions(): Dimensions | undefined {
+      return this.#dimensions;
+    }
+    set dimensions(value: Dimensions | undefined) {
+      this.#dimensions = value;
+      this.#mounted?.update({ dimensions: value });
+    }
+
+    get space(): SpaceOptions | undefined {
+      return this.#space;
+    }
+    set space(value: SpaceOptions | undefined) {
+      this.#space = value;
+      this.#mounted?.update({ space: value });
+    }
+
     get options(): SociogramOptions | undefined {
       return this.#options;
     }
@@ -274,6 +299,8 @@ export function defineSociogramElement(tagName = "sociogram-view"): CustomElemen
           paused: this.#paused,
           layoutSettings: this.#layoutSettings,
           simulationEnabled: this.#simulationEnabled,
+          dimensions: this.#dimensions,
+          space: this.#space,
         },
         callbacks: () => ({
           onReady: (view) => this.#emit("ready", view),

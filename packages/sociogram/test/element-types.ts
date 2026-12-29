@@ -36,6 +36,12 @@ el.layoutSettings = { linkDistance: 40 };
 el.simulationEnabled = false;
 // @ts-expect-error unknown settings are rejected by the type too
 el.layoutSettings = { gravty: 1 };
+el.dimensions = 3;
+// @ts-expect-error there is no fourth dimension
+el.dimensions = 4;
+el.space = { shading: "flat", depthFade: 0.5 };
+// @ts-expect-error not a known shading
+el.space = { shading: "round" };
 // The new properties are typed too.
 el.dragNodes = false;
 el.pinnedNodes = [0, 1];

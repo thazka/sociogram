@@ -8,6 +8,7 @@ defineSociogramElement(); // registers <sociogram-view>, once
 let graph = communityGraph();
 const host = document.getElementById("host")!;
 const toggle = document.getElementById("toggle")!;
+const space = document.getElementById("space")!;
 const status = document.getElementById("status")!;
 const clicks = document.getElementById("clicks")!;
 const hover = document.getElementById("hover")!;
@@ -16,6 +17,7 @@ const loaded = document.getElementById("loaded")!;
 
 let element: SociogramElement | undefined;
 let clickCount = 0;
+let inSpace = false;
 
 function setStatus(text: string): void {
   status.textContent = text;
@@ -27,6 +29,8 @@ function mount(): void {
   // The tag name is known to TypeScript, and so are the event types: no casts.
   const el = document.createElement("sociogram-view");
   el.data = graph; // properties, not attributes: the graph holds large typed arrays
+  el.dimensions = inSpace ? 3 : 2;
+  el.space = { depthFade: 0.5 };
   el.addEventListener("ready", () => setStatus("ready"));
   el.addEventListener("nodeclick", () => {
     clickCount += 1;
@@ -61,6 +65,12 @@ input.addEventListener("change", async () => {
   } catch (error) {
     loaded.textContent = String(error);
   }
+});
+
+space.addEventListener("click", () => {
+  inSpace = !inSpace;
+  space.textContent = inSpace ? "2D" : "3D";
+  if (element) element.dimensions = inSpace ? 3 : 2;
 });
 
 toggle.addEventListener("click", () => (element ? unmount() : mount()));

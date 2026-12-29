@@ -15,6 +15,8 @@ import { FILE_TYPES, loadFile } from "./load-file";
 const graph = shallowRef(communityGraph());
 const handle = ref<SociogramHandle | null>(null);
 const shown = ref(true);
+const inSpace = ref(false);
+const space = { depthFade: 0.5 };
 const status = ref("loading");
 const clicks = ref(0);
 const hover = ref<number | null>(null);
@@ -52,6 +54,7 @@ function toggle() {
       <button id="toggle" @click="toggle">{{ shown ? "Unmount" : "Mount" }}</button>
       <button id="fit" @click="handle?.fitView()">Fit</button>
       <button id="reheat" @click="handle?.reheat()">Reheat</button>
+      <button id="space" @click="inSpace = !inSpace">{{ inSpace ? "2D" : "3D" }}</button>
       <span id="status" :data-status="shown ? status : 'unmounted'">{{ shown ? status : "unmounted" }}</span>
       clicks: <span id="clicks">{{ clicks }}</span> hover: <span id="hover">{{ hover ?? "none" }}</span> picked: <span id="picked">{{ picked ?? "none" }}</span> legend: <span id="legend">{{ inLegend ?? "none" }}</span> brushed: <span id="brushed">{{ brushed ?? "none" }}</span> played: <span id="played">{{ played ?? "none" }}</span>
     </p>
@@ -64,6 +67,8 @@ function toggle() {
       <Sociogram
         ref="handle"
         :data="graph"
+        :dimensions="inSpace ? 3 : 2"
+        :space="space"
         @ready="(ready) => { view = ready; status = 'ready'; }"
         @error="(error, phase) => (status = `error (${phase}): ${error.message}`)"
         @node-click="clicks++"

@@ -16,6 +16,7 @@ import type { SelectionTool } from "./pointer.js";
 import type { FitViewOptions } from "./camera.js";
 import type { ScreenshotOptions } from "./screenshot.js";
 import type { LayoutSettings } from "./simulation.js";
+import type { Dimensions, SpaceOptions } from "./space-methods.js";
 import type {
   GraphData,
   LinkFadeMode,
@@ -30,7 +31,7 @@ export interface SociogramProps {
   /** The graph. Pass a new object to replace it; the same object is applied once. */
   data?: GraphData;
   linkFade?: LinkFadeMode;
-  /** Create-time options. Changing `wasmUrl` or `maxPixelRatio` remounts the view. */
+  /** Create-time options. A prop of the same name goes first. Changing `wasmUrl` or `maxPixelRatio` remounts the view. */
   options?: SociogramOptions;
   /** The view is ready; use it for imperative calls. */
   onReady?: (view: SociogramView) => void;
@@ -56,6 +57,10 @@ export interface SociogramProps {
   layoutSettings?: Partial<LayoutSettings>;
   /** Run the force simulation. Omit for automatic. */
   simulationEnabled?: boolean;
+  /** In the plane (`2`, default) or in space (`3`, needs WebGPU). A change is animated. */
+  dimensions?: Dimensions;
+  /** How a graph in space looks. A new object is applied over what was set before. */
+  space?: SpaceOptions;
   onSimulationStart?: () => void;
   onSimulationPause?: () => void;
   onSimulationResume?: () => void;
@@ -81,7 +86,7 @@ export interface SociogramHandle {
 const fill: CSSProperties = { position: "absolute", top: 0, right: 0, bottom: 0, left: 0 };
 
 export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function Sociogram(props, ref) {
-  const { data, linkFade, dragNodes, pinnedNodes, selectionTool, paused, layoutSettings, simulationEnabled } = props;
+  const { data, linkFade, dragNodes, pinnedNodes, selectionTool, paused, layoutSettings, simulationEnabled, dimensions, space } = props;
   const { className, style, fallback } = props;
   const wasmUrl = props.options?.wasmUrl;
   const maxPixelRatio = props.options?.maxPixelRatio;
@@ -97,24 +102,8 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
     const host = hostRef.current;
     if (host === null) return;
     setFailure(undefined);
-    const options: SociogramOptions = {};
-    const given = latest.current.options;
-    if (wasmUrl !== undefined) options.wasmUrl = wasmUrl;
-    if (maxPixelRatio !== undefined) options.maxPixelRatio = maxPixelRatio;
-    if (given?.renderer !== undefined) options.renderer = given.renderer;
-    if (given?.cpuLimit !== undefined) options.cpuLimit = given.cpuLimit;
-    // Create-time only: changing these later does not remount the view.
-    if (given?.dragHeat !== undefined) options.dragHeat = given.dragHeat;
-    if (given?.clickSelection !== undefined) options.clickSelection = given.clickSelection;
-    if (given?.selectLinkOnClick !== undefined) options.selectLinkOnClick = given.selectLinkOnClick;
-    if (given?.dimUnselected !== undefined) options.dimUnselected = given.dimUnselected;
-    if (given?.simulationEnabled !== undefined) options.simulationEnabled = given.simulationEnabled;
-    if (given?.layout !== undefined) options.layout = given.layout;
-    if (given?.labels !== undefined) options.labels = given.labels;
-    if (given?.links !== undefined) options.links = given.links;
-    if (given?.keyboard !== undefined) options.keyboard = given.keyboard;
     const mounted = mountSociogram(host, {
-      options,
+      options: latest.current.options,
       initial: {
         data: latest.current.data,
         linkFade: latest.current.linkFade,
@@ -124,6 +113,8 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
         paused: latest.current.paused,
         layoutSettings: latest.current.layoutSettings,
         simulationEnabled: latest.current.simulationEnabled,
+        dimensions: latest.current.dimensions,
+        space: latest.current.space,
       },
       callbacks: () => ({
         onReady: (view) => latest.current.onReady?.(view),
@@ -164,8 +155,10 @@ export const Sociogram = forwardRef<SociogramHandle, SociogramProps>(function So
       paused,
       layoutSettings,
       simulationEnabled,
+      dimensions,
+      space,
     });
-  }, [data, linkFade, dragNodes, pinnedNodes, selectionTool, paused, layoutSettings, simulationEnabled, hasTickHandler]);
+  }, [data, linkFade, dragNodes, pinnedNodes, selectionTool, paused, layoutSettings, simulationEnabled, dimensions, space, hasTickHandler]);
 
   useImperativeHandle(
     ref,

@@ -22,9 +22,15 @@ function firefoxFingers(page) {
   };
 }
 
+/** `fingers(type, points)` sends touch events; `cdp` is the session of Chrome. */
+export async function fingersOf(page) {
+  if (inFirefox) return { fingers: firefoxFingers(page), done: async () => {} };
+  const cdp = await page.createCDPSession();
+  return { cdp, fingers: (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints }), done: () => cdp.detach() };
+}
+
 export async function touchChecks(page, check, sleep) {
-  const cdp = inFirefox ? undefined : await page.createCDPSession();
-  const fingers = inFirefox ? firefoxFingers(page) : (type, touchPoints) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints });
+  const { cdp, fingers, done } = await fingersOf(page);
   const setup = () =>
     page.evaluate(`(async () => {
       const v = window.__view;
@@ -132,5 +138,5 @@ export async function touchChecks(page, check, sleep) {
     return out;
   })()`);
   check("fingers are kept from the page unless it says otherwise", actions.join() === "none,,pan-y,pan-y", text(actions));
-  await cdp?.detach();
+  await done();
 }

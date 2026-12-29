@@ -11,6 +11,7 @@
 //   #toggle  button that unmounts / mounts the graph
 //   #status  element with data-status="ready" once the view is ready
 //   #clicks  number of node clicks, #hover  hovered node index or "none"
+//   #space   button that shows the graph in space (three dimensions) and back; nodes fade by 0.5 there
 //   .graph   the box that contains the graph
 //   #file    file input for an .xlsx, .json, .parquet or .arrow of links, #loaded  "<n> nodes" once it is drawn
 //   With "zstd": true in example.json, also for a .parquet packed with zstd.
@@ -341,6 +342,24 @@ try {
   };
   if (config.timeline) check("the timeline plays to its end and selects the nodes there", await film());
 
+  // The button for three dimensions, with the view asked where it is.
+  const view = () => page.evaluate(() => {
+    const v = document.querySelector("sociogram-view, sociogram-search").view;
+    return { dimensions: v.dimensions, turned: Math.abs(v.getOrbit()?.yaw ?? 0), fade: v.getSpaceOptions().depthFade };
+  });
+  const steps = [await view()];
+  await page.click("#space");
+  await sleep(100);
+  steps.push(await view());
+  await sleep(1400);
+  steps.push(await view());
+  const [plane, early, space] = steps;
+  check(
+    "a change of `dimensions` turns the graph into space, animated, with the look it was given",
+    plane.dimensions === 2 && plane.fade === 0.5 && early.dimensions === 3 && early.turned < space.turned && space.turned > 20 && (await lit()) > 400,
+    JSON.stringify(steps),
+  );
+
   // unmount and mount again, several times: the GPU must be released and re-acquired cleanly
   let remountOk = true;
   for (let i = 1; i <= 3; i++) {
@@ -351,8 +370,12 @@ try {
     if (!(await ready()) || (await canvasCount()) !== 1) remountOk = false;
   }
   check("unmount and mount three times leaves exactly one working canvas", remountOk);
+  const begun = await view(); // before it could have turned there
   await sleep(1500);
-  check("the graph is drawn again after the remounts", (await lit()) > 400);
+  check("the graph is drawn again after the remounts, in space from the start", (await lit()) > 400 && begun.dimensions === 3 && begun.fade === 0.5, JSON.stringify(begun));
+  await page.click("#space");
+  await sleep(1500);
+  check("and goes back to the plane", (await view()).dimensions === 2);
   if (config.search) check("the search box works with the view of the new mount", await pick(12));
   if (config.legend) check("the legend works with the view of the new mount", (await choose(80)) && (await choose(0)));
   if (config.histogram) check("the histogram works with the view of the new mount", await brush());

@@ -21,6 +21,8 @@ export function fakeView() {
     resumeSimulation: vi.fn<() => void>(),
     setLayoutSettings: vi.fn<(s: unknown) => void>(),
     setSimulationEnabled: vi.fn<(on: boolean) => void>(),
+    setDimensions: vi.fn<(dimensions: number, options?: object) => void>(),
+    setSpaceOptions: vi.fn<(options: object) => void>(),
     on: vi.fn((event: string, fn: Listener) => {
       let set = listeners.get(event);
       if (set === undefined) listeners.set(event, (set = new Set()));

@@ -18,6 +18,7 @@ import type { SelectionTool } from "./pointer.js";
 import type { FitViewOptions } from "./camera.js";
 import type { ScreenshotOptions } from "./screenshot.js";
 import type { LayoutSettings } from "./simulation.js";
+import type { Dimensions, SpaceOptions } from "./space-methods.js";
 import type {
   GraphData,
   LinkFadeMode,
@@ -53,6 +54,10 @@ export const Sociogram = defineComponent({
     paused: { type: Boolean, default: undefined },
     layoutSettings: { type: Object as PropType<Partial<LayoutSettings>>, default: undefined },
     simulationEnabled: { type: Boolean, default: undefined },
+    /** In the plane (`2`, default) or in space (`3`, needs WebGPU). A change is animated. */
+    dimensions: { type: Number as PropType<Dimensions>, default: undefined },
+    /** How a graph in space looks. A new object is applied over what was set before. */
+    space: { type: Object as PropType<SpaceOptions>, default: undefined },
     /** Create-time options. Changing `wasmUrl` or `maxPixelRatio` remounts the view. */
     options: { type: Object as PropType<SociogramOptions>, default: undefined },
   },
@@ -82,26 +87,8 @@ export const Sociogram = defineComponent({
       const element = host.value;
       if (element === null) return;
       failure.value = undefined;
-      const options: SociogramOptions = {};
-      const wasmUrl = props.options?.wasmUrl;
-      const maxPixelRatio = props.options?.maxPixelRatio;
-      if (wasmUrl !== undefined) options.wasmUrl = wasmUrl;
-      if (maxPixelRatio !== undefined) options.maxPixelRatio = maxPixelRatio;
-      if (props.options?.renderer !== undefined) options.renderer = props.options.renderer;
-      if (props.options?.cpuLimit !== undefined) options.cpuLimit = props.options.cpuLimit;
-      // Create-time only: changing these later does not remount the view.
-      const given = props.options;
-      if (given?.dragHeat !== undefined) options.dragHeat = given.dragHeat;
-      if (given?.clickSelection !== undefined) options.clickSelection = given.clickSelection;
-      if (given?.selectLinkOnClick !== undefined) options.selectLinkOnClick = given.selectLinkOnClick;
-      if (given?.dimUnselected !== undefined) options.dimUnselected = given.dimUnselected;
-      if (given?.simulationEnabled !== undefined) options.simulationEnabled = given.simulationEnabled;
-      if (given?.layout !== undefined) options.layout = given.layout;
-      if (given?.labels !== undefined) options.labels = given.labels;
-      if (given?.links !== undefined) options.links = given.links;
-      if (given?.keyboard !== undefined) options.keyboard = given.keyboard;
       mounted = mountSociogram(element, {
-        options,
+        options: raw(props.options),
         initial: {
           data: raw(props.data),
           linkFade: raw(props.linkFade),
@@ -111,6 +98,8 @@ export const Sociogram = defineComponent({
           paused: props.paused,
           layoutSettings: raw(props.layoutSettings),
           simulationEnabled: props.simulationEnabled,
+          dimensions: props.dimensions,
+          space: raw(props.space),
         },
         callbacks: () => ({
           onReady: (view) => emit("ready", view),
@@ -174,6 +163,11 @@ export const Sociogram = defineComponent({
     watch(
       () => props.simulationEnabled,
       (simulationEnabled) => mounted?.update({ simulationEnabled }),
+    );
+    // One watcher: when both change, one update applies the look first.
+    watch(
+      () => [props.dimensions, props.space] as const,
+      ([dimensions, space]) => mounted?.update({ dimensions, space: raw(space) }),
     );
     watch(
       () => [props.options?.wasmUrl, props.options?.maxPixelRatio] as const,

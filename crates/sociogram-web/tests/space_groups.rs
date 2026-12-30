@@ -1,11 +1,11 @@
-//! Clusters in space, and which labels are to be seen there.
+//! Clusters and collision in space, and which labels are to be seen there.
 
 mod common;
 
 use common::{context, draw, frozen, FORMAT, H, W};
 use sociogram_core::{GraphData, SelectOp};
 use sociogram_gpu::GpuContext;
-use sociogram_web::{Change, Scene, SceneOptions, SpaceLook};
+use sociogram_web::{Change, CollisionSettings, Scene, SceneOptions, SpaceLook};
 
 fn on(ctx: &GpuContext, options: SceneOptions) -> Scene {
     Scene::new(&ctx.device, &ctx.queue, FORMAT, [W, H], options)
@@ -56,6 +56,64 @@ fn assert_at(got: &[[f32; 3]], expected: &[[f32; 3]]) {
 const PLACES: [f32; 6] = [-50.0, 0.0, 30.0, 50.0, 0.0, -30.0];
 const LEFT: [f32; 3] = [-50.0, 0.0, 30.0];
 const RIGHT: [f32; 3] = [50.0, 0.0, -30.0];
+
+fn gap(p: &[[f32; 3]], a: usize, b: usize) -> f32 {
+    (0..3)
+        .map(|k| (p[a][k] - p[b][k]).powi(2))
+        .sum::<f32>()
+        .sqrt()
+}
+
+#[test]
+fn collision_comes_along_into_space_and_back_and_with_every_change() {
+    let Some(ctx) = context() else { return };
+    let on_by = |strength| CollisionSettings {
+        strength,
+        ..Default::default()
+    };
+    // The third is behind the first two.
+    let crowd = || GraphData {
+        node_count: 3,
+        positions: Some(vec![[-2.0, 0.0], [2.0, 0.0], [0.0, 1.0]]),
+        depths: Some(vec![0.0, 0.0, 4.0]),
+        sizes: Some(vec![10.0; 3]),
+        ..Default::default()
+    };
+    let apart = |p: &[[f32; 3]], at_least: f32| {
+        let gaps = [gap(p, 0, 1), gap(p, 0, 2), gap(p, 1, 2)];
+        assert!(gaps.iter().all(|&g| g > at_least), "{gaps:?} {p:?}");
+    };
+    let mut s = on(&ctx, only_clusters());
+    s.set_simulation_enabled(Some(true));
+    s.set_dimensions(3, 0.0).unwrap();
+    s.set_data(crowd()).unwrap();
+    let still = run(&mut s, &ctx);
+    assert!(gap(&still, 0, 1) < 5.0, "it is off at first: {still:?}");
+    s.set_collision_settings(on_by(1.0)).unwrap();
+    apart(&run(&mut s, &ctx), 18.0);
+    // New data, a new node and new sizes.
+    s.set_data(crowd()).unwrap();
+    apart(&run(&mut s, &ctx), 18.0);
+    s.update_data(Change {
+        add_nodes: 1,
+        positions: &[[0.0, 0.0]],
+        sizes: &[30.0],
+        ..Default::default()
+    })
+    .unwrap();
+    let p = run(&mut s, &ctx);
+    assert!((0..3).all(|i| gap(&p, i, 3) > 37.0), "{p:?}");
+    // Off, and on in the plane before going into space.
+    s.set_collision_settings(on_by(0.0)).unwrap();
+    s.set_data(crowd()).unwrap();
+    assert!(gap(&run(&mut s, &ctx), 0, 1) < 5.0);
+    let mut s = on(&ctx, only_clusters());
+    s.set_simulation_enabled(Some(true));
+    s.set_collision_settings(on_by(1.0)).unwrap();
+    s.set_data(crowd()).unwrap();
+    s.set_dimensions(3, 0.0).unwrap();
+    apart(&run(&mut s, &ctx), 18.0);
+}
 
 #[test]
 fn clusters_gather_in_space_and_stay_with_a_changed_graph() {

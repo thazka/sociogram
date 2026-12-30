@@ -7,7 +7,7 @@
 // The sort: `count` the nodes of each cell, add the counts up so that
 // `starts[cell]` is the end of the cell's run (`reduce`, `chain`, `scan`), then
 // `sort` puts each node in its run from the end, which leaves `starts[cell]` at
-// the beginning. The nodes near a node are then close together in memory.
+// the beginning. (The adding up is in `collide_runs.wgsl`.) The nodes near a node are then close together in memory.
 //
 // A node in contact is given at least the velocity that will carry it its share
 // of the overlap, counting the movement in all later steps too (the step keeps
@@ -41,9 +41,6 @@ struct Params {
 @group(0) @binding(6) var<storage, read> pinned: array<u32>;
 @group(0) @binding(7) var<storage, read_write> sums: array<u32>;
 
-// Words of `starts` that one invocation adds up; the same as in collision.rs.
-const BLOCK: u32 = 1024u;
-
 fn cell_of(i: u32) -> u32 {
     var t = 0u;
     while (t + 1u < params.counts.z && radii[i] > params.tiers[t].widest) {
@@ -58,43 +55,6 @@ fn cell_of(i: u32) -> u32 {
 fn count(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x < params.counts.x) {
         atomicAdd(&starts[cell_of(gid.x)], 1u);
-    }
-}
-
-@compute @workgroup_size(16)
-fn reduce(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let words = params.counts.w + 1u;
-    if (gid.x * BLOCK >= words) {
-        return;
-    }
-    var sum = 0u;
-    for (var k = gid.x * BLOCK; k < min((gid.x + 1u) * BLOCK, words); k = k + 1u) {
-        sum = sum + atomicLoad(&starts[k]);
-    }
-    sums[gid.x] = sum;
-}
-
-// From the sum of each block to the sum of all blocks before it.
-@compute @workgroup_size(1)
-fn chain() {
-    var sum = 0u;
-    for (var k = 0u; k * BLOCK <= params.counts.w; k = k + 1u) {
-        let own = sums[k];
-        sums[k] = sum;
-        sum = sum + own;
-    }
-}
-
-@compute @workgroup_size(16)
-fn scan(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let words = params.counts.w + 1u;
-    if (gid.x * BLOCK >= words) {
-        return;
-    }
-    var sum = sums[gid.x];
-    for (var k = gid.x * BLOCK; k < min((gid.x + 1u) * BLOCK, words); k = k + 1u) {
-        sum = sum + atomicLoad(&starts[k]);
-        atomicStore(&starts[k], sum);
     }
 }
 

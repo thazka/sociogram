@@ -67,5 +67,6 @@ impl GpuLayout3 {
         self.far.own = bind(device, &self.far.layout, &[cells, field]);
         let step = [cells, field, &self.next_extent];
         self.step.own = bind(device, &self.step.layout, &step);
+        self.bind_collision_again(device);
     }
 }

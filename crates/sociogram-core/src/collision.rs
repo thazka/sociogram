@@ -10,6 +10,8 @@ pub const MAX_COLLISION_STRENGTH: f32 = 1.0;
 pub const MAX_TIERS: usize = 4;
 /// Cells per side of a grid. More would cost more to count than they save.
 const SIDES: std::ops::RangeInclusive<u32> = 16..=512;
+/// The same in space.
+const SIDES_IN_SPACE: std::ops::RangeInclusive<u32> = 8..=128;
 /// The friction collision assumes at least (without any, a push would never stop).
 pub const MIN_FRICTION: f32 = 0.05;
 
@@ -43,6 +45,8 @@ pub struct Tier {
     /// Cells per side (a power of two), and its first cell in the list of all.
     pub side: u32,
     pub first: u32,
+    /// How many nodes are in it.
+    pub count: u32,
 }
 
 /// The nodes of one grid: how many, and the largest radius among them.
@@ -58,29 +62,25 @@ struct SizeGroup {
 /// contacts are visited in the order of their places, which takes a single
 /// grid. So: the fewest grids that keep the search under `enough_work` (looks at
 /// another node, by all nodes together), or those with the least work when none do.
-fn size_groups(radii: &[f32], enough_work: f64) -> Vec<SizeGroup> {
+/// `searched` tells for the widest radius of a grid how much room all nodes
+/// together search in it, as a multiple of the room they fill.
+fn size_groups(radii: &[f32], enough_work: f64, searched: impl Fn(f64) -> f64) -> Vec<SizeGroup> {
     let widest = radii.iter().copied().fold(0.0, f32::max);
     let mut quarters = [SizeGroup::default(); MAX_TIERS];
-    let (mut sum, mut squares) = (0.0, 0.0);
     for &r in radii {
         // The last quarter is for more than 1/4 of the widest, the one before for more than 1/16...
         let below = (1..MAX_TIERS).take_while(|k| r <= widest / 4f32.powi(*k as i32));
         let group = &mut quarters[MAX_TIERS - 1 - below.count()];
         group.count += 1;
         group.widest = group.widest.max(r);
-        sum += f64::from(r);
-        squares += f64::from(r) * f64::from(r);
     }
-    // A node of radius r searches a square of side 2r + 3w in a grid whose widest
-    // is w. Nodes that no longer overlap fill about the sum of their (2r)^2, so
-    // this is how many nodes all of them look at together.
-    let nodes = radii.len() as f64;
+    // Nodes that no longer overlap are spread over the room they fill, so this is
+    // how many nodes all of them look at together.
     let work = |groups: &[SizeGroup]| -> f64 {
-        let looked_at = groups.iter().map(|g| {
-            let w = f64::from(g.widest);
-            f64::from(g.count) * (4.0 * squares + 12.0 * w * sum + 9.0 * nodes * w * w)
-        });
-        (looked_at.sum::<f64>() / (4.0 * squares)).max(enough_work)
+        let looked_at = groups
+            .iter()
+            .map(|g| f64::from(g.count) * searched(f64::from(g.widest)));
+        looked_at.sum::<f64>().max(enough_work)
     };
     // Every way to join neighbouring quarters: bit k set cuts after quarter k.
     let ways = (0..1u32 << (MAX_TIERS - 1)).map(|cuts| {
@@ -101,23 +101,70 @@ fn size_groups(radii: &[f32], enough_work: f64) -> Vec<SizeGroup> {
         .unwrap_or_default()
 }
 
+/// The sums of all radii, of their squares and of their cubes.
+fn powers(radii: &[f32]) -> [f64; 3] {
+    radii.iter().fold([0.0; 3], |[a, b, c], &r| {
+        let r = f64::from(r);
+        [a + r, b + r * r, c + r * r * r]
+    })
+}
+
 /// Grids for these radii (not all 0), smallest first, and their number of cells.
 /// `enough_work`: how often nodes may look at each other in a step before more
 /// grids are worth it.
 pub fn tiers_for(radii: &[f32], space_half: f32, enough_work: f64) -> (Vec<Tier>, u32) {
-    let mut first = 0;
-    let tiers = size_groups(radii, enough_work).into_iter().map(|group| {
+    let nodes = radii.len() as f64;
+    let [sum, squares, _] = powers(radii);
+    // A node of radius r searches a square of side 2r + 3w in a grid whose widest
+    // is w, and fills about (2r)^2.
+    let groups = size_groups(radii, enough_work, |w| {
+        (4.0 * squares + 12.0 * w * sum + 9.0 * nodes * w * w) / (4.0 * squares)
+    });
+    grids(groups, space_half, |count| {
         // One to four cells per node.
-        let side = 1 << (4 * u64::from(group.count)).ilog2().div_euclid(2);
+        let side = 1 << (4 * u64::from(count)).ilog2().div_euclid(2);
         let side = side.clamp(*SIDES.start(), *SIDES.end());
+        (side, side * side, 1.0)
+    })
+}
+
+/// The same for a graph in space. Cells are twice as wide as the widest radius
+/// (measured: that is faster than 1 and 1.5 times).
+pub fn tiers_in_space(radii: &[f32], space_half: f32, enough_work: f64) -> (Vec<Tier>, u32) {
+    let nodes = radii.len() as f64;
+    let [sum, squares, cubes] = powers(radii);
+    // Here it is a cube of side 2r + 4w, and (2r)^3.
+    let groups = size_groups(radii, enough_work, |w| {
+        let wide = 48.0 * w * squares + 96.0 * w * w * sum + 64.0 * w * w * w * nodes;
+        1.0 + wide / (8.0 * cubes)
+    });
+    grids(groups, space_half, |count| {
+        // Half a cell to four cells per node.
+        let side = 1 << (4 * u64::from(count)).ilog2().div_euclid(3);
+        let side = side.clamp(*SIDES_IN_SPACE.start(), *SIDES_IN_SPACE.end());
+        (side, side * side * side, 2.0)
+    })
+}
+
+/// `size` gives for a number of nodes the cells per side, the cells in all, and
+/// the side of a cell as a multiple of the widest radius.
+fn grids(
+    groups: Vec<SizeGroup>,
+    space_half: f32,
+    size: impl Fn(u32) -> (u32, u32, f32),
+) -> (Vec<Tier>, u32) {
+    let mut first = 0;
+    let tiers = groups.into_iter().map(|group| {
+        let (side, cells, wide) = size(group.count);
         let tier = Tier {
             widest: group.widest,
             // Not so small that cell numbers lose precision.
-            cell: group.widest.max(space_half / (1 << 20) as f32),
+            cell: (group.widest * wide).max(space_half / (1 << 20) as f32),
             side,
             first,
+            count: group.count,
         };
-        first += side * side;
+        first += cells;
         tier
     });
     (tiers.collect(), first)
@@ -182,6 +229,25 @@ mod tests {
         assert_eq!(few[0].side, 16);
         let (many, _) = tiers_for(&vec![1.0; 500_000], 1000.0, 8e6);
         assert_eq!(many[0].side, 512);
+    }
+
+    #[test]
+    fn in_space_a_few_huge_nodes_get_a_grid_of_their_own_too() {
+        let grids = |radii: &[f32]| tiers_in_space(radii, 1000.0, 8e6);
+        let (tiers, cells) = grids(&sizes(100_000, 10_000, 8.0, 200.0));
+        let widest = |t: &Tier| (t.widest, t.cell, t.side, t.first, t.count);
+        let expected = [
+            (8.0, 16.0, 64, 0, 99_990),
+            (200.0, 400.0, 8, 64 * 64 * 64, 10),
+        ];
+        assert_eq!(tiers.iter().map(widest).collect::<Vec<_>>(), expected);
+        assert_eq!(cells, 64 * 64 * 64 + 8 * 8 * 8);
+        // Few nodes, or sizes of which there are many each: one grid.
+        assert_eq!(grids(&sizes(1000, 100, 4.0, 40.0)).0.len(), 1);
+        let mixed: Vec<f32> = (0..100_000).map(|i| 1.0 + (i % 30) as f32).collect();
+        assert_eq!(grids(&mixed).0.len(), 1);
+        assert_eq!(grids(&vec![1.0; 1_000_000]).0[0].side, 128);
+        assert_eq!(grids(&[0.0, 1e-9]).0[0].cell, 1000.0 / (1 << 20) as f32);
     }
 
     #[test]

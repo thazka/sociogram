@@ -7,7 +7,7 @@ use wgpu::util::DeviceExt;
 mod binds;
 mod carry;
 mod clusters;
-mod collision;
+pub(crate) mod collision;
 
 use binds::{make_binds, Buffers, Layouts};
 use clusters::ClusterBuffers;

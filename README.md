@@ -266,7 +266,7 @@ With the keyboard, W, A, S and D turn the graph; the other keys work as in [two 
 - **Clusters** gather in space too. A place in `positions` can have a third number: `{ Sales: [-400, 0, 200] }`; without it `z` is 0.
 - **Labels** go with their nodes: the label of a node that others hide disappears once it has been hidden for 0.3 seconds, and labels at the back are fainter, like the nodes there. They come and go softly, so turning the graph does not make them flicker. The hovered, focused and selected nodes and those in `ids` always keep their label. Cluster names and annotations are always shown.
 - **The rectangle and the lasso** select what is where on screen, also behind other nodes.
-- **Not yet in 3D:** collision. It comes back in two dimensions.
+- **Collision** has the same settings as in two dimensions and goes on when the graph changes over. With the default forces nodes hardly ever overlap in space, so it is for large nodes, weak `repulsion` and tight clusters. It makes a step of 100,000 nodes about 10 ms longer (Intel UHD Graphics). Where very many nodes lie on each other, a step looks at some of them at a time, so that it does not hold up the page.
 - In the wrappers: `dimensions` and `space` are props. The graph begins in the `dimensions` it is given, and a change later is animated. Keep the `space` object stable, as a new one is applied again. They also work in `options`, which are read when the view is created and give way to the props. For the rest use `handle.view`.
 
 ## Colours and sizes

@@ -171,12 +171,11 @@ impl Layout {
         }
     }
 
-    /// There is no collision in space yet.
     pub(super) fn has_collision(&self) -> bool {
         match self {
             Layout::Gpu(g) => g.layout.has_collision(),
             Layout::Cpu(l) => l.has_collision(),
-            Layout::Space(_) => false,
+            Layout::Space(s) => s.layout.has_collision(),
         }
     }
 
@@ -184,7 +183,7 @@ impl Layout {
         match self {
             Layout::Gpu(g) => g.layout.set_collision(&g.device, radii, strength),
             Layout::Cpu(l) => l.set_collision(radii, strength).map_err(invalid),
-            Layout::Space(_) => Ok(()),
+            Layout::Space(s) => s.layout.set_collision(&s.device, radii, strength),
         }
     }
 

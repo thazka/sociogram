@@ -21,6 +21,7 @@ export async function spaceChecks(base, checkAll, sleep) {
     await styleChecks(page, check, sleep);
     await labelChecks(page, check);
     await clusterChecks(page, check);
+    await collisionChecks(page, check);
     await dataChecks(page, check);
     await createChecks(page, check);
     const errors = await page.evaluate("window.__events.filter((e) => e[0] === 'error')");
@@ -257,6 +258,32 @@ async function clusterChecks(page, check) {
 }
 
 /** A running layout, changes of the graph and the way back. */
+/** A crowd that is pulled to the middle keeps apart in space only with collision. */
+async function collisionChecks(page, check) {
+  const got = await run(page, `
+    const saved = v.getLayoutSettings(), n = 200, size = 8;
+    let seed = 9; const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const thrown = (k) => Float32Array.from({ length: k }, () => (rnd() - 0.5) * 100);
+    const data = { nodeCount: n, edges: [0, 1], positions: thrown(2 * n), positionsZ: thrown(n), sizes: new Float32Array(n).fill(size) };
+    // Seen from the front and from the side, that gives all three coordinates.
+    const overlapping = async () => {
+      const seen = async (yaw) => { v.setOrbit({ yaw, pitch: 0 }, { duration: 0 }); v.fitView({ duration: 0 }); await frames(8); return Array.from({ length: n }, (_, i) => { const p = v.nodeScreenPosition(i); return v.screenToWorld(p.x, p.y); }); };
+      const [front, side] = [await seen(0), await seen(90)];
+      let count = 0;
+      for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) if (Math.hypot(front[i].x - front[j].x, front[i].y - front[j].y, side[i].z - side[j].z) < 0.8 * 2 * size) count++;
+      return count;
+    };
+    const rest = async () => { const end = new Promise((r) => { const off = v.on("simulationEnd", () => { off(); r(); }); }); v.startSimulation(1); await Promise.race([end, new Promise((r) => setTimeout(r, 20000))]); await frames(20); };
+    v.setSpaceOptions({ fieldOfView: 10 }); // hardly any perspective
+    v.setSimulationEnabled(true); v.setLayoutSettings({ repulsion: 0, gravity: 0.5 });
+    v.setData(data); await rest(); const without = await overlapping();
+    v.setLayoutSettings({ collision: 1 }); await rest(); const on = await overlapping();
+    v.setLayoutSettings(saved); v.setSpaceOptions({ fieldOfView: 45 }); v.setSimulationEnabled(false);
+    return { dimensions: v.dimensions, without, on };
+  `);
+  check("collision keeps nodes apart in space", got.dimensions === 3 && got.without > 500 && got.on * 10 < got.without, JSON.stringify(got));
+}
+
 async function dataChecks(page, check) {
   const data = await run(page, `
     v.setSimulationEnabled(true);

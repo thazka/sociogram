@@ -1,10 +1,11 @@
 //! The force-directed layout in space. It does what [`GpuLayout`] does in the
 //! plane, with one more coordinate: a separate shader and separate buffers, so
-//! that flat graphs pay nothing for it. Collision is flat only.
+//! that flat graphs pay nothing for it.
 //!
 //! [`GpuLayout`]: crate::GpuLayout
 
 use crate::context::GpuError;
+use crate::layout::collision::{CollidePipelines, Collision};
 use crate::layout::{bgl_entry, storage_init, MAX_GPU_NODES};
 use bytemuck::{Pod, Zeroable};
 use sociogram_core::{Graph, LayoutConfig};
@@ -12,6 +13,7 @@ use wgpu::BufferBindingType::{Storage, Uniform};
 use wgpu::BufferUsages;
 
 mod clusters;
+mod collision;
 mod control;
 
 const WORKGROUP_SIZE: u32 = 64;
@@ -73,6 +75,11 @@ pub struct GpuLayout3 {
     step: Pass,
     held: Option<(u32, [f32; 3])>,
     heat_floor: f32,
+    /// Made the first time collision is used.
+    collide: Option<CollidePipelines>,
+    collision: Option<Collision>,
+    /// Counts the steps, so that collision can take turns.
+    steps: u32,
 }
 
 /// A pipeline and the buffers only it needs.
@@ -250,6 +257,9 @@ impl GpuLayout3 {
             main,
             held: None,
             heat_floor: 0.0,
+            collide: None,
+            collision: None,
+            steps: 0,
         })
     }
 
@@ -285,6 +295,7 @@ impl GpuLayout3 {
         encoder.clear_buffer(&self.next_extent, 0, None);
         if !held_only {
             encoder.clear_buffer(&self.cells, 0, None);
+            self.encode_collision(queue, &mut encoder);
         }
         let mut run = |pass: &Pass, items: u32| {
             let mut p = encoder.begin_compute_pass(&Default::default());
@@ -307,6 +318,7 @@ impl GpuLayout3 {
     /// Run one layout iteration and submit it.
     pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue) {
         self.dispatch(device, queue, false);
+        self.steps = self.steps.wrapping_add(1);
         self.alpha *= 1.0 - self.config.alpha_decay;
         if self.held.is_some() {
             self.alpha = self.alpha.max(self.heat_floor);

@@ -156,8 +156,7 @@ impl Scene {
             config.space_half = old.space_half();
         }
         let layout = self.backend.new_layout(graph, config)?;
-        self.replace_layout(layout)?;
-        self.sync_collision()
+        self.replace_layout(layout)
     }
 
     /// Go on with a layout of the same graph in other dimensions.
@@ -182,7 +181,7 @@ impl Scene {
         layout.set_energy(energy);
         self.painter.set_positions(&layout);
         self.layout = Some(layout);
-        Ok(())
+        self.sync_collision()
     }
 
     fn moves_by_itself(&self) -> bool {

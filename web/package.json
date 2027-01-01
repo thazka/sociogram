@@ -13,7 +13,7 @@
     "fflate": "^0.8.4",
     "hyparquet-writer": "^0.18.12",
     "pngjs": "^7.0.0",
-    "puppeteer-core": "^25.18.1",
+    "puppeteer-core": "^26.3.0",
     "write-excel-file": "^4.1.23"
   }
 }
